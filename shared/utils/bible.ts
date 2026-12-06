@@ -41,6 +41,8 @@ export interface BibleFact {
   n: string, kind: string, statement: string, subject: string, predicate: string, object: string | null
   time_label: string | null, approximate: boolean, t_from: number | null, version: number, sample: boolean
   entity: string | null, citations: BibleCitation[]
+  // The branch timeline the fact is on (its name); absent or null = main, or the project has no timelines.
+  timeline?: string | null
 }
 export interface BibleEntity {
   // facts: given in full under this entity in "Canon by entity"; named_in: facts given under another entity that also name it.
@@ -55,6 +57,13 @@ export interface Bible {
   // Book exports only: applied cover image of the first document that has one.
   cover?: string | null
   rules: string[], timeline: string[]
+  // Branch timelines with canon in scope (main's canon is the rest of the bible): each lists only its own facts, after the
+  // timeline it branches from; their shared history (canon up to the branch point) is given there, never repeated.
+  // branch_point: in the parent's calendar (a moment on the parent); branch_point_own: the same point in the branch's own calendar
+  // when that reads differently; time_note: names the branch's own calendar when it has one (its facts' times read in it).
+  timelines?: { name: string, parent: string, branch_point: string, branch_point_own?: string | null, time_note?: string | null, document: string | null, facts: string[] }[]
+  // The line under the timeline, in the project's story calendar (calendarTimelineNote). Optional: bibles built before it say Day 1.
+  time_note?: string
   conflicts: { rule: string, model: boolean, rationale: string, facts: string[] }[]
   sources: { document: string, file: string, folder: string | null, kind: string, version: number, latest_version: number, sha256: string, citations: { fact: string, line_from: number | null, line_to: number | null, quote: string }[] }[]
 }
@@ -102,3 +111,7 @@ export const lineLabel = (c: { line_from: number | null, line_to: number | null 
 // Whether a fact is given in full by an entity's canon, other canon or world rules. The timeline and conflicts only refer to facts
 // by number, so the rest are given in full in "Facts referenced above".
 export const shownElsewhere = (b: Bible, n: string) => b.rules.includes(n) || b.other_facts.includes(n) || b.entities.some(e => e.facts.includes(n))
+  || !!b.timelines?.some(t => t.facts.includes(n))
+export const TIMELINES_INTRO = 'The canon above is the main timeline. Each branch lists only its own canon; what it shares with the timeline it branches from (canon up to the branch point) is given there and not repeated.'
+export const branchLine = (t: NonNullable<Bible['timelines']>[number]) =>
+  `Branches from ${t.parent} at ${t.branch_point}${t.branch_point_own ? ` (${t.branch_point_own} in its own calendar)` : ''}${t.document ? ` (${t.document})` : ''}.${t.time_note ? ` ${t.time_note}` : ''}`

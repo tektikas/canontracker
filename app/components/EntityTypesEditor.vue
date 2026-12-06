@@ -165,6 +165,6 @@ async function remove(t: EntityTypeItem) {
 .opt:hover { background: var(--sunken); }
 .opt.kt-pencil .kt-dot { background: transparent; outline: 1.5px dashed var(--pencil); outline-offset: -1.5px; } /* as on Library tags */
 .opt[aria-checked=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: var(--tone-soft); }
-.opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 720px) { .names { grid-template-columns: 1fr; } .opt { width: 44px; height: 44px; } }
 </style>

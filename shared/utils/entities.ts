@@ -5,7 +5,10 @@
 // adds, recolours or removes them in Settings → Projects. A type's key is fixed when it is made; renaming changes only labels,
 // so pages keep their type. Kind guessing and a few presentation heuristics know the built-in keys (character, location,
 // item, faction); they still apply after a rename and simply never fire for keys a project doesn't have.
-export const TYPE_COLORS = { neutral: 'Plain', accent: 'Ink', good: 'Moss', warn: 'Ochre', bad: 'Vermilion', pencil: 'Graphite' } as const
+// Colour keys are stored per type and never change; the labels are the design system's names for the tokens behind them (.kt-* in
+// main.css): marigold = --accent, rust = --warn, red pencil = --bad, green = --good, plum = --research, slate and teal = --slate and
+// --teal (type-only colours), pencil = --pencil, ink = --ink, plain = --muted. Picker order follows this list.
+export const TYPE_COLORS = { neutral: 'Plain', accent: 'Marigold', warn: 'Rust', bad: 'Red pencil', good: 'Green', teal: 'Teal', slate: 'Slate', research: 'Plum', pencil: 'Pencil', ink: 'Ink' } as const
 export type TypeColor = keyof typeof TYPE_COLORS
 // Icons a type may use (names from app/components/ui/Icon.vue).
 export const TYPE_ICONS = ['character', 'npc', 'team', 'location', 'item', 'ability', 'quest', 'faction', 'event', 'scene', 'dialogue', 'image', 'note', 'lock', 'other'] as const
@@ -13,14 +16,17 @@ export type TypeIcon = typeof TYPE_ICONS[number]
 export interface EntityType { key: string, one: string, many: string, color: TypeColor, icon: TypeIcon }
 
 export const DEFAULT_TYPES: Record<string, EntityType> = Object.fromEntries(([
+  // Every default type has its own colour (a game project starts with all nine), so no two legend dots or graph nodes match; of the
+  // three colourless ones only Ink and Plain are used (Pencil and Plain look alike as dots). New projects only: existing projects
+  // keep the colours they have.
   ['character', 'Character', 'Characters', 'accent', 'character'],
-  ['npc', 'NPC', 'NPCs', 'accent', 'npc'],
+  ['npc', 'NPC', 'NPCs', 'research', 'npc'],
   ['location', 'Location', 'Locations', 'good', 'location'],
   ['item', 'Item', 'Items', 'warn', 'item'],
-  ['ability', 'Ability', 'Abilities', 'warn', 'ability'],
-  ['quest', 'Quest', 'Quests', 'pencil', 'quest'],
+  ['ability', 'Ability', 'Abilities', 'slate', 'ability'],
+  ['quest', 'Quest', 'Quests', 'teal', 'quest'],
   ['faction', 'Faction', 'Factions', 'bad', 'faction'],
-  ['event', 'Event', 'Events', 'pencil', 'event'],
+  ['event', 'Event', 'Events', 'ink', 'event'],
   ['other', 'Other', 'Other', 'neutral', 'other'],
 ] as const).map(([key, one, many, color, icon]) => [key, { key, one, many, color, icon }]))
 

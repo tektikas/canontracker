@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// Story times in each fact's timeline's calendar (useStoryCalendar).
+const calendar = useStoryCalendar()
 // Viewers read only; the server refuses their writes too (server/middleware/access.ts).
 const editor = computed(() => canEdit(useMe().value))
 const route = useRoute()
@@ -192,7 +194,7 @@ async function reanalyze(id: string) {
         <section class="block">
           <h3>Which fact?</h3>
           <div v-if="target" class="picked">
-            <div class="row"><UiBadge tone="accent">{{ target.kind }}</UiBadge><UiBadge v-if="target.time_label">{{ target.time_label }}</UiBadge></div>
+            <div class="row"><UiBadge tone="accent">{{ target.kind }}</UiBadge><UiBadge v-if="target.time_label">{{ calendar.factLabel(target) }}</UiBadge></div>
             <div class="statement">{{ target.statement }}</div>
             <details v-if="target.evidence?.length" class="src">
               <summary class="expand">Source{{ target.evidence.length === 1 ? '' : 's' }} ({{ target.evidence.length }})</summary>
@@ -208,7 +210,7 @@ async function reanalyze(id: string) {
                 <input v-model="targetId" type="radio" name="target" :value="f.id">
                 <span class="pick-body">
                   <span class="statement">{{ f.statement }}</span>
-                  <span class="small faint">{{ f.kind }}<template v-if="f.time_label"> · {{ f.time_label }}</template></span>
+                  <span class="small faint">{{ f.kind }}<template v-if="f.time_label"> · {{ calendar.factLabel(f) }}</template></span>
                 </span>
               </label>
               <p v-if="!matches.length" class="small muted pad">No canon fact matches “{{ query.trim() }}”.</p>
@@ -351,7 +353,7 @@ async function reanalyze(id: string) {
         </section>
 
         <p v-if="c.status === 'ready_for_review' && !editor" class="decide small muted">Waiting for an editor to accept or reject.</p>
-        <div v-else-if="c.status === 'ready_for_review'" class="decide">
+        <div v-else-if="c.status === 'ready_for_review'" class="decide" @focusin="revealPanel($event.currentTarget)">
           <h3>Decide</h3>
           <p class="small muted">Accept &amp; apply writes the new version to canon and keeps the old one as superseded<template v-if="docs(c).length">, and opens a re-review task for each document above</template>. Reject leaves canon as it is.</p>
           <UiField label="Why (required)" :error="state(c.id).error"><input v-model="state(c.id).rationale" type="text" placeholder="e.g. Impact list reviewed with the writers"></UiField>
@@ -384,16 +386,16 @@ async function reanalyze(id: string) {
 </template>
 
 <style scoped>
-h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
+h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
 .steps { list-style: none; margin: 0 0 var(--s-4); padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); font-size: var(--text-sm); color: var(--faint); }
 .steps li { display: flex; align-items: center; gap: var(--s-2); }
 .steps .num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px dashed var(--line-strong); font-size: var(--text-xs); }
 .steps .now { color: var(--ink); font-weight: 600; }
-.steps .now .num { border: 1px solid var(--accent); color: var(--accent); }
+.steps .now .num { border: 1.5px solid var(--action-edge); color: var(--ink); font-weight: 700; }
 .steps .done { color: var(--muted); }
-.steps .done .num { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); }
+.steps .done .num { border: 1px solid var(--action-edge); background: var(--action); color: var(--action-ink); }
 .block { display: grid; gap: var(--s-3); }
-.picked { display: grid; gap: var(--s-2); border: 1px solid var(--accent); border-radius: var(--r-md); padding: var(--s-3); background: var(--raised); }
+.picked { display: grid; gap: var(--s-2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-md); padding: var(--s-3); background: var(--raised); }
 .picker { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); max-height: 320px; overflow-y: auto; }
 .pick { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); cursor: pointer; min-height: 44px; color: var(--ink); font-weight: 400; }
 .pick:last-of-type { border-bottom: 0; }
@@ -405,7 +407,7 @@ h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 .compare > div { display: grid; gap: 2px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
 .list-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); margin: var(--s-5) 0 var(--s-3); }
-.list-head h2 { margin: 0; font-size: var(--text-md); }
+.list-head h2 { margin: 0; font-size: 1.0625rem; }
 .list { display: grid; gap: var(--s-5); }
 .proposal { background: var(--raised); border: 1px solid var(--line); border-left: 3px dashed var(--pencil); border-radius: var(--r-lg); padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); min-width: 0; scroll-margin-top: 80px; }
 .proposal.is-applied { border-left: 3px solid var(--accent); }
@@ -413,12 +415,15 @@ h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
 .why { margin: 0; }
 .stale-note { align-items: center; flex-wrap: wrap; }
 .stale-note span { flex: 1 1 180px; }
-.impact.stale .impact-body { opacity: .6; }
-.impact { border: 1px dashed var(--line-strong); border-radius: var(--r-md); padding: var(--s-3); display: grid; gap: var(--s-3); background: var(--surface); min-width: 0; }
+/* Out of date, not unreadable: the list keeps full contrast and carries a dashed rust rule down its edge (the notice above says why). */
+.impact.stale .impact-body { padding-left: var(--s-3); border-left: 2px dashed var(--warn); }
+/* Possible review impact: what may need another look, never a decision. Its own sheet with an ink rule (the landing's "before you
+   make it" note), apart from the proposal's pencil edge and a conflict's red pencil. */
+.impact { border: 1px dashed var(--line-strong); border-left: 3px solid var(--ink); border-radius: var(--r-md); padding: var(--s-3); display: grid; gap: var(--s-3); background: var(--surface); min-width: 0; }
 .impact-body { display: grid; gap: var(--s-4); min-width: 0; }
 .impact-body > p { margin: 0; }
 .hop { display: grid; gap: var(--s-2); min-width: 0; }
-.hop h3 { display: flex; align-items: center; gap: var(--s-2); font-size: var(--text-sm); color: var(--muted); }
+.hop h3 { display: flex; align-items: center; gap: var(--s-2); font-family: var(--font-ui); font-size: var(--text-sm); color: var(--muted); letter-spacing: 0; }
 .kind-head { display: flex; align-items: center; gap: 6px; margin: var(--s-1) 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
 .hop-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px dashed var(--pencil); color: var(--ink); font-size: var(--text-xs); }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
@@ -440,7 +445,7 @@ h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
 .export { flex-wrap: wrap; }
 .tasks { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s-3); display: grid; gap: var(--s-3); }
 .bar { height: 6px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
-.bar span { display: block; height: 100%; background: var(--accent); }
+.bar span { display: block; height: 100%; background: var(--action); }
 .task-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .task-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .task-row .small { margin-left: auto; }

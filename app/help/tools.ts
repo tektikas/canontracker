@@ -12,7 +12,7 @@ export default [
       { label: 'Conversations', text: 'Every conversation in the project, newest activity first, with a Canon or Research icon, who took part and when. **Search conversations** looks through titles and message text. **New** starts an empty one.' },
       { label: 'Conversation header', text: 'The title (the first question), who started it and when. Everyone on the project can read and reply.' },
       { label: 'Messages', text: 'Each question keeps its author. Canon answers are marked **From your canon** with a badge: **Supported by canon**, **Related canon only** or **Unknown**. Open **Sources** to read the cited facts and their quotes. Research answers are marked "From research, outside sources, not canon" and link to the full research note.' },
-      { label: 'Composer', text: 'The **Canon** / **Research** switch, **Check continuity** (in Canon mode), any attached context chips, the question box, **Speak** to dictate and **Send**.' },
+      { label: 'Composer', text: 'The **Canon** / **Research** switch, a timeline picker next to it in Canon mode when the project has branches (**All timelines** or one timeline), **Check continuity** (in Canon mode), any attached context chips, the question box, **Speak** to dictate and **Send**.' },
     ],
     tasks: [
       {
@@ -58,7 +58,16 @@ export default [
         points: [
           'Canon answers only from accepted canon and cites it. No evidence means "unknown".',
           'Research is for real-world questions: history, science, procedure. It uses outside sources, is slower, and is never added to canon. See [Research](/help/research).',
+          'Research also reads the project’s reference documents (set in the [Library](/help/library)) and cites them as the project’s reference, never as canon. Canon mode never reads them.',
           'Each message keeps its own mode; you can switch modes within one conversation.',
+        ],
+      },
+      {
+        title: 'Timelines and language',
+        points: [
+          'In a project with branches, pick one timeline next to **Canon** to ask about what that timeline sees; the answer says which timeline it read from. With **All timelines**, a where-question answers once per timeline when the timelines place someone differently. See [Timelines](/help/timelines).',
+          'Answers, research notes and continuity reports are written in the project’s language (set in [Projects](/help/projects)); names and quotes stay as your sources write them.',
+          'Canon questions are matched to facts by their exact words, without word endings, so in a language other than English use the words the facts use.',
         ],
       },
       {
@@ -67,7 +76,7 @@ export default [
       },
       {
         title: 'How was this made?',
-        text: 'Every AI answer links to **How was this made?**, which opens the run in [Agent activity](/help/agent-activity).',
+        text: 'For site admins, every AI answer links to **How was this made?**, which opens the run in [Agent activity](/help/agent-activity). Other people don’t see the link; the answer, its sources and what people decided are all in the app.',
       },
     ],
     roles: [
@@ -75,8 +84,8 @@ export default [
       { role: 'Editor', can: 'Everything a viewer can, plus **Rename** a conversation, and **Delete** one they started (it goes for the whole team; canon, research notes and continuity reports stay).' },
       { role: 'Admin, owner', can: 'Everything an editor can, and **Delete** any conversation.' },
     ],
-    related: ['research', 'candidates-and-canon', 'evidence', 'agent-activity', 'reader', 'shortcuts'],
-    keywords: ['chat', 'question', 'answer', 'conversation', 'delete', 'drawer', 'unknown', 'follow-up', 'continuity', 'voice', 'dictate'],
+    related: ['research', 'candidates-and-canon', 'evidence', 'timelines', 'projects', 'agent-activity', 'reader', 'shortcuts'],
+    keywords: ['chat', 'timeline', 'branch', 'language', 'question', 'answer', 'conversation', 'delete', 'drawer', 'unknown', 'follow-up', 'continuity', 'voice', 'dictate'],
   },
   {
     slug: 'research',
@@ -106,6 +115,7 @@ export default [
         steps: [
           'Under **Claims**, each claim shows what backs it: a numbered source, a calculation, or **Model knowledge, unverified**.',
           'Under **Sources**, each page was fetched and its quote looked up word for word: **Quote found on the page**, **Not verified** (with why) or **Source not text-checked** (PDFs and other non-text files).',
+          'Research also reads the project’s reference documents (see [Library](/help/library)). A source marked **Project reference** is a passage of one of them; its quote is looked up word for word in that document (**Quote found in the document**) and links to the passage. It is the team’s research material, not canon.',
           'Under **Calculations**, numbers come from fixed calculators, with their inputs and assumptions, not from the AI.',
           'A note is shown as established only when every claim has a verified source or a calculation; otherwise it is shown as speculative and says which sources were not verified.',
         ],
@@ -145,14 +155,14 @@ export default [
       { role: 'Admin, owner', can: 'Everything an editor can, plus edit the project’s research profile.' },
     ],
     related: ['ask', 'review', 'candidates-and-canon', 'projects', 'reader'],
-    keywords: ['real world', 'sources', 'verified', 'verdict', 'calculator', 'history', 'science', 'promote', 'pin', 'profile'],
+    keywords: ['real world', 'sources', 'verified', 'verdict', 'calculator', 'history', 'science', 'promote', 'pin', 'profile', 'reference', 'research material'],
   },
   {
     slug: 'agent-activity',
     group: 'tools',
     title: 'Agent activity',
-    summary: 'Every AI run in the project: which agent, what it was about, each step it took, and what people did with the result.',
-    where: 'Sidebar → **Agent activity**, or **How was this made?** under an AI answer',
+    summary: 'Site admins only: every AI run in the project, the developer view of which agent ran, what it was about, each step it took, its cost and what people did with the result.',
+    where: 'Sidebar → **Agent activity**, or **How was this made?** under an AI answer (site admins only; other people don’t see the link)',
     shot: { name: 'agent-activity', alt: 'Agent activity in The Ashbell Pass sample: a list of AI runs, each with its agent badge, time, outcome, steps and duration.' },
     see: [
       { label: 'Agent filter', text: 'Show **All agents** or one: Extractor, Critic, Research, Continuity, Ask, Rule check, Images or Transcribe.' },
@@ -185,7 +195,8 @@ export default [
       },
     ],
     roles: [
-      { role: 'Every member', can: 'Read every run in the project (except continuity checks of other people’s drafts).' },
+      { role: 'Site admin', can: 'Read every run in the project (except continuity checks of other people’s drafts), with its cost.' },
+      { role: 'Everyone else', can: 'No access: the link is hidden and the page opens Home.' },
     ],
     related: ['metrics', 'ask', 'research', 'review', 'audit'],
     keywords: ['AI runs', 'trace', 'provenance', 'model', 'prompt version', 'tokens', 'steps', 'receipts'],
@@ -194,8 +205,8 @@ export default [
     slug: 'metrics',
     group: 'tools',
     title: 'Metrics',
-    summary: 'Score the project against a small hand-labelled gold set and see every model call: the developer view of how the AI behaves.',
-    where: 'Sidebar → **Metrics**',
+    summary: 'Site admins only: score the project against a small hand-labelled gold set and see every model call, the developer view of how the AI behaves. Agent activity is for site admins too.',
+    where: 'Sidebar → **Metrics** (site admins only; other people don’t see the link)',
     shot: { name: 'metrics', alt: 'The Measurements page: the latest score with met and missed targets, the results table and the list of model calls.' },
     see: [
       { label: 'Score', text: 'How many targets the latest run met, a bar with one mark per target, when it ran and which gold set it used.' },
@@ -221,8 +232,8 @@ export default [
       },
     ],
     roles: [
-      { role: 'Viewer', can: 'Read the scores and the model calls.' },
-      { role: 'Editor, admin, owner', can: 'Also **Run evaluation**.' },
+      { role: 'Site admin', can: 'Read the scores and the model calls, and **Run evaluation**, whatever their role in the project.' },
+      { role: 'Everyone else', can: 'No access: the link is hidden and the page opens Home.' },
     ],
     related: ['agent-activity', 'projects', 'review', 'conflicts'],
     keywords: ['measurements', 'evaluation', 'gold set', 'score', 'targets', 'model calls', 'latency'],
@@ -263,6 +274,7 @@ export default [
         points: [
           'Every event is kept; nothing is changed or removed, and superseded facts stay in history.',
           'Actions done through an agent token are still the person’s own, marked with "via agent" and the token’s name. Agents never make canon decisions; older decisions made through an agent keep their mark.',
+          'Things the system does for you are kept too: a candidate rejected automatically because its source got a new version (**Rejected automatically**, decided by no person), candidates an owner’s review re-run closed, and every reopening. Language changes (the project’s language, re-phrased candidates, translated canon), story calendar changes and timeline changes are kept with who made them.',
           'Loading a sample clears the project but keeps its trail; links to things the reset removed say "(removed by reset)".',
           'Conflicts and Changes link straight to their events here.',
         ],

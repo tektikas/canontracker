@@ -1,0 +1,81 @@
+{
+  "_note": "Every product screenshot the site, help, README and previews embed, retaken by scripts/shots/run.mjs from the real app. Per shot: route (ids in {…} come from the setup states in states.mjs), project (a sample), needs (setup states, run once in order), viewports × themes, steps (what a person does before the screenshot: clickTab, scrollToHeading, wait) and outputs. An output is a viewport capture unless it names an `element` (a crop: css + hasText filters) or `full`; `element.maxHeight` keeps only the top part of a long card; `widths` default to the native width; `zoom` retakes the page at that CSS zoom. Paths are repo-relative; {name} {theme} {viewport} {width} fill in. `consumers` says who embeds it (checked by `run.mjs --check`). Illustrations (public/art, public/landing covers and scenes, public/preview/*/ paintings) and the brand art in og-*.png are Codex paintings, not app screens, and are not here. `as: \"siteAdmin\"` takes the shot as the shots admin (a site admin, joined to the project as an editor for that shot only): Metrics and Agent activity are not on an ordinary member's pages.",
+  "viewports": {
+    "desktop": { "width": 1280, "height": 800 },
+    "mobile": { "width": 390, "height": 844 }
+  },
+  "defaults": {
+    "project": "ashbell",
+    "needs": ["ashbell-journey"],
+    "viewports": ["desktop"],
+    "themes": ["light", "dark"],
+    "quality": 78,
+    "outputs": [{ "path": "public/shots/{name}-{theme}-{width}.webp", "widths": [1280, 720] }]
+  },
+  "shots": [
+    {
+      "name": "review", "route": "/review",
+      "consumers": ["Feature page Review, /help/review (MarketingShot)", "landing 1, 2, 4 previews", "README"],
+      "viewports": ["desktop"],
+      "outputs": [{ "path": "public/shots/{name}-{theme}-{width}.webp", "widths": [1280, 720], "viewports": ["desktop"] }],
+      "extraOutputs": [
+        { "path": "public/landing/review-blocked.webp", "themes": ["light"], "viewports": ["desktop"], "element": { "css": "section.panel.candidate" }, "quality": 82 },
+        { "path": "public/preview/landing-3/shot-review.webp", "themes": ["light"], "viewports": ["desktop"], "element": { "css": "section.panel.candidate" }, "quality": 82 }
+      ]
+    },
+    { "name": "tide-review", "route": "/review?fact={tide-sister}", "project": "broken-tide", "needs": ["broken-tide"], "consumers": ["Feature page Review", "Use-case pages", "landing 2, 4 previews"] },
+    { "name": "canon", "route": "/canon", "consumers": ["Feature page Canon", "/help/canon"] },
+    {
+      "name": "graph", "route": "/canon", "steps": [{ "clickTab": "Graph" }],
+      "consumers": ["Use-case pages", "landing 1 preview", "README"],
+      "extraOutputs": [{ "path": "public/preview/landing-3/shot-graph.webp", "themes": ["light"], "element": { "css": "figure.graph" }, "quality": 82 }]
+    },
+    { "name": "timeline", "route": "/canon", "steps": [{ "clickTab": "Timeline" }], "consumers": ["Feature page Timeline"] },
+    {
+      "name": "conflicts", "route": "/conflicts",
+      "consumers": ["Feature page Conflicts", "Use-case pages", "/help/conflicts", "landing 1 preview", "README"],
+      "extraOutputs": [{ "path": "public/preview/landing-3/shot-conflicts.webp", "themes": ["light"], "element": { "css": "article.conflict", "hasText": ["Relationship used after it ended"] }, "quality": 82 }]
+    },
+    {
+      "name": "impact", "route": "/changes", "steps": [{ "scrollToHeading": "Proposals" }],
+      "consumers": ["Feature page Impact", "Use-case pages", "/help/impact", "landing 1, 2, 4 previews"],
+      "extraOutputs": [{ "path": "public/preview/landing-3/shot-impact.webp", "themes": ["light"], "element": { "css": "article.proposal", "maxHeight": 430 }, "quality": 82 }]
+    },
+    { "name": "entity", "route": "/entities/{entity:Saltgate}", "consumers": ["Feature page Entities", "Use-case pages", "/help/entity"] },
+    {
+      "name": "library", "route": "/library",
+      "consumers": ["Feature page Library", "/help/library", "landing 2, 4 previews"],
+      "extraOutputs": [{ "path": "public/preview/landing-3/shot-library.webp", "themes": ["light"], "element": { "css": "section.panel.main", "maxHeight": 500 }, "quality": 82 }]
+    },
+    { "name": "reader", "route": "/documents/{doc:S05-the-silent-bell.md}", "consumers": ["Feature page Reader", "Use-case pages", "/help/reader", "landing 2 preview"] },
+    { "name": "voice", "route": "/documents/{recording-doc}/script", "consumers": ["Feature page Voice", "Use-case pages", "/help/voice"] },
+    { "name": "ask", "route": "/ask?c={conversation}", "consumers": ["Feature page Ask", "/help/ask"] },
+    { "name": "agent-activity", "route": "/agents/runs", "as": "siteAdmin", "consumers": ["/help/agent-activity"] },
+    { "name": "export", "route": "/export", "consumers": ["Feature page Export", "/help/export"] },
+    {
+      "name": "team", "route": "/settings/team",
+      "consumers": ["Feature page Team", "/help/team", "landing 2, 4 previews"],
+      "extraOutputs": [{ "path": "public/preview/landing-3/shot-team.webp", "themes": ["light"], "element": { "css": "div.stack[style*=\"s-5\"]", "maxHeight": 420 }, "quality": 82 }]
+    },
+    { "name": "mcp", "route": "/settings/agents", "consumers": ["/help/mcp"] },
+    { "name": "lantern", "route": "/canon", "project": "lantern", "needs": ["lantern"], "consumers": ["Use-case pages (Lantern Row sample)"] },
+    { "name": "home", "route": "/", "consumers": ["/help/home"] },
+    { "name": "history", "route": "/documents/{doc:S05-the-silent-bell.md}/history", "consumers": ["/help/history"] },
+    { "name": "write", "route": "/write", "consumers": ["/help/write"] },
+    { "name": "entities", "route": "/entities", "consumers": ["/help/entities"] },
+    { "name": "tasks", "route": "/tasks", "consumers": ["/help/tasks"] },
+    { "name": "notes", "route": "/notes", "consumers": ["/help/notes"] },
+    { "name": "research", "route": "/research", "consumers": ["/help/research"] },
+    { "name": "metrics", "route": "/metrics", "as": "siteAdmin", "consumers": ["/help/metrics"] },
+    { "name": "audit", "route": "/audit", "consumers": ["Feature page Team", "/help/audit"] },
+    { "name": "settings", "route": "/settings", "consumers": ["/help/settings"] },
+    { "name": "project-settings", "route": "/settings/projects/{project:ashbell}", "steps": [{ "scrollToHeading": "Language" }], "consumers": ["/help/projects"] },
+    { "name": "timelines", "route": "/canon", "project": "branches", "needs": ["branches"], "steps": [{ "clickTab": "Timeline" }], "consumers": ["/help/timelines"] },
+    { "name": "profile", "route": "/settings/profile", "consumers": ["/help/profile"] },
+    {
+      "name": "watson-card", "route": "/conflicts", "project": "sherlock", "needs": ["sherlock"], "themes": ["light"],
+      "consumers": ["none live: the pitch deck PDF (docs/pitch-deck.pdf) was built from it; its /pitch page is gone"],
+      "outputs": [{ "path": "public/shots/{name}-{theme}-{width}.webp", "widths": [1920, 960], "zoom": 2, "element": { "css": "article.conflict", "hasText": ["on his shoulder", "in his leg"] } }]
+    }
+  ]
+}

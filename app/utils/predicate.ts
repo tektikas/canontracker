@@ -1,3 +1,4 @@
+import type { StoryCalendar } from '~~/shared/utils/story-calendar'
 // "uses_on_arin" -> "uses on Arin": underscores to spaces, words that match a known entity keep the entity's casing.
 export function humanizePredicate(predicate: string, entities: Iterable<string> = []): string {
   const names = new Map<string, string>()
@@ -39,10 +40,15 @@ export function relationFor(text: string) {
 // Story time as a writer types or writes it ("Day 1 20:30", "20:30 on Day 1", "d1 9:05") -> "D1 20:30", the form the API
 // takes. Days may be zero or negative ("Day -3650"); a day with no clock stays day-only ("D-3650"). Null when there is no day
 // or more than one clock time.
+// With a story calendar (shared/utils/story-calendar.ts), a date in it reads too ("12 March 2031 20:30" -> "D1 20:30").
 const DAY = /\b(?:d|day)\s*(-?\d+)\b/i
 const CLOCK = /\b([01]?\d|2[0-3]):([0-5]\d)\b/g
 const label = (day: string, h: string, m: string) => `D${Number(day)} ${h.padStart(2, '0')}:${m}`
-export function storyTime(text: string) {
+export function storyTime(text: string, cal?: StoryCalendar) {
+  if (cal && !isDays(cal)) {
+    const t = parseCalendarTime(text, cal)
+    if (t) return t.clock ? `D${t.day} ${t.clock}` : `D${t.day}`
+  }
   const day = text.match(DAY)?.[1]
   const clock = [...text.matchAll(CLOCK)]
   if (!day || clock.length > 1) return null

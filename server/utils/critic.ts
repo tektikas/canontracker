@@ -21,7 +21,8 @@ export function criticEffort() {
   return EFFORT[criticEffort as string] === undefined ? EFFORT.low : EFFORT[criticEffort as string]
 }
 export function criticReasoning(effort: { reasoning: string, confirm: string }) {
-  const set = String(useRuntimeConfig().criticReasoningEffort ?? '')
+  // effort.critic (site settings; default NUXT_CRITIC_REASONING_EFFORT): one reasoning effort for both readings, '' = by level.
+  const set = effortFor('critic')
   return REASONING.includes(set) ? { batch: set, confirm: set } : { batch: effort.reasoning, confirm: effort.confirm }
 }
 
@@ -89,6 +90,7 @@ export async function runCritic(factIds: string[]) {
   })
 
   const modelId = criticModelId()
+  const version = promptVersion('critic')
   const seen = new Map(batch.map(f => [f.id, shown(f)]))
   const reasoning = criticReasoning(effort)
   let opinions = 0
@@ -106,15 +108,19 @@ export async function runCritic(factIds: string[]) {
       if (draft) drafts.push(draft)
       else { noteCriticUnconfirmed(d.fact_id, why); unconfirmed++ }
     }
+    // Stored only while its candidate is still pending in this project: the reading took a while, and the candidate may have been
+    // decided, or deleted by an operator's purge (scripts/ops/purge-rejected-candidates.mjs), meanwhile. Never an opinion about nothing.
     const insert = db.prepare(`insert into critic_opinions (id, fact_id, verdict, reason, duplicate_of, explanation, suggestion, seen, canon_seen,
-      model_id, prompt_version, created_at, project_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    tx(() => {
+      model_id, prompt_version, created_at, project_id) select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+      where exists (select 1 from facts where id = ?2 and project_id = ?13 and status = 'pending')`)
+    opinions += tx(() => {
+      let stored = 0
       for (const d of drafts) {
-        insert.run(newId('crit'), d.fact_id, d.verdict, d.reason, d.duplicate_of, d.explanation, d.suggestion && JSON.stringify(d.suggestion),
-          seen.get(d.fact_id)!, canonSeen.get(d.fact_id)!, modelId, PROMPT_VERSIONS.critic, now(), pid())
+        stored += Number(insert.run(newId('crit'), d.fact_id, d.verdict, d.reason, d.duplicate_of, d.explanation, d.suggestion && JSON.stringify(d.suggestion),
+          seen.get(d.fact_id)!, canonSeen.get(d.fact_id)!, modelId, version, now(), pid()).changes)
       }
+      return stored
     })
-    opinions += drafts.length
   }
   return { asked: items.length, opinions, unconfirmed, unverified: pending.length - ready.length, left: ready.length - batch.length }
 }
@@ -122,6 +128,14 @@ export async function runCritic(factIds: string[]) {
 // The newest opinion per candidate, for the review list. current = the candidate still reads as it did when the Critic read it
 // (same wording, evidence, versions and merge mappings); an older opinion is shown as such and never counts as a "keep".
 // canon_changed = canon about its names changed since (see canonNear): the opinion still shows, but a keep no longer counts.
+// The statement an opinion read: the first element of its fingerprint (shared/utils/review.ts candidateFingerprint).
+function seenStatement(seen: string) {
+  try {
+    const v = JSON.parse(seen) as unknown
+    return Array.isArray(v) && typeof v[0] === 'string' ? v[0] : null
+  } catch { return null }
+}
+
 export function withCritic<T extends Listed & { identity: ReturnType<typeof identityOf> }>(facts: T[]) {
   const db = useDb()
   const latest = db.prepare('select * from critic_opinions where project_id = ? and fact_id = ? order by rowid desc limit 1')
@@ -131,10 +145,14 @@ export function withCritic<T extends Listed & { identity: ReturnType<typeof iden
     const o = latest.get(pid(), f.id) as { id: string, verdict: CriticVerdict, reason: CriticReason, duplicate_of: string | null, explanation: string, suggestion: string | null, seen: string, canon_seen: string, created_at: string } | undefined
     if (!o) return { ...f, critic: null }
     const dup = o.duplicate_of ? (statement.get(o.duplicate_of, pid()) as { statement: string } | undefined)?.statement ?? null : null
+    // An opinion about other wording (re-phrased in the project's language since) keeps its verdict as an earlier opinion, but
+    // not its text: the explanation and suggestion were written about, and in the language of, wording the candidate no longer
+    // has. Asking the critic again writes a new opinion in the project's language.
+    const wordingChanged = seenStatement(o.seen) !== f.statement
     return { ...f, critic: {
-      id: o.id, verdict: o.verdict, reason: o.reason, explanation: o.explanation, created_at: o.created_at,
-      duplicate_of: o.duplicate_of, duplicate_statement: dup, suggestion: o.suggestion ? JSON.parse(o.suggestion) as CriticSuggestion : null,
-      current: o.seen === candidateFingerprint(f), canon_changed: o.canon_seen !== near(f).hash,
+      id: o.id, verdict: o.verdict, reason: o.reason, explanation: wordingChanged ? null : o.explanation, created_at: o.created_at,
+      duplicate_of: o.duplicate_of, duplicate_statement: dup, suggestion: o.suggestion && !wordingChanged ? JSON.parse(o.suggestion) as CriticSuggestion : null,
+      current: o.seen === candidateFingerprint(f), canon_changed: o.canon_seen !== near(f).hash, wording_changed: wordingChanged,
     } }
   })
 }

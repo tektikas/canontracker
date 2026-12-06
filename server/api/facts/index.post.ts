@@ -20,8 +20,17 @@ export default defineEventHandler(async (event) => {
 
   const doc = db.prepare('select * from documents where id = ? and project_id = ?').get(String(b.document_id ?? ''), pid()) as unknown as DocumentRow | undefined
   if (!doc) throw fail(404, 'NOT_FOUND', 'Document not found.')
+  // Times are typed in the calendar of the document's timeline (the new fact follows its document there; server/utils/calendar.ts).
+  // A time typed in a calendar that has since changed (calendar_version, the fingerprint the form converted with), or for a
+  // document since moved to another timeline (timeline_id, the one the form showed): 409, nothing written.
+  const cals = calendars()
+  const onTimeline = cals.documentTimeline(doc.id)
+  const cal = requireCalendarVersion(b.calendar_version, !!(str(b.time_from) || str(b.time_to)), cals.of(onTimeline),
+    { sent: b.timeline_id, current: onTimeline, name: timelineView().name(onTimeline) })
   const latest = latestDocument(doc.filename)!
   if (latest.id !== doc.id) throw fail(409, 'OLD_VERSION', `This is v${doc.version}; cite the latest version (v${latest.version}) instead.`)
+  // A person's explicit act works on a reference document too (c168, server/utils/document-role.ts: the one switch).
+  if (!explicitActAllowed(doc.id)) throw referenceRefusal(doc.title)
   const quote = typeof b.quote === 'string' ? b.quote.trim() : ''
   if (!quote) throw fail(422, 'QUOTE_REQUIRED', 'Select the words in the source that say this.')
   const passages = db.prepare('select * from passages where document_id = ? order by ordinal').all(doc.id) as unknown as PassageRow[]
@@ -55,8 +64,8 @@ export default defineEventHandler(async (event) => {
   const types = { subject: nameType('subject'), object: names.object ? nameType('object') : null }
   if (predicate === 'travel_time' && (!value || !Number.isFinite(Number(value)))) throw fail(400, 'VALUE_REQUIRED', 'Travel time needs the minutes as a number.')
 
-  const range = parseStoryRange(str(b.time_from), str(b.time_to))
-  if (range.bad) throw fail(400, 'BAD_TIME', 'Story time must be like D2 14:30, or a whole day like D-3650.')
+  const range = parseCalendarRange(str(b.time_from), str(b.time_to), cal)
+  if (range.bad) throw fail(400, 'BAD_TIME', badTimeMessage(cal))
   const { from: tFrom, to: tTo, day } = range
   if (tFrom != null && tTo != null && tTo < tFrom) throw fail(400, 'BAD_TIME', 'To must be after From.')
   const precision = tFrom == null && tTo == null ? null : b.precision === 'approximate' ? 'approximate' : 'exact'
@@ -91,6 +100,8 @@ export default defineEventHandler(async (event) => {
       ...(linked.length && { linked }), ...(continuity && { continuity_id: continuity }),
       ...(identity.length && { identity: identity.map(i => ({ role: i.role, from: i.from, to: i.to, merge_audit_id: i.audit_id })) }),
     })
+    // Canon from a newer version that clashes with canon still citing an older version of this document: a conflict candidate now.
+    if (to === 'canon') conflictsWithOlderVersions(id)
   })
   return { id, status: to === 'canon' ? 'canon' : 'pending', subject: names.subject, object: names.object }
 })

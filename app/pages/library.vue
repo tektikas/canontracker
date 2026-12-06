@@ -4,6 +4,8 @@
 useHead({ title: 'Library · CanonTracker' })
 const me = useMe()
 const editor = computed(() => canEdit(me.value))
+// Create entity from this document (row menu, c169): the AI's page proposal, sent to Review by the person.
+const fromDoc = ref<{ open: (d: { id: string, title: string }) => void }>()
 const { docKind, kinds: kindOptions } = useDocKinds()
 const keepWhole = useKeepWhole()
 const route = useRoute()
@@ -14,9 +16,11 @@ const docs = computed(() => allDocs.value.filter(d => !d.archived_at))
 const archivedDocs = computed(() => allDocs.value.filter(d => d.archived_at))
 const { data: lib, refresh: refreshLib } = await useFetch('/api/library', { default: () => ({ folders: [], tags: [], colors: [], kinds: [] }) })
 const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
-const refreshAll = () => Promise.all([refreshDocs(), refreshLib(), refreshNuxtData('stats')])
+await useTimelines()
+const { timelines, branched, name: tlName } = useTimelineNames()
+const refreshAll = () => Promise.all([refreshDocs(), refreshLib(), refreshNuxtData('stats'), refreshTimelines()])
 // A background extraction finishing changes a row's candidate counts.
-useExtractions(() => refreshDocs())
+const { track } = useExtractions(() => refreshDocs())
 
 // Filters live in the URL so a filtered view can be linked and survives a reload.
 const param = (k: string) => computed<string>({
@@ -26,6 +30,8 @@ const param = (k: string) => computed<string>({
 const folderSel = param('folder') // '' all · 'none' unfiled · folder id (includes its subfolders)
 const tagSel = param('tag')
 const kindSel = param('kind')
+const tlSel = param('timeline') // '' all · 'main' · branch id (the documents on it, not its shared history)
+const roleSel = param('role') // '' all · 'canon' canon sources · 'reference' (server/utils/document-role.ts)
 const staleOnly = computed({ get: () => route.query.stale === '1', set: v => router.replace({ query: { ...route.query, stale: v ? '1' : undefined } }) })
 const archivedOnly = computed({ get: () => route.query.archived === '1', set: v => router.replace({ query: { ...route.query, archived: v ? '1' : undefined } }) })
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -64,6 +70,8 @@ const shown = computed(() => {
     (!folderSel.value || (folderSel.value === 'none' ? !d.folder_id : inFolder(d.folder_id, folderSel.value)))
     && (!tagSel.value || d.tags.includes(tagSel.value))
     && (!kindSel.value || d.kind === kindSel.value)
+    && (!tlSel.value || d.timeline_id === tlSel.value)
+    && (!roleSel.value || d.role === roleSel.value)
     && (!staleOnly.value || d.stale_facts > 0)
     && (!s || d.title.toLowerCase().includes(s) || d.name.toLowerCase().includes(s)))
   const key: Record<SortKey, (d: Doc) => string | number> = {
@@ -74,7 +82,7 @@ const shown = computed(() => {
   const byTitle = (a: Doc, b: Doc) => byReadingOrder({ folder: null, title: a.title, filename: a.filename }, { folder: null, title: b.title, filename: b.filename })
   return [...list].sort((a, b) => (sortKey.value === 'title' ? byTitle(a, b) : k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : byTitle(a, b)) * (desc.value ? -1 : 1))
 })
-const filtered = computed(() => !!(folderSel.value || tagSel.value || kindSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
+const filtered = computed(() => !!(folderSel.value || tagSel.value || kindSel.value || tlSel.value || roleSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
 function clearFilters() {
   q.value = ''
   router.replace({ query: { sort: route.query.sort, dir: route.query.dir } })
@@ -122,6 +130,77 @@ const tagState = (id: string) => {
 // Archive hides documents from the Library, reading order and book exports; nothing is deleted and canon citing them stays.
 const setArchived = (on: boolean, ids = [...selected.value]) => organise({ archived: on },
   on ? `Archived ${nDocs(ids.length)}. Find ${ids.length === 1 ? 'it' : 'them'} under Archived.` : `Brought back ${nDocs(ids.length)}.`, ids)
+// Timelines (server/api/library/timeline.post.ts): every version of each document moves; on the web its accepted canon moves
+// with it, and open conflicts the move separates close as resolved_by_timeline.
+async function setTimeline(id: string, ids = [...selected.value]) {
+  working.value = true
+  actionError.value = ''
+  try {
+    const r = await $fetch<{ documents: number, canon_moved: number, conflicts_closed: number }>('/api/library/timeline', { method: 'POST', body: { document_ids: ids, timeline_id: id } })
+    await refreshAll()
+    status.value = !r.documents ? `Already on ${tlName(id)}.` : [`Put ${nDocs(r.documents)} on ${tlName(id)}.`,
+      r.canon_moved ? `${counted(r.canon_moved, 'canon fact')} moved with ${r.documents === 1 ? 'it' : 'them'}.` : '',
+      r.conflicts_closed ? `${counted(r.conflicts_closed, 'conflict')} closed: the facts no longer see each other.` : ''].filter(Boolean).join(' ')
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  } finally {
+    working.value = false
+  }
+}
+// Role (server/api/library/role.post.ts): a canon source is read by AI review; a reference is research material, never sent
+// to Review. The confirm says what the switch does, from the server's own preview: candidates closed (reopenable) and canon
+// that stays, or documents the AI reads again.
+type RolePreview = { changing: number, closing: number, keeping: number, canon_citing: number, reading: number }
+async function setRole(role: DocumentRole, ids = [...selected.value]) {
+  actionError.value = ''
+  status.value = ''
+  let p: RolePreview
+  try {
+    p = await $fetch<RolePreview>('/api/library/role', { method: 'POST', body: { document_ids: ids, role, preview: true } })
+  } catch (e) {
+    actionError.value = errorMessage(e)
+    return
+  }
+  const one = ids.length === 1
+  if (!p.changing) {
+    status.value = one ? `Already ${role === 'reference' ? 'a reference' : 'a canon source'}.` : `All ${ids.length} are already ${role === 'reference' ? 'reference' : 'canon sources'}.`
+    return
+  }
+  const n = nDocs(p.changing)
+  const ok = role === 'reference'
+    ? await askConfirm({
+        title: `Set ${n} as reference?`,
+        body: [
+          `The AI stops reviewing ${p.changing === 1 ? 'it' : 'them'}. Reference stays searchable and Research can read it.`,
+          p.closing ? `${counted(p.closing, 'pending candidate')} from ${p.changing === 1 ? 'it' : 'them'} ${p.closing === 1 ? 'is' : 'are'} closed. They stay in history; Reopen in Review brings one back.` : 'No pending candidates are closed.',
+          p.keeping ? `${counted(p.keeping, 'pending candidate')} ${p.keeping === 1 ? 'stays' : 'stay'} in Review: another canon source backs ${p.keeping === 1 ? 'it' : 'them'}.` : '',
+          p.canon_citing ? `${counted(p.canon_citing, 'canon fact')} citing ${p.changing === 1 ? 'it' : 'them'} ${p.canon_citing === 1 ? 'stays' : 'stay'} canon.` : '',
+        ].filter(Boolean).join(' '),
+        confirm: 'Set as reference',
+        danger: p.closing > 0,
+      })
+    : await askConfirm({
+        title: `Set ${n} as ${p.changing === 1 ? 'a canon source' : 'canon sources'}?`,
+        body: `The AI reads ${p.changing === 1 ? 'it' : `these ${p.changing}`} again and sends what it finds to Review. This uses AI on your plan. Facts already in canon aren’t proposed again, and candidates someone rejected stay rejected.`,
+        confirm: 'Set as canon source',
+      })
+  if (!ok) return
+  working.value = true
+  try {
+    const r = await $fetch<{ documents: number, failed: number, closed: number, changed: { id: string, title: string, outcome: string, reason?: string, extraction?: { status: string, queued_at: string } }[] }>('/api/library/role', { method: 'POST', body: { document_ids: ids, role } })
+    for (const c of r.changed) if (c.extraction) track(c.id, c.extraction, { title: c.title })
+    await refreshAll()
+    if (r.documents) status.value = role === 'reference'
+      ? `Set ${nDocs(r.documents)} as reference.${r.closed ? ` ${counted(r.closed, 'pending candidate')} closed.` : ''}`
+      : `Set ${nDocs(r.documents)} as ${r.documents === 1 ? 'a canon source' : 'canon sources'}. The AI is reading ${r.documents === 1 ? 'it' : 'them'} now.`
+    const failed = r.changed.filter(c => c.outcome === 'failed')
+    if (failed.length) actionError.value = failed.map(c => `“${c.title}” didn’t change: ${c.reason}`).join(' ')
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  } finally {
+    working.value = false
+  }
+}
 const toggleTag = (id: string) => tagState(id) === 'all'
   ? organise({ remove_tags: [id] }, `Removed “${tagById.value.get(id)?.name}” from ${nDocs()}.`)
   : organise({ add_tags: [id] }, `Tagged ${nDocs()} “${tagById.value.get(id)?.name}”.`)
@@ -217,6 +296,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
       </template>
     </UiPageHeader>
 
+    <AiBlockedNotice v-if="editor" feature="AI extraction and voice transcription" />
     <div v-if="editor" class="up-wrap"><LibraryUpload ref="uploader" :folder="currentFolder" @uploaded="refreshAll" /></div>
 
     <div class="lib-grid">
@@ -328,6 +408,27 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
             <option value="">All kinds</option>
             <option v-for="k in kindOptions" :key="k.value" :value="k.value">{{ k.label }}</option>
           </select>
+          <select v-model="roleSel" aria-label="Role" data-test="role-filter">
+            <option value="">All roles</option>
+            <option value="canon">Canon sources</option>
+            <option value="reference">Reference</option>
+          </select>
+          <!-- Below 1120px the Last change / Cited / Re-check column headers are not shown, so their sorting lives here: the same
+               sortBy(), the same state (?sort=&dir=), one select for the key and one button for the direction. -->
+          <div class="sort-pick" role="group" aria-label="Sort documents">
+            <label class="small muted" for="lib-sort">Sort</label>
+            <select id="lib-sort" :value="sortKey" aria-label="Sort by" @change="e => { const k = (e.target as HTMLSelectElement).value as SortKey; if (k !== sortKey) sortBy(k) }">
+              <option value="title">Title</option>
+              <option value="updated">Last change</option>
+              <option value="citations">Cited</option>
+              <option value="stale">Re-check</option>
+            </select>
+            <button type="button" class="icon-btn sm" :aria-label="desc ? 'Sorted high to low. Switch to low to high' : 'Sorted low to high. Switch to high to low'" :title="desc ? 'High to low' : 'Low to high'" @click="sortBy(sortKey)"><UiIcon :name="desc ? 'down' : 'up'" :size="16" /></button>
+          </div>
+          <select v-if="branched" v-model="tlSel" aria-label="Timeline">
+            <option value="">All timelines</option>
+            <option v-for="t in timelines" :key="t.id" :value="t.id">{{ '— '.repeat(t.depth) }}{{ t.name }}</option>
+          </select>
           <select v-if="tags.length" v-model="tagSel" class="only-sm" aria-label="Tag">
             <option value="">All tags</option>
             <option v-for="t in tags" :key="t.id" :value="t.id">{{ t.name }}</option>
@@ -365,6 +466,21 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
               <button v-for="k in kindOptions" :key="k.value" type="button" class="menu-item" @click="close(); setKind(k.value)"><UiIcon :name="k.icon" :size="16" />{{ k.label }}</button>
             </template>
           </UiMenu>
+          <UiMenu v-if="branched" label="Put on timeline" class="bar-menu">
+            <template #trigger><UiIcon name="branch" :size="16" />Timeline</template>
+            <template #default="{ close }">
+              <p class="menu-label">Put on timeline</p>
+              <button v-for="t in timelines" :key="t.id" type="button" class="menu-item" :class="{ indent: t.depth > 0 }" :title="t.name" @click="close(); setTimeline(t.id)"><UiIcon :name="t.id === 'main' ? 'outline' : 'branch'" :size="16" />{{ t.name }}</button>
+            </template>
+          </UiMenu>
+          <UiMenu label="Set role" class="bar-menu" data-test="role-menu">
+            <template #trigger><UiIcon name="canon" :size="16" />Role</template>
+            <template #default="{ close }">
+              <button type="button" class="menu-item" @click="close(); setRole('canon')"><UiIcon name="canon" :size="16" />Set as canon source</button>
+              <button type="button" class="menu-item" @click="close(); setRole('reference')"><UiIcon name="library" :size="16" />Set as reference</button>
+              <p class="menu-label menu-help">Canon sources are read by AI review. Reference is research material: searchable, never sent to Review.</p>
+            </template>
+          </UiMenu>
           <UiButton v-if="archivedOnly" size="sm" icon="archive" @click="setArchived(false)">Unarchive</UiButton>
           <UiButton v-else size="sm" icon="archive" @click="setArchived(true)">Archive</UiButton>
           <UiButton size="sm" variant="ghost" @click="selected = new Set()">Clear</UiButton>
@@ -388,15 +504,15 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <template #actions><UiButton @click="clearFilters">Show all documents</UiButton></template>
         </UiEmptyState>
         <div v-else class="table-wrap">
-          <table>
+          <table :class="{ editable: editor }">
             <thead>
               <tr>
                 <th v-if="editor" class="sel"><label class="sel-hit"><input type="checkbox" :checked="allShown" :indeterminate="selected.size > 0 && !allShown" aria-label="Select all shown" @change="toggleAll"></label></th>
                 <th :aria-sort="ariaSort('title')"><button type="button" class="sort" @click="sortBy('title')">Title<UiIcon v-if="sortKey === 'title'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
-                <th class="hide-sm">Folder</th>
-                <th class="hide-sm" :aria-sort="ariaSort('updated')"><button type="button" class="sort" @click="sortBy('updated')">Last change<UiIcon v-if="sortKey === 'updated'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
-                <th class="num hide-sm" :aria-sort="ariaSort('citations')"><button type="button" class="sort" title="Canon facts citing this document" @click="sortBy('citations')">Cited<UiIcon v-if="sortKey === 'citations'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
-                <th class="num hide-sm" :aria-sort="ariaSort('stale')"><button type="button" class="sort" title="Canon facts citing an older version, not re-checked yet" @click="sortBy('stale')">Re-check<UiIcon v-if="sortKey === 'stale'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
+                <th class="hide-compact">Folder</th>
+                <th class="hide-compact" :aria-sort="ariaSort('updated')"><button type="button" class="sort" @click="sortBy('updated')">Last change<UiIcon v-if="sortKey === 'updated'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
+                <th class="num hide-compact" :aria-sort="ariaSort('citations')"><button type="button" class="sort" title="Canon facts citing this document" @click="sortBy('citations')">Cited<UiIcon v-if="sortKey === 'citations'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
+                <th class="num hide-compact" :aria-sort="ariaSort('stale')"><button type="button" class="sort" title="Canon facts citing an older version, not re-checked yet" @click="sortBy('stale')">Re-check<UiIcon v-if="sortKey === 'stale'" :name="desc ? 'down' : 'up'" :size="14" /></button></th>
                 <th v-if="editor" class="act"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -411,30 +527,37 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                     </form>
                     <NuxtLink v-else :to="`/documents/${d.id}`" class="doc-link">{{ d.title }}</NuxtLink>
                   </div>
-                  <div class="sub-line">
-                    <span class="mono faint">{{ d.name }}</span>
+                  <!-- Meta runs: the "·" between pieces is drawn by CSS (.sep), so a piece that wraps never starts its line with one. -->
+                  <div class="sub-line"><div class="runs">
+                    <span class="mono faint sep">{{ d.name }}</span>
                     <UiBadge v-if="d.archived_at" tone="pencil">Archived</UiBadge>
-                    <span v-if="d.origin === 'written'" class="small faint">· latest saved here</span>
-                    <span v-else-if="/\.docx$/i.test(d.name)" class="small faint">· converted from Word</span>
-                    <NuxtLink v-if="d.pending_facts" :to="`/review?doc=${d.id}`" class="small" data-test="review-doc">· Review {{ d.pending_facts }} from this document</NuxtLink>
+                    <UiBadge v-if="d.role === 'reference'" title="Reference: searchable and read by Research, never sent to Review" data-test="role-chip">Reference</UiBadge>
+                    <TimelineChip v-if="branched && d.timeline_id !== 'main'" :id="d.timeline_id" />
+                    <span v-if="d.origin === 'written'" class="small faint sep">latest saved here</span>
+                    <span v-else-if="/\.docx$/i.test(d.name)" class="small faint sep">converted from Word</span>
+                    <NuxtLink v-if="d.pending_facts" :to="`/review?doc=${d.id}`" class="small sep review-link" data-test="review-doc">Review {{ d.pending_facts }} from this document</NuxtLink>
                     <button v-for="t in d.tags.map(id => tagById.get(id)).filter(Boolean)" :key="t!.id" type="button" class="tag-btn" :title="`Show only “${t!.name}”`" @click="pickTag(t!.id)"><UiBadge :tone="t!.color" class="tag">{{ t!.name }}</UiBadge></button>
-                  </div>
-                  <ExtractionStatus :id="d.id" class="x-line" />
-                  <div class="only-sm small faint meta-sm">
-                    v{{ d.version }} · {{ shortDate(d.imported_at) }}<template v-if="d.folder_id"> · {{ folderPath(d.folder_id) }}</template> · {{ d.canon_facts }} cited
-                    <NuxtLink v-if="d.stale_facts" :to="`/documents/${d.id}/history`" class="warn-link">· {{ d.stale_facts }} to re-check<template v-if="d.outdated_facts"> ({{ d.outdated_facts }} outdated)</template></NuxtLink>
-                  </div>
+                  </div></div>
+                  <ExtractionStatus v-if="d.role !== 'reference'" :id="d.id" class="x-line" />
+                  <div class="only-compact small faint meta-sm"><div class="runs">
+                    <span class="sep"><NuxtLink v-if="d.version > 1" :to="`/documents/${d.id}/history`" class="quiet-link" :title="`See the history of ${d.title}`">v{{ d.version }}</NuxtLink><template v-else>v1</template></span>
+                    <span class="sep">{{ shortDate(d.imported_at) }}</span>
+                    <span class="sep">{{ d.origin === 'written' ? 'Written' : d.origin === 'research' ? 'Saved from research' : 'Uploaded' }}<template v-if="d.created_by_name"> by {{ d.created_by_name }}</template></span>
+                    <button v-if="d.folder_id" type="button" class="folder-link sep" @click="folderSel = d.folder_id!">{{ folderPath(d.folder_id) }}</button>
+                    <span class="sep">{{ d.canon_facts }} cited</span>
+                    <NuxtLink v-if="d.stale_facts" :to="`/documents/${d.id}/history`" class="warn-link sep">{{ d.stale_facts }} to re-check<template v-if="d.outdated_facts"> ({{ d.outdated_facts }} outdated)</template></NuxtLink>
+                  </div></div>
                 </td>
-                <td class="hide-sm folder-cell">
+                <td class="hide-compact folder-cell">
                   <button v-if="d.folder_id" type="button" class="folder-link" @click="folderSel = d.folder_id!">{{ folderPath(d.folder_id) }}</button>
                   <span v-else class="faint">—</span>
                 </td>
-                <td class="hide-sm when">
+                <td class="hide-compact when">
                   <span><NuxtLink v-if="d.version > 1" :to="`/documents/${d.id}/history`" class="quiet-link" :title="`See the history of ${d.title}`">v{{ d.version }}</NuxtLink><template v-else>v1</template> · {{ shortDate(d.imported_at) }}</span>
                   <span class="small faint">{{ d.origin === 'written' ? 'Written' : d.origin === 'research' ? 'Saved from research' : 'Uploaded' }}<template v-if="d.created_by_name"> by {{ d.created_by_name }}</template></span>
                 </td>
-                <td class="num hide-sm">{{ d.canon_facts || '—' }}</td>
-                <td class="num hide-sm">
+                <td class="num hide-compact">{{ d.canon_facts || '—' }}</td>
+                <td class="num hide-compact">
                   <NuxtLink v-if="d.stale_facts" :to="`/documents/${d.id}/history`" class="stale-link" :title="`${counted(d.stale_facts, 'canon fact')} cite an older version; ${d.outdated_facts} of them lost their quote. See what changed.`"><UiBadge :tone="d.outdated_facts ? 'bad' : 'warn'">{{ d.stale_facts }}</UiBadge></NuxtLink>
                   <span v-else class="faint">—</span>
                 </td>
@@ -445,8 +568,17 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                       <NuxtLink :to="`/documents/${d.id}`" class="menu-item"><UiIcon name="file" :size="16" />Open</NuxtLink>
                       <NuxtLink :to="`/documents/${d.id}/history`" class="menu-item"><UiIcon name="history" :size="16" />History{{ d.version > 1 ? ` (${d.version} versions)` : '' }}</NuxtLink>
                       <NuxtLink :to="`/write?doc=${d.id}`" class="menu-item"><UiIcon name="review" :size="16" />Edit text</NuxtLink>
+                      <button type="button" class="menu-item" @click="close(); fromDoc?.open({ id: d.id, title: d.title })"><UiIcon name="entities" :size="16" />Create entity from this document</button>
                       <button type="button" class="menu-item" @click="close(); startRename(d)"><UiIcon name="review" :size="16" />Rename</button>
                       <button type="button" class="menu-item" @click="close(); setArchived(!d.archived_at, [d.id])"><UiIcon name="archive" :size="16" />{{ d.archived_at ? 'Unarchive' : 'Archive' }}</button>
+                      <button v-if="d.role === 'reference'" type="button" class="menu-item" @click="close(); setRole('canon', [d.id])"><UiIcon name="canon" :size="16" />Set as canon source</button>
+                      <button v-else type="button" class="menu-item" @click="close(); setRole('reference', [d.id])"><UiIcon name="library" :size="16" />Set as reference</button>
+                      <template v-if="branched">
+                        <p class="menu-label">Timeline</p>
+                        <button v-for="t in timelines" :key="t.id" type="button" class="menu-item" :class="{ indent: t.depth > 0 }" role="menuitemradio" :aria-checked="d.timeline_id === t.id" :title="t.name" @click="close(); setTimeline(t.id, [d.id])">
+                          <UiIcon :name="d.timeline_id === t.id ? 'checked' : 'square'" :size="16" />{{ t.name }}
+                        </button>
+                      </template>
                       <p class="menu-label">Tags</p>
                       <button v-for="t in tags" :key="t.id" type="button" class="menu-item" :title="t.name" role="menuitemcheckbox" :aria-checked="d.tags.includes(t.id)" @click="organise(d.tags.includes(t.id) ? { remove_tags: [t.id] } : { add_tags: [t.id] }, `${d.tags.includes(t.id) ? 'Removed' : 'Added'} “${t.name}” ${d.tags.includes(t.id) ? 'from' : 'to'} “${d.title}”.`, [d.id])">
                         <UiIcon :name="d.tags.includes(t.id) ? 'checked' : 'square'" :size="16" /><span class="swatch" :class="t.color" />{{ t.name }}
@@ -462,6 +594,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
         <p v-if="editor && docs.length" class="drop-hint small faint hide-sm"><UiIcon name="upload" :size="14" />Drop text, Word or audio files anywhere on this page{{ currentFolder ? ` to add them to ${currentFolder.label}` : '' }}.</p>
       </section>
     </div>
+    <EntityFromDocument v-if="editor" ref="fromDoc" />
   </div>
 </template>
 
@@ -481,7 +614,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .side-item { flex: 1; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: 500 var(--text-base) var(--font-ui); text-align: left; cursor: pointer; }
 .side-item svg { color: var(--faint); }
 .side-item:hover { background: var(--sunken); color: var(--ink); }
-.side-item.on { background: var(--accent-soft); color: var(--accent); }
+.side-item.on { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
 .side-item.on svg { color: var(--accent); }
 .side-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-item .n { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--faint); }
@@ -500,7 +633,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .swatch-btn { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: var(--r-md); background: none; cursor: pointer; }
 .swatch-btn:hover { background: var(--sunken); }
 .swatch-btn[aria-checked=true] { border-color: var(--ink); }
-.swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+.swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--action); }
 .swatch-btn .swatch { width: 14px; height: 14px; }
 .swatch.good { background: var(--good); }
 .swatch.warn { background: var(--warn); }
@@ -514,17 +647,20 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .search input { padding-left: 32px; }
 .toolbar select { width: auto; flex: 0 1 auto; }
 .check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-height: 36px; padding: 0 4px; font-weight: 500; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.check input { width: 16px; height: 16px; accent-color: var(--accent); }
-.only-sm { display: none !important; }
+.check input { width: 16px; height: 16px; accent-color: var(--action-edge); }
+.only-sm, .only-compact { display: none !important; }
+.sort-pick { display: none; align-items: center; gap: var(--s-2); }
+.sort-pick select { flex: 0 1 auto; }
 .selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--line); background: var(--accent-soft); }
-.selbar b { margin-right: var(--s-2); color: var(--accent); }
+.selbar b { margin-right: var(--s-2); color: var(--accent-strong); }
 .bar-menu :deep(.menu-trigger) { gap: 6px; min-height: 30px; padding: 3px 10px; border: 1px solid var(--line-strong); background: var(--raised); font-size: var(--text-sm); font-weight: 500; }
 .bar-menu :deep(.menu-trigger svg) { color: var(--muted); }
+.lib :deep(.menu-help) { max-width: 260px; white-space: normal; font-weight: 400; }
 .status-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--line); color: var(--good); }
 .status-line.field-error { color: var(--bad); }
 
 th.sel, td.sel { width: 36px; padding-right: 0; }
-.sel input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+.sel input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--action-edge); cursor: pointer; }
 th.act, td.act { width: 40px; padding: 6px 8px; }
 .sel-hit { display: inline-grid; place-items: center; cursor: pointer; }
 .keep-whole { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
@@ -534,45 +670,75 @@ th[aria-sort] { color: var(--ink); }
 th { white-space: nowrap; }
 tbody tr:hover { background: color-mix(in srgb, var(--sunken) 45%, transparent); }
 tbody tr.picked { background: var(--accent-soft); }
-.title-cell { min-width: 220px; }
+.title-cell { min-width: 240px; }
 .title-line { display: flex; align-items: center; gap: 8px; }
 .kind { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: var(--r-sm); background: var(--sunken); color: var(--muted); }
 .doc-link { font-weight: 600; color: var(--ink); text-decoration: none; }
-.doc-link:hover { color: var(--accent); text-decoration: underline; }
+.doc-link:hover { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .rename { flex: 1; }
 .rename input { min-height: 30px; padding: 3px 8px; }
-.sub-line { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 4px 0 0 34px; }
+.sub-line { margin: 4px 0 0 34px; }
+/* Pieces sit 13px apart; a text piece (.sep) carries a "·" centred in that gap. The run is shifted 13px left inside a clipped
+   box, so whatever piece starts a line has its gap (and its dot) cut off: no orphan "·", no indent. The 4px clip margin keeps
+   focus rings whole. */
+.sub-line, .meta-sm { overflow: clip; overflow-clip-margin: 4px; }
+.runs { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; margin-left: -13px; }
+.runs > * { position: relative; margin-left: 13px; }
+.runs > .sep::before { content: "·"; position: absolute; left: -9px; width: 5px; text-align: center; color: var(--faint); pointer-events: none; }
 .sub-line .mono { font-size: var(--text-xs); }
+.review-link { white-space: nowrap; }
 .tag { font-weight: 500; }
 .tag-btn { padding: 0; border: 0; background: none; cursor: pointer; }
 .tag-btn:hover .tag { text-decoration: underline; }
 .meta-sm { margin: 4px 0 0 34px; }
 .x-line { display: flex; margin: 4px 0 0 34px; }
 .warn-link, .stale-link { color: var(--warn); text-decoration: none; }
-.folder-cell { white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+/* Folder and "Last change" may wrap so the table fits its panel at 1280–1440 (the Title column keeps 240px, ⋯ stays on screen). */
+.folder-cell { min-width: 6rem; max-width: 150px; overflow-wrap: break-word; }
 .folder-link { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
-.folder-link:hover { color: var(--accent); text-decoration: underline; }
-.quiet-link { color: var(--accent); }
+.folder-link:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; }
+.quiet-link { color: var(--ink); }
 .main td, .main th { padding-left: 10px; padding-right: 10px; }
-.when { white-space: nowrap; }
 .when span { display: block; }
+.when span:first-child { white-space: nowrap; }
 .drop-hint { display: flex; align-items: center; gap: 6px; margin: 0; padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); }
 
-@media (max-width: 900px) {
+/* The rail and the table sit side by side only while the table's own width (700px: Title 240, Folder, Last change, Cited, Re-check
+   and the row menu) fits beside the 216px rail and the gap. The content column is the viewport minus the 240px sidebar, 40px of padding and the 120px Ask gutter,
+   capped at 940px, so below a 1340px window the rail stacks under the table instead of clipping its columns. */
+@media (max-width: 1339px) {
   .lib-grid { grid-template-columns: minmax(0, 1fr); }
   .side { order: 2; position: static; max-height: none; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-4); }
+}
+/* Below 1120px the content column (window minus the 240px sidebar, 40px left padding and the 120px Ask gutter) is narrower than
+   the 700px table, so the table becomes one compact row per document: checkbox, title with its details underneath, menu. Folder,
+   Last change, Cited and Re-check move into the title cell (.only-compact). */
+@media (max-width: 1119px) {
+  .hide-compact { display: none; }
+  .sort-pick { display: flex; }
+  .only-compact { display: revert !important; }
+  .title-cell { min-width: 0; }
+  /* One row = checkbox · title · ⋯: the title takes every pixel between the two 44px targets. */
+  .main table.editable tr { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  .main table.editable tr > * { min-width: 0; }
+  .main table.editable td.sel, .main table.editable th.sel { width: auto; padding-left: 0; padding-right: 0; text-align: center; }
+  .main table.editable td.act, .main table.editable th.act { width: auto; padding: 6px 0; text-align: center; }
+  .sub-line, .meta-sm, .x-line { margin-left: 0; }
+  th.sel, td.sel { width: 44px; }
+}
+@media (max-width: 900px) {
   .only-sm { display: revert !important; }
 }
 @media (max-width: 720px) {
   .side { grid-template-columns: minmax(0, 1fr); }
   .toolbar { padding: var(--s-3); }
   .toolbar select { flex: 1 1 40%; }
-  .title-cell { min-width: 0; }
-  .sub-line, .meta-sm, .x-line { margin-left: 0; }
+  .sort-pick { flex: 1 1 100%; }
+  .sort-pick select { flex: 1 1 auto; }
+  .keep-whole { min-height: 44px; }
   .selbar { padding: var(--s-2) var(--s-3); }
   .icon-btn.sm { width: 44px; height: 44px; }
   .side-item, .check, .sort { min-height: 44px; }
-  th.sel, td.sel { width: 44px; }
   .sel-hit { min-width: 44px; min-height: 44px; }
   .row-menu :deep(.menu-trigger) { width: 44px; height: 44px; }
   .bar-menu :deep(.menu-trigger) { min-height: 44px; }

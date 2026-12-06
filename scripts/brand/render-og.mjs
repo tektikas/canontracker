@@ -9,7 +9,7 @@ if (!base) throw new Error('Usage: node scripts/brand/render-og.mjs <baseUrl>')
 const html = readFileSync(new URL('./og.html', import.meta.url), 'utf8')
 const out = new URL('../../public/', import.meta.url).pathname
 const cli = (...args) => {
-  const output = execFileSync('playwright-cli', [`-s=${process.env.BRAND_SESSION ?? 'og'}`, ...args], { encoding: 'utf8' })
+  const output = execFileSync(process.env.PLAYWRIGHT_CLI ?? 'playwright-cli', [`-s=${process.env.BRAND_SESSION ?? 'og'}`, ...args], { encoding: 'utf8' })
   if (output.includes('### Error')) throw new Error(output)
   console.log(`playwright-cli ${args[0]}: passed`)
 }
@@ -22,7 +22,7 @@ try {
       await page.emulateMedia({ colorScheme: 'light' });
       await page.setContent(${JSON.stringify(html.replace('<html lang="en">', `<html lang="en" data-variant="${variant}" data-origin="${base}">`))}, { waitUntil: 'networkidle' });
       await page.evaluate(() => document.fonts.ready);
-      if (!await page.evaluate(async () => (await document.fonts.load('600 56px "Instrument Sans"')).length)) throw new Error('Instrument Sans did not load');
+      if (!await page.evaluate(async () => (await document.fonts.load('800 56px "Literata"')).length && (await document.fonts.load('600 20px "Figtree"')).length)) throw new Error('Literata or Figtree did not load');
       if (!await page.locator('.art').evaluate(img => img.complete ? img.naturalWidth : new Promise(r => { img.onload = () => r(img.naturalWidth); img.onerror = () => r(0) }))) throw new Error('art did not load');
       await page.screenshot({ path: '${out}og-${variant}.png' });
     }`)

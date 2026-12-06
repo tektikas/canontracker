@@ -4,8 +4,8 @@ export const ROLES = ['viewer', 'editor', 'admin', 'owner'] as const
 export type Role = typeof ROLES[number]
 export const atLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min)
 
-export interface UserRow { id: string, email: string, name: string, password_hash: string, last_project_id: string | null, created_at: string }
-export interface ProjectRow { id: string, studio_id: string, name: string, created_at: string, medium: string, art_style: string, severity_defaults: string, research_profile: string }
+export interface UserRow { id: string, email: string, name: string, password_hash: string, last_project_id: string | null, created_at: string, guest?: number, email_verified_at?: string | null, disabled_at?: string | null }
+export interface ProjectRow { id: string, studio_id: string, name: string, created_at: string, medium: string, art_style: string, severity_defaults: string, research_profile: string, language: string | null, language_source: string | null, calendar: string | null, calendar_suggest: string | null, calendar_suggestion: string | null, calendar_suggested_at: string | null, calendar_suggest_doc: string | null }
 export interface Access {
   user: { id: string, name: string, email: string }
   project: ProjectRow
@@ -19,18 +19,23 @@ export type TokenLevel = typeof TOKEN_LEVELS[number]
 
 const fail = (statusCode: number, statusMessage: string, message: string) => createError({ statusCode, statusMessage, message })
 
-// The signed-in user, re-read from the database so a deleted account or stale cookie never passes.
+export const ACCOUNT_DISABLED = 'This account is disabled. Contact CanonTracker.'
+
+// The signed-in user, re-read from the database so a deleted account, a disabled one or a stale cookie never passes.
 export async function requireUser(event: H3Event) {
   // An MCP tool calling a panel route in-process (server/utils/mcp-panel.ts) acts as its token's owner, in its project.
   const agent = event.context.mcpAccess as Access | undefined
   if (agent) {
     const user = useDb().prepare('select * from users where id = ?').get(agent.user.id) as unknown as UserRow | undefined
     if (!user) throw fail(401, 'UNAUTHENTICATED', 'Log in to continue.')
+    if (user.disabled_at) throw fail(401, 'ACCOUNT_DISABLED', ACCOUNT_DISABLED)
     return { user, session: { user: { id: user.id }, projectId: agent.project.id } as Awaited<ReturnType<typeof getUserSession>> }
   }
   const session = await getUserSession(event)
   const user = session.user && useDb().prepare('select * from users where id = ?').get(session.user.id) as unknown as UserRow | undefined
   if (!user) throw fail(401, 'UNAUTHENTICATED', 'Log in to continue.')
+  // Disabled by an operator (server/utils/admin-users.ts): the cookie still opens, but the account doesn't.
+  if (user.disabled_at) throw fail(401, 'ACCOUNT_DISABLED', ACCOUNT_DISABLED)
   return { user, session }
 }
 
@@ -101,7 +106,7 @@ export function cleanName(v: unknown, what: string, max = 80) {
 }
 export function cleanEmail(v: unknown) {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : ''
-  if (s.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw bad('Enter a valid email address.')
+  if (s.length > 254 || !/^[^\s@<>",;\\]+@[^\s@<>",;\\]+\.[^\s@<>",;\\]+$/.test(s)) throw bad('Enter a valid email address.')
   return s
 }
 export const MIN_PASSWORD = 8

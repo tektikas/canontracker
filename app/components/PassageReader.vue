@@ -2,13 +2,14 @@
 import type { SelectionMode, TextSelection } from './SelectionDialog.vue'
 
 // A source document read as passages with line numbers. `active` highlights one passage; `quote` marks the cited words inside it.
-// `contained`: the reader is its own scroll box (review split view) and keeps the active passage centred in it.
+// `clamp` (the review split view): only the passages around the active one show (3 each side), with an inline Show more context /
+// Show less that widens it in the page's flow. The reader never scrolls inside itself.
 // `annotate`: selecting words offers "Add fact", "Add entity" and "Add note" (keys F, E and N). `research`: it offers "Research this"
 // (key R), which opens the chat in Research mode with the selection quoted, and "Check continuity" (key C), which checks the
 // selection against canon in the chat (Canon mode). `notes` puts a marker beside passages that have one.
 const props = defineProps<{
-  doc: { id?: string, title?: string, content: string, passages: Record<string, any>[] }
-  active?: string | null, quote?: string, contained?: boolean, annotate?: boolean, research?: boolean
+  doc: { id?: string, title?: string, content: string, passages: Record<string, any>[], timeline_id?: string | null }
+  active?: string | null, quote?: string, clamp?: boolean, annotate?: boolean, research?: boolean
   notes?: { id: string, anchor: string | null, status: string }[]
 }>()
 const emit = defineEmits<{ saved: [kind: 'fact' | 'note', result: Record<string, any>], notes: [passageId: string] }>()
@@ -40,13 +41,73 @@ const markOf = (id: string) => {
 }
 
 const root = ref<HTMLElement>()
-watch(() => [props.active, props.doc] as const, async () => {
-  if (!props.contained) return
-  await nextTick()
-  const box = root.value
-  const el = box?.querySelector<HTMLElement>('.passage.active')
-  if (box) box.scrollTop = el ? el.offsetTop - (box.clientHeight - el.offsetHeight) / 2 : 0
-}, { immediate: true, flush: 'post' })
+
+// The clamped window (`clamp`), capped by characters, never by "the rest of the document": the cited passage first, cut around the quoted
+// words when it is long (a passage can run to thousands of characters), then its neighbours, the one after before the one before, a
+// long one cut with a fade, until FIRST characters show (and at most SIDE passages each side). Each "Show more context" adds STEP
+// characters and SIDE more passages each side; "Open document" is the way to the whole text. No active passage: the first passages.
+const FIRST = 900
+const STEP = 1200
+const SIDE = 3
+const steps = defineModel<number>('steps', { default: 0 })
+watch(() => [props.active, props.doc.id, props.quote] as const, () => { steps.value = 0 })
+type Piece = { p: Record<string, any>, text: string, mark: [number, number] | null, head: boolean, tail: boolean }
+// Cut at a word edge, never inside a word.
+const wordStart = (t: string, i: number) => { if (i <= 0) return 0; const j = t.slice(i, i + 40).search(/\s/); return j < 0 ? i : i + j + 1 }
+const wordEnd = (t: string, i: number) => { if (i >= t.length) return t.length; const j = t.slice(Math.max(0, i - 40), i).search(/\s\S*$/); return j < 0 ? i : Math.max(0, i - 40) + j }
+function piece(p: Record<string, any>, from: number, to: number, mark: [number, number] | null): Piece {
+  const t = String(p.text)
+  return { p, text: t.slice(from, to), mark: mark && mark[0] >= from ? [mark[0] - from, Math.min(mark[1], to) - from] : mark ? [0, Math.max(0, Math.min(mark[1], to) - from)] : null, head: from > 0, tail: to < t.length }
+}
+const view = computed<{ pieces: Piece[], more: boolean }>(() => {
+  const ps = props.doc.passages
+  const whole = (p: Record<string, any>) => piece(p, 0, String(p.text).length, marked(p))
+  if (!props.clamp) return { pieces: ps.map(whole), more: false }
+  const budget = FIRST + STEP * steps.value
+  const side = SIDE * (steps.value + 1)
+  const i = ps.findIndex(p => p.id === props.active)
+  const before: Piece[] = []
+  const after: Piece[] = []
+  let used = 0
+  let from = i < 0 ? 0 : i
+  let to = i < 0 ? 0 : i + 1
+  let cut = false
+  let mid: Piece | undefined
+  if (i >= 0) {
+    const t = String(ps[i]!.text)
+    const m = marked(ps[i]!)
+    if (t.length <= budget) mid = whole(ps[i]!)
+    else {
+      const centre = m ? Math.round((m[0] + m[1]) / 2) : 0
+      let a = m && m[1] - m[0] >= budget ? m[0] : Math.max(0, Math.min(t.length - budget, centre - Math.round(budget / 2)))
+      let b = Math.min(t.length, a + budget)
+      a = wordStart(t, a)
+      b = wordEnd(t, b)
+      mid = piece(ps[i]!, a, b, m)
+      cut = true
+    }
+    used = mid.text.length
+  }
+  // Neighbours: alternate, after first; one that does not fit is cut to what is left.
+  let fwd = to
+  let back = from - 1
+  const room = () => budget - used
+  while (room() > 0 && (after.length < side || before.length < side) && (fwd < ps.length || back >= 0)) {
+    const takeAfter = fwd < ps.length && after.length < side && (before.length >= after.length || back < 0 || before.length >= side)
+    const takeBefore = !takeAfter && back >= 0 && before.length < side
+    if (!takeAfter && !takeBefore) break
+    const p = ps[takeAfter ? fwd : back]!
+    const t = String(p.text)
+    const left = room()
+    const pc = t.length <= left ? whole(p) : takeAfter ? piece(p, 0, wordEnd(t, left), null) : piece(p, wordStart(t, t.length - left), t.length, null)
+    if (t.length > left) cut = true
+    used += pc.text.length
+    if (takeAfter) { after.push(pc); fwd++ } else { before.unshift(pc); back-- }
+  }
+  const pieces = [...before, ...(mid ? [mid] : []), ...after]
+  return { pieces, more: cut || back >= 0 || fwd < ps.length }
+})
+const shown = computed(() => view.value.pieces)
 
 // Selection → a small toolbar under it. The quote is the selected text as the passage holds it (white-space: pre-wrap keeps
 // line breaks), trimmed at the ends; the server checks it again before storing anything.
@@ -68,7 +129,7 @@ function readSelection() {
     const passage = props.doc.passages.find(p => p.id === a.closest('.passage')!.id)
     const quote = s.toString().trim()
     sel.value = passage && quote && props.doc.id
-      ? { doc: { id: props.doc.id, title: props.doc.title ?? '' }, passage: { id: passage.id, start_line: passage.start_line, end_line: passage.end_line }, quote, ...pos }
+      ? { doc: { id: props.doc.id, title: props.doc.title ?? '', timeline_id: props.doc.timeline_id ?? 'main' }, passage: { id: passage.id, start_line: passage.start_line, end_line: passage.end_line }, quote, ...pos }
       : null
   }, 120)
 }
@@ -117,10 +178,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="reader" :class="{ contained }" :style="{ '--gutter': gutter }">
+  <div ref="root" class="reader" :class="{ clamp }" :style="{ '--gutter': gutter }">
     <div
-      v-for="p in doc.passages" :id="String(p.id)" :key="String(p.id)"
-      class="passage" :class="{ active: active === p.id, heading: heading(p) }"
+      v-for="{ p, text, mark, head, tail } in shown" :id="String(p.id)" :key="String(p.id)"
+      class="passage" :class="{ active: active === p.id, heading: heading(p), 'cut-head': head, 'cut-tail': tail }"
       :aria-current="active === p.id ? 'location' : undefined"
     >
       <span class="ln">
@@ -134,8 +195,13 @@ onBeforeUnmount(() => {
         </button>
       </span>
       <span class="text">
-        <StoryText :text="p.text" :mark="marked(p)" />
+        <StoryText :text="head ? `…${text}` : text" :mark="mark && head ? [mark[0] + 1, mark[1] + 1] : mark" />
       </span>
+    </div>
+
+    <div v-if="clamp && (view.more || steps > 0)" class="reader-steps">
+      <button v-if="view.more" type="button" class="reader-more" @click="steps++">Show more context</button>
+      <button v-if="steps > 0" type="button" class="reader-more" @click="steps = 0">Show less</button>
     </div>
 
     <Teleport v-if="annotate || research" to="body">
@@ -158,10 +224,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .reader { display: grid; gap: 2px; max-width: 72ch; }
-.reader.contained { position: relative; overflow-y: auto; overscroll-behavior: contain; max-width: none; }
+.reader.clamp { max-width: none; }
+.reader-more { display: block; justify-self: start; min-height: 36px; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.reader-more:hover { text-decoration-color: currentColor; }
+.reader-more .faint { color: var(--faint); }
+.passage.cut-tail .text::after { content: '…'; }
+/* A neighbour cut short fades where it was cut; the cited passage shows the quote, never under a fade. */
+.passage.cut-tail:not(.active) .text { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.8em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.8em), transparent); }
+.passage.cut-head:not(.active) .text { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 1.8em), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 1.8em), transparent); }
+.reader-steps { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); }
+@media (max-width: 720px) { .reader-more { min-height: 44px; } }
 .passage { grid-template-columns: max(44px, var(--gutter)) 1fr; scroll-margin-top: 96px; }
 .passage .ln { display: grid; justify-items: end; align-content: start; gap: 4px; text-align: right; }
-.passage .text { font-size: var(--text-md); }
+.passage .text { font-size: 1.0625rem; line-height: 1.7; text-wrap: pretty; }
+.passage .ln { border-right: 1px solid var(--line); padding-right: var(--s-2); }
 .passage.heading .text { font-weight: 600; font-size: var(--text-lg); line-height: 1.4; }
 .passage.heading { padding-top: var(--s-3); }
 .speaker { font: 600 var(--text-xs) var(--font-ui); color: var(--muted); }
@@ -171,7 +247,7 @@ onBeforeUnmount(() => {
   font: 600 11px/1 var(--font-ui); cursor: pointer;
 }
 .note-mark:hover { border-color: currentColor; }
-.note-mark.ready { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); color: var(--accent); }
+.note-mark.ready { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); color: var(--accent-strong); }
 .note-mark.done { border-color: var(--line); background: none; color: var(--faint); }
 .sel-bar {
   position: fixed; z-index: 60; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px;
@@ -181,11 +257,16 @@ onBeforeUnmount(() => {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm);
   background: none; color: var(--ink); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; white-space: nowrap;
 }
-.sel-btn:hover, .sel-btn:focus-visible { background: var(--accent-soft); color: var(--accent); }
+.sel-btn:hover, .sel-btn:focus-visible { background: var(--accent-soft); color: var(--ink); }
 .sel-btn svg { color: var(--accent); }
 .sel-btn.research svg { color: var(--research); }
 .sel-btn.research:hover, .sel-btn.research:focus-visible { background: var(--research-soft); color: var(--research); }
 .sel-multi { padding: 6px 10px; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
+/* A linked passage (/documents/<id>#<passage>) lands below what stays on top of it: under 900px the 52px top bar plus the sticky
+   Find / Line bar (one row of 44px controls on phones), then a little air. */
+@media (max-width: 900px) {
+  .reader .passage { scroll-margin-top: calc(52px + 64px + var(--s-4)); }
+}
 @media (max-width: 720px) {
   /* Five actions wrap to two rows: centre the bar on the screen so it never runs off the edge. */
   .sel-bar { flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 16px); left: 50% !important; }

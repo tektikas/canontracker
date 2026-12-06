@@ -12,6 +12,13 @@ import { candidateFingerprint } from '../shared/utils/review.ts'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body) => METRICS_ADMIN
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 
 function client() {
   let cookie = ''
@@ -31,7 +38,7 @@ const sorted = a => [...a].sort()
 const load = (c, body, raw) => c('/api/demo/load', { method: 'POST', body, raw })
 
 const a = client()
-check('sign up', (await a('/api/auth/signup', { method: 'POST', body: { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' } })).status, 200)
+check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Samples Studio' } })).data
 check('create Lantern Row project', (await a('/api/projects', { method: 'POST', body: { name: 'Lantern Row (sample)', studio_id: studio.id } })).status, 200)
 

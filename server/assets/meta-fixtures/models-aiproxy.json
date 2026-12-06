@@ -1,0 +1,293 @@
+{
+  "_note": "GET /models as aiproxy answers it for a client key: NOT recorded. Built from infra's description of aiproxy 573 (live 4 Dec 2026 16:49 UTC): only the key's allowed Meta models, bare and meta/-prefixed (15 here), OpenRouter-style pricing in USD per token as strings (prompt, completion, maybe input_cache_read), context_length, top_provider.max_completion_tokens, supported_parameters, and reasoning_efforts on reasoning models only. pricing.image and pricing.audio_second are aiproxy 574's (pending at infra). The price VALUES are placeholders for the probes, not Meta's or aiproxy's real prices. muse-wonder-1.0 carries OpenRouter's -1 (variable price, read as unknown) and sam-3.1 no pricing, so the parser's odd cases are exercised. Plain Meta (no pricing, no efforts) is models-list.json.",
+  "request": {
+    "method": "GET",
+    "path": "/models",
+    "body": null
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "id": "muse-spark-1.3",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 262144,
+        "pricing": {
+          "prompt": "0.0000004",
+          "completion": "0.0000032",
+          "input_cache_read": "0.0000001"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "muse-spark-1.3-contributor",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 262144,
+        "pricing": {
+          "prompt": "0.0000004",
+          "completion": "0.0000032",
+          "input_cache_read": "0.0000001"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "muse-spark-1.2",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 131072,
+        "pricing": {
+          "prompt": "0.0000003",
+          "completion": "0.0000024"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "muse-spark-1.1",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 131072,
+        "pricing": {
+          "prompt": "0.0000002",
+          "completion": "0.0000008"
+        },
+        "top_provider": {
+          "max_completion_tokens": 8192
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "response_format",
+          "temperature",
+          "tools"
+        ]
+      },
+      {
+        "id": "muse-image-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "image": "0.04"
+        }
+      },
+      {
+        "id": "muse-voice-transcribe-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "audio_second": "0.0001"
+        }
+      },
+      {
+        "id": "muse-wonder-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "-1",
+          "completion": "-1"
+        }
+      },
+      {
+        "id": "sam-3.1",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta"
+      },
+      {
+        "id": "meta/muse-spark-1.3",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 262144,
+        "pricing": {
+          "prompt": "0.0000004",
+          "completion": "0.0000032",
+          "input_cache_read": "0.0000001"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "meta/muse-spark-1.3-contributor",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 262144,
+        "pricing": {
+          "prompt": "0.0000004",
+          "completion": "0.0000032",
+          "input_cache_read": "0.0000001"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "meta/muse-spark-1.2",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 131072,
+        "pricing": {
+          "prompt": "0.0000003",
+          "completion": "0.0000024"
+        },
+        "top_provider": {
+          "max_completion_tokens": 32768
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "reasoning_effort",
+          "response_format",
+          "temperature",
+          "tool_choice",
+          "tools"
+        ],
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "id": "meta/muse-spark-1.1",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "context_length": 131072,
+        "pricing": {
+          "prompt": "0.0000002",
+          "completion": "0.0000008"
+        },
+        "top_provider": {
+          "max_completion_tokens": 8192
+        },
+        "supported_parameters": [
+          "max_completion_tokens",
+          "response_format",
+          "temperature",
+          "tools"
+        ]
+      },
+      {
+        "id": "meta/muse-image-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "image": "0.04"
+        }
+      },
+      {
+        "id": "meta/muse-voice-transcribe-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "audio_second": "0.0001"
+        }
+      },
+      {
+        "id": "meta/muse-wonder-1.0",
+        "object": "model",
+        "created": 0,
+        "owned_by": "meta",
+        "pricing": {
+          "prompt": "-1",
+          "completion": "-1"
+        }
+      }
+    ]
+  }
+}

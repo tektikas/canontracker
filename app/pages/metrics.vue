@@ -1,9 +1,13 @@
 <script setup lang="ts">
-// Viewers read only; the server refuses their writes too (server/middleware/access.ts).
-const editor = computed(() => canEdit(useMe().value))
+// Site admins only: anyone else who types /metrics goes Home before the page (and its two 403 requests) exists.
+definePageMeta({ middleware: () => { if (!useMe().value?.user?.site_admin) return navigateTo('/') } })
+// Only site admins get here, so everyone here may run the evaluation, even as a viewer of this project (server/middleware/access.ts allows it).
 const { data: runs, refresh } = await useFetch('/api/eval')
 const { data: calls, refresh: refreshCalls } = await useFetch('/api/model-calls')
 const callPage = useShowMore(calls, 25)
+// On a phone the model-calls table scrolls sideways: the cut edge fades so the Result column never ends mid-word with no cue.
+const callsWrap = ref<HTMLElement>()
+const { check: checkCalls } = useOverflowMore(callsWrap)
 const busy = ref(false)
 const error = ref('')
 const latest = computed(() => runs.value?.[0])
@@ -41,7 +45,7 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
 <template>
   <UiPageHeader title="Measurements">
     <template #actions>
-      <UiButton v-if="editor && (demo || latest)" variant="primary" :loading="busy" :disabled="busy" @click="run">{{ busy ? 'Measuring…' : 'Run evaluation' }}</UiButton>
+      <UiButton v-if="demo || latest" variant="primary" :loading="busy" :disabled="busy" @click="run">{{ busy ? 'Measuring…' : 'Run evaluation' }}</UiButton>
     </template>
     Targets from the MVP acceptance list, measured on the current data.
   </UiPageHeader>
@@ -55,7 +59,7 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
 
   <UiEmptyState v-if="!latest && demo" title="Not run yet" icon="metrics">
     For a full run: review candidates, scan conflicts and decide A1, then run the evaluation. It scores the data as it is now.
-    <template v-if="editor" #actions><UiButton variant="primary" :loading="busy" @click="run">Run evaluation</UiButton></template>
+    <template #actions><UiButton variant="primary" :loading="busy" @click="run">Run evaluation</UiButton></template>
   </UiEmptyState>
   <UiEmptyState v-else-if="!latest" title="Measured on the demo story" icon="metrics">
     The targets are scored against a hand-labeled gold set for a demo story (Broken Tide or The Ashbell Pass), so this project has nothing to measure.
@@ -107,14 +111,14 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
   </template>
 
   <UiPanel flush title="Model calls" description="Every call to the model (Meta Model API, Muse Spark): what it was for, which sources it saw, how long it took. Prompts, keys and full documents are not stored." class="gap">
-    <p v-if="!calls?.length" class="empty-note muted">No model calls yet.</p>
-    <div v-else class="table-wrap">
+    <UiEmptyState v-if="!calls?.length" title="No model calls yet" icon="metrics">Each time the AI reads a document or answers a question, the call is listed here.</UiEmptyState>
+    <div v-else ref="callsWrap" class="table-wrap" @scroll.passive="checkCalls">
       <table>
         <thead><tr><th>Time</th><th>Purpose</th><th>Model · prompt</th><th class="hide-sm">Inputs</th><th>Result</th><th class="hide-sm">Latency</th></tr></thead>
         <tbody>
           <tr v-for="c in callPage.visible.value" :key="c.id">
             <td class="mono small nowrap">{{ clock(c.created_at) }}</td>
-            <td><UiBadge tone="accent">{{ c.purpose.replace('_', ' ') }}</UiBadge></td>
+            <td><UiBadge>{{ c.purpose.replace('_', ' ') }}</UiBadge></td>
             <td>
               <UiBadge :tone="tone(c.model_id)" dot>{{ provenance(c.model_id).label }}</UiBadge>
               <div class="mono small muted">{{ c.model_id }} · {{ c.prompt_version }}</div>
@@ -142,7 +146,7 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
 .score { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); padding: var(--s-5); display: grid; gap: var(--s-4); }
 .score-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); }
 .score-num { font-size: var(--text-xl); }
-.score-num b { font-size: var(--text-2xl); font-weight: 600; }
+.score-num b { font: 650 var(--text-2xl) var(--font-heading); }
 .score-label { color: var(--muted); }
 .missed { color: var(--bad); font-weight: 600; }
 .bar { display: flex; gap: 3px; }
@@ -164,5 +168,4 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
   tr:has(.measure) { border-top: 1px solid var(--line); }
   thead:has(+ tbody .measure) { display: none; }
 }
-.empty-note { margin: 0; padding: var(--s-4); }
 </style>

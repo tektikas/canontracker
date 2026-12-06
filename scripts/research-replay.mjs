@@ -17,9 +17,13 @@ const check = (label, actual, expected) => { assert.deepEqual(actual, expected, 
 
 const rows = []
 let baseUrl = `${fake}/v1`
+let request = { user: { id: 'usr_siteadmin' } } // what access() reads: a site admin on the web, unless a case says otherwise (operator-text.ts)
+let search = { searchBaseUrl: '', searchApiKey: '' }
 Object.assign(globalThis, {
-  useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId: 'muse-spark-1.3', metaApiKey: 'fixture', modelMode: 'meta' }),
-  useDb: () => ({ prepare: () => ({ run: (...a) => rows.push({ purpose: a[1], status: a[7], summary: a[9], error: a[10], step: a[13], tool: a[14] }) }) }),
+  useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId: 'muse-spark-1.3', metaApiKey: 'fixture', modelMode: 'meta', ...search }),
+  useDb: () => ({ prepare: () => ({ all: () => [], run: (...a) => rows.push({ purpose: a[1], status: a[7], summary: a[9], error: a[10], step: a[13], tool: a[14] }) }) }),
+  access: () => request,
+  siteAdminEntries: () => ({ ids: new Set(['usr_siteadmin']), ignored: [] }),
   newId: p => `${p}_${rows.length}`,
   now: () => new Date().toISOString(),
   createError: o => Object.assign(new Error(o.message), o),
@@ -30,6 +34,7 @@ Object.assign(globalThis, {
     return data
   },
 })
+Object.assign(globalThis, await import('../server/utils/operator-text.ts')) // operatorMayRead, notConfiguredError
 Object.assign(globalThis, await import('../server/utils/model.ts')) // apiKey, apiFailure, PROMPT_VERSIONS as the app has them
 const { runAgent, EFFORT } = await import('../server/utils/agent.ts')
 
@@ -93,6 +98,16 @@ console.log('ok  a real 400 is shown as is')
 await sent('refused request', 1)
 check('one failed trace row', rows.map(r => [r.step, r.status]), [[0, 'failed']])
 
+// 3a. The same refusal for a member: one plain sentence, none of Meta's words, the code unchanged. The trace row (site admins only)
+// keeps the full text either way.
+rows.length = 0
+request = { user: { id: 'usr_member' } }
+await queue(['error-responses-bad-combo'])
+await assert.rejects(agent(), e => e.message === 'Research failed: the AI service couldn’t handle this request. Nothing was stored.' && e.statusMessage === 'MODEL_UNAVAILABLE' && !/Meta|reasoning|previous_response_id|provider/.test(e.message))
+await sent('refused request, member', 1)
+check('the trace keeps the provider’s words', rows.map(r => /^Research failed: AI provider error 400 — `reasoning\.encrypted_content`/.test(r.error)), [true])
+request = { user: { id: 'usr_siteadmin' } }
+
 // 3b. The model calls a tool it wasn't offered (the same recorded run, with fall_time not in the list: as a gateway's own
 // omniroute_web_search would be). It is in the trace as an unknown tool, the model is told, and it is no tool call of the run,
 // so Research never lists it under Calculations.
@@ -124,6 +139,32 @@ check('another gateway: one retry without max_tool_calls', bodies.map(b => 'max_
 bodies.length = 0
 await assert.rejects(agent())
 check('…and it is left out from then on', bodies.map(b => 'max_tool_calls' in b), [false])
+
+// 5. Web search runs at the search route (NUXT_SEARCH_BASE_URL + NUXT_SEARCH_API_KEY) when one is set, every step; a run without
+// web search stays on NUXT_META_BASE_URL; a search route without its key is refused before any request.
+const seen = []
+globalThis.$fetch = async (url, o) => {
+  seen.push([url, o.headers?.Authorization])
+  throw Object.assign(new Error('HTTP 401'), { statusCode: 401, data: { error: { message: 'stop here' } } })
+}
+baseUrl = 'https://aiproxy.example/v1'
+search = { searchBaseUrl: 'https://api.meta.example/v1/', searchApiKey: 'search-key' }
+await assert.rejects(agent())
+check('a web search run goes to the search route with its key', seen, [['https://api.meta.example/v1/responses', 'Bearer search-key']])
+seen.length = 0
+await assert.rejects(runAgent({ purpose: 'continuity', target: { type: 'continuity', id: 'cr_replay' }, projectId: 'p_replay', instructions: 'Check.', input: 'Draft.', tools: [fallTime], webSearch: false, effort: 'low', label: 'Continuity check' }))
+check('a run without web search stays on NUXT_META_BASE_URL', seen, [['https://aiproxy.example/v1/responses', 'Bearer fixture']])
+seen.length = 0
+search = { searchBaseUrl: 'https://api.meta.example/v1', searchApiKey: '' }
+await assert.rejects(agent(), e => e.statusMessage === 'MODEL_NOT_CONFIGURED' && /web search provider’s key isn’t set/.test(e.message) && !/NUXT_/.test(e.message)) // a site admin: the cause, no env name
+request = { user: { id: 'usr_member' } }
+await assert.rejects(agent(), e => e.statusMessage === 'MODEL_NOT_CONFIGURED' && e.message === 'AI isn’t available right now. It should be back shortly.') // everyone else: one plain line
+request = { user: { id: 'usr_siteadmin' } }
+check('a search route without its key sends nothing', seen, [])
+search = { searchBaseUrl: '', searchApiKey: '' }
+seen.length = 0
+await assert.rejects(agent())
+check('no search route: web search runs use NUXT_META_BASE_URL as before', seen, [['https://aiproxy.example/v1/responses', 'Bearer fixture']])
 globalThis.$fetch = realFetch
 baseUrl = `${fake}/v1`
 

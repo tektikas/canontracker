@@ -4,8 +4,8 @@
 // candidate gets its own audit event with the actor, plus one summary event; sending the list again accepts nothing new;
 // a viewer gets 403 and another studio's ids are not found. The single-candidate review path still refuses an unverified quote.
 // Each candidate goes with the fingerprint of what the sheet showed (the same shared function the page uses); if a merge, a
-// new version the evidence moved to, or a newer version that left its citation stale changed one since, the whole decision is
-// refused with 409, the changed ones named, and nothing is accepted.
+// new version the evidence moved to changed one since, the whole decision is refused with 409, the changed ones named, and
+// nothing is accepted. A candidate whose quote a newer version dropped is rejected automatically then, and skipped as decided.
 import assert from 'node:assert/strict'
 import { candidateFingerprint } from '../shared/utils/review.ts'
 
@@ -79,7 +79,8 @@ async function refused(label, shown, change) {
   const canonBefore = (await a('/api/stats')).data.canon
   const auditBefore = await auditCount()
   const fresh = new Map((await pendingNow()).map(f => [f.id, f]))
-  const changed = shown.filter(f => candidateFingerprint(fresh.get(f.id)) !== candidateFingerprint(f)).map(f => f.id)
+  // A shown candidate no longer pending (rejected automatically by a newer version) is skipped as decided, not "changed".
+  const changed = shown.filter(f => fresh.has(f.id) && candidateFingerprint(fresh.get(f.id)) !== candidateFingerprint(f)).map(f => f.id)
   const res = await bulk(a, shown)
   check(`${label}: refused with 409`, [res.status, res.data.statusMessage], [409, 'CHANGED_SINCE_SHOWN'])
   check(`${label}: names exactly the changed candidates`, [...res.data.data.changed].sort(), [...changed].sort())
@@ -116,18 +117,20 @@ res = await refused('evidence moved to a new version', shown, async () => {
 })
 check('moved: the changed ones cite the new version', res.changed.length > 0 && res.changed.every(id => res.fresh.get(id).evidence.some(e => e.document_version === 2)), true)
 
-// 3. A newer version that drops a cited quote: that citation stays on v1 and is now stale.
+// 3. A newer version that drops a cited quote: that candidate is rejected automatically ("Changed in" / "Not in the newer version (v2)"),
+// never accepted; the source's other candidates moved to v2, so the sheet is still refused.
 shown = (await pendingNow()).filter(verified)
-const docB = docs.find(d => d.id !== docA.id && shown.some(f => cites(f, d)))
+const docB = docs.find(d => d.id !== docA.id && shown.filter(f => cites(f, d)).length >= 2)
 const target = shown.find(f => cites(f, docB))
-res = await refused('source went stale', shown, async () => {
+res = await refused('source dropped a quote', shown, async () => {
   const full = (await a(`/api/documents/${docB.id}`)).data
   const quote = target.evidence.find(e => e.verified).quote
   const up = (await a('/api/documents', { method: 'POST', form: filesForm([[docB.filename.split('/').pop(), full.content.replace(quote, 'Something else entirely.')]], docB.folder_id) })).data.results[0]
   assert.equal(up.version, 2)
 })
-const stale = res.fresh.get(target.id).evidence.find(e => e.verified)
-check('stale: the dropped quote’s candidate is named and cites v1 of a v2 source', [res.changed.includes(target.id), stale.document_version, stale.latest_version], [true, 1, 2])
+const gone = (await a('/api/facts?status=rejected')).data.find(f => f.id === target.id)
+check('dropped quote: its candidate is rejected automatically, not named as changed, still citing v1', [res.changed.includes(target.id), res.fresh.has(target.id), /^(Changed in|Not in) the newer version \(v2\)$/.test(gone?.rationale), gone?.decided_by, gone?.evidence.find(e => e.verified)?.document_version], [false, false, true, null, 1])
+check('dropped quote: the source’s other candidates moved, so the sheet was refused', res.changed.length > 0, true)
 
 // The person reopens the sheet (fresh list) and confirms: now it goes through.
 const fresh = await pendingNow()

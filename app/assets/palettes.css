@@ -1,0 +1,209 @@
+/* Colour palettes a person picks in Settings → Profile → Colours (shared/utils/palettes.ts, users.palette). The signed-in app's
+   layout puts data-palette on <html>; the public site, share links, print and e-mails never get it, so they keep main.css's
+   default. One rule per palette: every colour token as light-dark(light, dark), which follows the theme main.css sets
+   (color-scheme: system, or the saved switch), so the light/dark switch is independent of the palette. Screens only: print
+   keeps the default light set. data-palette-preview draws a palette inside one element (the swatches in Settings).
+   `paper` is the default: its values must equal main.css (scripts/palette-contrast-check.ts checks it, and every text and
+   part pair of every palette in both themes). Loaded after main.css: same specificity, so a palette's rule wins. The rules sit
+   in @supports (light-dark()): a browser without it keeps main.css's tokens, that is Paper, instead of losing every colour. */
+@media screen {
+  @supports (color: light-dark(#000, #fff)) {
+    [data-palette-preview=paper] {
+      --canvas: light-dark(#fff8ef, #261c30);
+      --surface: light-dark(#fbefdf, #2c2137);
+      --raised: light-dark(#fffdf9, #33273f);
+      --sunken: light-dark(#f5e6d3, #1e1626);
+      --quote-bg: light-dark(#fdf3e5, #2f2439);
+      --ink: light-dark(#261c30, #ece2d4);
+      --muted: light-dark(#594d66, #c7b9aa);
+      --faint: light-dark(#6b5f75, #b5a79a);
+      --line: light-dark(#ead8c1, #42344d);
+      --line-strong: light-dark(#d3bb9c, #5a4a64);
+      --field-edge: light-dark(#a08566, #8a7896);
+      --action: light-dark(#f7b52c, #f7b52c);
+      --action-hover: light-dark(#ffd77a, #ffd77a);
+      --action-ink: light-dark(#261c30, #261c30);
+      --action-edge: light-dark(#d9980f, #f7b52c);
+      --accent: light-dark(#865500, #f7b52c);
+      --accent-strong: light-dark(#6e4500, #ffd27a);
+      --accent-ink: light-dark(#fffdf9, #261c30);
+      --accent-soft: light-dark(#fdedc8, #4b3818);
+      --pencil: light-dark(#6a5f72, #b8abc2);
+      --pencil-soft: light-dark(#efe4d8, #3a2e45);
+      --good: light-dark(#2b7148, #74cf98);
+      --good-soft: light-dark(#e1efdc, #213a2e);
+      --warn: light-dark(#a8460c, #f6a06a);
+      --warn-soft: light-dark(#fde5d3, #4a2f22);
+      --approx: light-dark(#a8460c, #f6a06a);
+      --approx-soft: light-dark(#fde5d3, #4a2f22);
+      --bad: light-dark(#c4233f, #ff7a90);
+      --bad-soft: light-dark(#fce3e4, #4b2233);
+      --research: light-dark(#7b3a7c, #e0aee3);
+      --research-soft: light-dark(#f5e3f0, #412a47);
+      --slate: light-dark(#36598a, #93b4e6);
+      --slate-soft: light-dark(#e3e7ef, #2e3148);
+      --teal: light-dark(#0e6f7e, #5fd0d6);
+      --teal-soft: light-dark(#dcedf0, #203538);
+      --brand-dot: light-dark(#c4233f, #ff7a90);
+      --focus: light-dark(#261c30, #ece2d4);
+      --highlight: light-dark(#ffe39a, #6e5424);
+      --scrim: light-dark(rgb(38 28 48 / 0.45), rgb(14 9 18 / 0.6));
+    }
+
+    /* Classic: the graphite and burnt orange before the new look (main.css before c99), with the tokens that came later
+       (action, field edge, slate/teal, focus, highlight) filled in from the same family. */
+    :root[data-palette=classic], [data-palette-preview=classic] {
+      --canvas: light-dark(#f2f3f5, #111214);
+      --surface: light-dark(#e8e9ec, #16171a);
+      --raised: light-dark(#ffffff, #1c1e22);
+      --sunken: light-dark(#dfe1e5, #0c0d0f);
+      --quote-bg: light-dark(#f6f7f8, #191b1e);
+      --ink: light-dark(#16171a, #ebecef);
+      --muted: light-dark(#4a4d55, #b4b7bf);
+      --faint: light-dark(#5d6068, #9a9ea8);
+      --line: light-dark(#d9dbe0, #2c2f35);
+      --line-strong: light-dark(#b9bcc4, #3e424a);
+      --field-edge: light-dark(#80848e, #6e727c);
+      --action: light-dark(#c2410c, #ff7a45);
+      --action-hover: light-dark(#9a3412, #ffa27a);
+      --action-ink: light-dark(#ffffff, #16171a);
+      --action-edge: light-dark(#9a3412, #ff7a45);
+      --accent: light-dark(#b13b0b, #ff7a45);
+      --accent-strong: light-dark(#9a3412, #ffa27a);
+      --accent-ink: light-dark(#ffffff, #16171a);
+      --accent-soft: light-dark(#fde9df, #33221a);
+      --pencil: light-dark(#5a5f6b, #a6abb5);
+      --pencil-soft: light-dark(#e4e6ea, #26282c);
+      --good: light-dark(#1c6f4e, #5fd19c);
+      --good-soft: light-dark(#dcefe5, #173026);
+      --warn: light-dark(#8a5a00, #e2bd5a);
+      --warn-soft: light-dark(#f6e7c6, #382e19);
+      --approx: light-dark(#8a5a00, #e2bd5a);
+      --approx-soft: light-dark(#f6e7c6, #382e19);
+      --bad: light-dark(#a3124a, #f2557a);
+      --bad-soft: light-dark(#fbe1e8, #3a1823);
+      --research: light-dark(#75366f, #d7a6d1);
+      --research-soft: light-dark(#f2e2ef, #2f1f2d);
+      --slate: light-dark(#36598a, #93b4e6);
+      --slate-soft: light-dark(#e3e7ef, #232838);
+      --teal: light-dark(#0d6876, #5fd0d6);
+      --teal-soft: light-dark(#dcedf0, #16292b);
+      --brand-dot: light-dark(#c2410c, #ff7a45);
+      --focus: light-dark(#16171a, #ebecef);
+      --highlight: light-dark(#f9c935, #5a4614);
+      --scrim: light-dark(rgb(17 18 20 / 0.45), rgb(0 0 0 / 0.6));
+    }
+
+    /* Harbour: cool grey-blue paper, slate ink, sea-blue marks; the status colours keep their meanings. */
+    :root[data-palette=harbour], [data-palette-preview=harbour] {
+      --canvas: light-dark(#f3f6f9, #121a24);
+      --surface: light-dark(#e8eef4, #16202c);
+      --raised: light-dark(#ffffff, #1c2734);
+      --sunken: light-dark(#dde5ee, #0d141c);
+      --quote-bg: light-dark(#f5f8fb, #19232f);
+      --ink: light-dark(#14202e, #e3eaf2);
+      --muted: light-dark(#3f4e5f, #b3c0cf);
+      --faint: light-dark(#4f5e70, #9aa8b8);
+      --line: light-dark(#d5dee8, #2a3746);
+      --line-strong: light-dark(#b2c0cf, #3d4c5e);
+      --field-edge: light-dark(#708296, #6f8196);
+      --action: light-dark(#1d6aa3, #5fb0e8);
+      --action-hover: light-dark(#165683, #8cc8f0);
+      --action-ink: light-dark(#ffffff, #0c1620);
+      --action-edge: light-dark(#165683, #5fb0e8);
+      --accent: light-dark(#1b6197, #6cb8ec);
+      --accent-strong: light-dark(#154c77, #a3d3f5);
+      --accent-ink: light-dark(#ffffff, #0c1620);
+      --accent-soft: light-dark(#dcebf7, #1b3348);
+      --pencil: light-dark(#56606e, #a9b5c3);
+      --pencil-soft: light-dark(#e3e8ee, #243140);
+      --good: light-dark(#1f6e48, #6fcf98);
+      --good-soft: light-dark(#dcefe3, #173327);
+      --warn: light-dark(#9c470b, #f2a46e);
+      --warn-soft: light-dark(#fbe6d6, #3d2a1e);
+      --approx: light-dark(#1b6197, #6cb8ec);
+      --approx-soft: light-dark(#dcebf7, #1b3348);
+      --bad: light-dark(#b8243c, #ff7d8f);
+      --bad-soft: light-dark(#fbe3e6, #3d1d27);
+      --research: light-dark(#733f7d, #d8aee2);
+      --research-soft: light-dark(#f1e4f3, #33223d);
+      --slate: light-dark(#4a4f8c, #b1b6ef);
+      --slate-soft: light-dark(#e5e6f5, #262a4a);
+      --teal: light-dark(#0c6a70, #5fcfd2);
+      --teal-soft: light-dark(#d9eef0, #173436);
+      --brand-dot: light-dark(#1d6aa3, #5fb0e8);
+      --focus: light-dark(#14202e, #e3eaf2);
+      --highlight: light-dark(#6fb0e3, #2a5a82);
+      --scrim: light-dark(rgb(20 32 46 / 0.45), rgb(4 8 12 / 0.6));
+    }
+
+    /* High contrast: white and black sheets, black or white ink, strong marks and thick-looking edges. */
+    :root[data-palette=contrast], [data-palette-preview=contrast] {
+      --canvas: light-dark(#ffffff, #000000);
+      --surface: light-dark(#f2f2f2, #0d0d0d);
+      --raised: light-dark(#ffffff, #141414);
+      --sunken: light-dark(#e6e6e6, #262626);
+      --quote-bg: light-dark(#f5f5f5, #0f0f0f);
+      --ink: light-dark(#000000, #ffffff);
+      --muted: light-dark(#1f1f1f, #e6e6e6);
+      --faint: light-dark(#333333, #cccccc);
+      --line: light-dark(#8a8a8a, #6b6b6b);
+      --line-strong: light-dark(#4d4d4d, #a6a6a6);
+      --field-edge: light-dark(#4d4d4d, #b3b3b3);
+      --action: light-dark(#6b4200, #ffd400);
+      --action-hover: light-dark(#3d2600, #ffe866);
+      --action-ink: light-dark(#ffffff, #000000);
+      --action-edge: light-dark(#000000, #ffd400);
+      --accent: light-dark(#5c3a00, #ffd400);
+      --accent-strong: light-dark(#3d2600, #ffe680);
+      --accent-ink: light-dark(#ffffff, #000000);
+      --accent-soft: light-dark(#fff0c2, #3d3200);
+      --pencil: light-dark(#333333, #d0d0d0);
+      --pencil-soft: light-dark(#ebebeb, #262626);
+      --good: light-dark(#004d1a, #5cf08f);
+      --good-soft: light-dark(#dff5e5, #003314);
+      --warn: light-dark(#7a2800, #ffad66);
+      --warn-soft: light-dark(#ffe6d6, #3d1f00);
+      --approx: light-dark(#5c3a00, #ffd400);
+      --approx-soft: light-dark(#fff0c2, #3d3200);
+      --bad: light-dark(#8f0017, #ff9aa8);
+      --bad-soft: light-dark(#ffe0e5, #3d000d);
+      --research: light-dark(#5e0a63, #f0b8f5);
+      --research-soft: light-dark(#f6e0f7, #3a0a40);
+      --slate: light-dark(#1f3d73, #a8c4ff);
+      --slate-soft: light-dark(#e0e7f5, #14244a);
+      --teal: light-dark(#004a52, #5ce8f0);
+      --teal-soft: light-dark(#d6f0f2, #00363b);
+      --brand-dot: light-dark(#8f0017, #ff9aa8);
+      --focus: light-dark(#000000, #ffffff);
+      --highlight: light-dark(#ffc400, #5c4d00);
+      --scrim: light-dark(rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.75));
+    }
+
+    /* The browser's own check boxes and radios take the palette's accent. Paper has no accent-color (the browser's blue, as
+       before), so it stays without; a page that sets its own accent-color on its inputs keeps it. */
+    :root[data-palette=classic], :root[data-palette=harbour], :root[data-palette=contrast] { accent-color: var(--accent); }
+
+    /* Classic's light --accent-soft is a pink that reads as an error on the selected Review queue row: a neutral tint of the ink
+       there instead (the orange edge stays; dark keeps its brown tint). */
+    :root[data-palette=classic] .queue-item[aria-current=true] { background: light-dark(color-mix(in srgb, var(--ink) 9%, var(--raised)), var(--accent-soft)); }
+
+    /* High contrast marks a selected row with more than a fill: a 5px bar and a 2px ring in --ink (the active sidebar item, the
+       selected Review queue row). A pill that carries a status gets a hairline ring in its own text colour. */
+    :root[data-palette=contrast] .nav-link.router-link-exact-active,
+    :root[data-palette=contrast] .queue-item[aria-current=true] { box-shadow: inset 5px 0 0 var(--ink), inset 0 0 0 2px var(--ink); }
+    :root[data-palette=contrast] .chip, :root[data-palette=contrast] .badge { box-shadow: inset 0 0 0 1px currentColor; }
+    /* The active item of the phone bottom bar: a 3px ink bar on its top edge (the sidebar's cue, for the bar), not only its colour. */
+    :root[data-palette=contrast] .bottom-link.router-link-exact-active { box-shadow: inset 0 3px 0 var(--ink); }
+    /* The timeline's approximate (fuzzy) band and its legend swatch: the same ink-strength fill as the solid swatches beside them
+       (stripes of --approx, 4px on 2px, still dashed-edged and faded at the ends), not a faint wash. */
+    :root[data-palette=contrast] .tl .k.approx,
+    :root[data-palette=contrast] .tl .approx .mark { background: repeating-linear-gradient(135deg, var(--approx) 0 4px, transparent 4px 6px); }
+    /* A selected timeline item is a 2px ring right around it (box-shadow); the keyboard focus ring stays the outline 2px outside,
+       so a focused selected item shows both. */
+    :root[data-palette=contrast] .tl .item.sel { outline: none; box-shadow: 0 0 0 2px var(--ink); }
+    :root[data-palette=contrast] .tl .item.sel:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+    /* The timeline axis' "… N d" gap cell: its label sits on a solid chip so the hatching never crosses the words. */
+    :root[data-palette=contrast] .day.brk > strong { display: inline-block; max-width: 100%; vertical-align: top; padding: 0 4px; border-radius: 3px; background: var(--surface); }
+  }
+}

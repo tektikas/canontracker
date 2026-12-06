@@ -3,25 +3,25 @@
 <head>
   <meta charset="utf-8">
   <title>CanonTracker social image source</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Literata:opsz,wght@7..72,400&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Literata:opsz,wght@7..72,400;7..72,700;7..72,800&display=swap">
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: 'Instrument Sans', sans-serif; }
-    /* Graphite and signal orange, from app/assets/main.css. */
-    .card { width: 1200px; height: 630px; overflow: hidden; position: relative; background: #f2f3f5; color: #16171a; padding: 56px 64px; }
-    .brand { display: flex; align-items: center; gap: 14px; font-size: 32px; font-weight: 600; letter-spacing: -0.6px; }
-    .brand svg { width: 44px; height: 44px; color: #16171a; }
-    .kicker { margin: 54px 0 16px; color: #c2410c; font-size: 19px; font-weight: 600; }
-    h1 { position: relative; z-index: 1; margin: 0; max-width: 620px; font-size: 58px; font-weight: 600; line-height: 1.06; letter-spacing: -2px; }
-    .description { font-family: 'Literata', serif; font-size: 22px; line-height: 1.5; color: #4a4d55; max-width: 560px; margin: 26px 0 0; }
-    .art { position: absolute; width: 400px; height: 400px; right: 56px; top: 56px; border-radius: 16px; }
-    .footer { position: absolute; inset: auto 64px 42px; display: flex; justify-content: space-between; border-top: 1px solid #b9bcc4; padding-top: 19px; font-size: 16px; color: #4a4d55; }
-    .dark { background: #111214; color: #ebecef; }
-    .dark .brand svg { color: #ebecef; }
-    .dark .kicker { color: #ff7a45; }
-    .dark .description, .dark .footer { color: #b4b7bf; }
-    .dark .footer { border-color: #3e424a; }
-    .dark .art { filter: brightness(0.92); }
+    body { margin: 0; font-family: 'Figtree', sans-serif; }
+    /* Paper, ink and marigold, from app/assets/main.css (the landing's palette). */
+    .card { width: 1200px; height: 630px; overflow: hidden; position: relative; background: #fff8ef; color: #261c30; padding: 56px 64px; }
+    .brand { display: flex; align-items: center; gap: 14px; font-family: 'Literata', serif; font-size: 34px; font-weight: 700; letter-spacing: -0.4px; }
+    .brand svg { width: 44px; height: 44px; color: #261c30; }
+    .brand .dot { fill: #c4233f; }
+    .kicker { margin: 54px 0 16px; color: #865500; font-size: 20px; font-weight: 700; }
+    h1 { position: relative; z-index: 1; margin: 0; max-width: 680px; font-family: 'Literata', serif; font-size: 54px; font-weight: 800; line-height: 1.04; letter-spacing: -1.6px; }
+    .description { font-family: 'Figtree', sans-serif; font-size: 23px; line-height: 1.5; color: #594d66; max-width: 560px; margin: 26px 0 0; }
+    .art { position: absolute; width: 400px; height: 400px; right: 56px; top: 56px; }
+    .footer { position: absolute; inset: auto 64px 42px; display: flex; justify-content: space-between; border-top: 2px solid #f7b52c; padding-top: 19px; font-size: 17px; font-weight: 600; color: #594d66; }
+    .dark { background: #261c30; color: #ece2d4; }
+    .dark .brand svg { color: #ece2d4; }
+    .dark .brand .dot { fill: #ff7a90; }
+    .dark .kicker { color: #f7b52c; }
+    .dark .description, .dark .footer { color: #c7b9aa; }
   </style>
 </head>
 <body>
@@ -31,7 +31,7 @@
         <path d="M8 16h16" stroke="currentColor" stroke-width="2"/>
         <circle cx="5" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="2"/>
         <circle cx="27" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="2"/>
-        <circle cx="16" cy="16" r="5" fill="#e8501a"/>
+        <circle class="dot" cx="16" cy="16" r="5"/>
       </svg>
       <span>CanonTracker</span>
     </div>

@@ -9,7 +9,12 @@
 // to answer (tool_choice can only be "auto" on the Meta API, so a tool call there ends the run with an error).
 // Commentary messages (phase "commentary": "I'll look up…") are progress notes, never part of the answer.
 // Every model step and every tool run is one model_calls row (step index, tool, args, result summary, latency, tokens), so a
-// trace can be shown. Live failures surface; there is no recorded fallback here.
+// trace can be shown, with each model step's usage and cost (server/utils/usage.ts). Live failures surface; there is no recorded fallback here.
+import { modelFor, type ModelPurpose } from './settings.ts'
+import { refreshIfUnpriced } from './price-refresh.ts'
+import { caller, estimateTokens, METER_COLUMNS, meterValues, NO_USAGE, providerTokens, REPLAY, type Usage } from './usage.ts'
+import { holdForCall, settleCall } from './wallet.ts'
+
 // A tool the model may call: a calculator, or one of our MCP read tools (server/utils/continuity.ts). run may be async.
 export interface AgentTool {
   name: string, description: string, parameters: Record<string, unknown>
@@ -34,7 +39,7 @@ interface OutputItem {
   results?: { title?: string, url?: string }[]
   content?: { type: string, text?: string, annotations?: { type: string, url?: string, title?: string }[] }[]
 }
-interface Reply { output?: OutputItem[], usage?: { total_tokens?: number }, error?: { message?: string } | null, status?: string, incomplete_details?: { reason?: string } | null }
+interface Reply { output?: OutputItem[], usage?: { total_tokens?: number, input_tokens?: number, output_tokens?: number }, error?: { message?: string } | null, status?: string, incomplete_details?: { reason?: string } | null }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const short = (v: unknown, max = 400) => {
@@ -45,11 +50,16 @@ const short = (v: unknown, max = 400) => {
 export function recordStep(row: {
   purpose: keyof typeof PROMPT_VERSIONS, target: { type: string, id: string }, modelId: string, projectId: string, step: number, tool: string | null
   input: string | null, status: 'ok' | 'failed', latency: number, summary: string | null, error: string | null, tokens: number | null, effort?: string
+  /** What a model request used. Absent: no model request (a tool run, a note), or recorded output when the model id is mock:. */
+  usage?: Usage
 }) {
+  const usage = row.usage ?? (row.modelId.startsWith('mock:') ? REPLAY : NO_USAGE)
+  const id = newId('mc')
   useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
-    latency_ms, output_summary, error, created_at, project_id, step, tool, tokens, effort) values (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(newId('mc'), row.purpose, row.modelId, PROMPT_VERSIONS[row.purpose], row.target.type, row.target.id, row.input, row.status,
-      row.latency, row.summary, row.error, now(), row.projectId, row.step, row.tool, row.tokens, row.effort ?? null)
+    latency_ms, output_summary, error, created_at, project_id, step, tool, tokens, effort, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, row.purpose, row.modelId, promptVersion(row.purpose), row.target.type, row.target.id, row.input, row.status,
+      row.latency, row.summary, row.error, now(), row.projectId, row.step, row.tool, row.tokens, row.effort ?? null, ...meterValues(row.modelId, usage))
+  return id
 }
 
 // One Responses request with the Meta API's retry rules: 429/500/503 are retried with backoff and jitter (3 attempts), never
@@ -58,10 +68,11 @@ export function recordStep(row: {
 // The Meta API takes max_tool_calls; an OpenAI-compatible gateway (any base URL other than api.meta.ai, e.g. the OmniRoute test
 // proxy) whose 400 names max_tool_calls gets the request again without it, and this process leaves it out for that gateway from
 // then on. A 400 from api.meta.ai is never retried. The loop caps function calls per step itself.
-let noMaxToolCalls = false
-async function responses(body: Record<string, unknown>, deadline: number): Promise<Reply> {
-  const { metaBaseUrl } = useRuntimeConfig()
-  const headers = { Authorization: `Bearer ${apiKey()}` }
+// platform: where the requests of this run go: NUXT_META_BASE_URL, or the search route below.
+const noMaxToolCalls = new Set<string>() // gateways that refused max_tool_calls, by base URL
+async function responses(body: Record<string, unknown>, deadline: number, platform: PlatformRoute): Promise<Reply> {
+  const metaBaseUrl = platform.base
+  const headers = { Authorization: `Bearer ${platform.key()}` }
   // Every request is aborted at the deadline; nothing runs past it.
   const left = () => {
     const ms = deadline - Date.now()
@@ -69,7 +80,7 @@ async function responses(body: Record<string, unknown>, deadline: number): Promi
     return ms
   }
   for (let attempt = 1; ; attempt++) {
-    if (noMaxToolCalls) {
+    if (noMaxToolCalls.has(metaBaseUrl)) {
       const { max_tool_calls: _, ...rest } = body
       body = rest
     }
@@ -78,7 +89,7 @@ async function responses(body: Record<string, unknown>, deadline: number): Promi
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode
       if (status === 400 && 'max_tool_calls' in body && new URL(metaBaseUrl).hostname !== 'api.meta.ai' && /max_tool_calls/.test(JSON.stringify((e as { data?: unknown }).data ?? ''))) {
-        noMaxToolCalls = true
+        noMaxToolCalls.add(metaBaseUrl)
         continue
       }
       if ([429, 500, 503].includes(status ?? 0) && attempt < 3) {
@@ -98,6 +109,23 @@ async function responses(body: Record<string, unknown>, deadline: number): Promi
   }
 }
 
+// Web search (the Responses API's built-in web_search tool) runs only at the provider itself: an OpenAI-compatible gateway
+// may accept the tool without running it (aiproxy, 2026-12-01: no web_search_call, empty output). NUXT_SEARCH_BASE_URL and
+// NUXT_SEARCH_API_KEY send a run that offers web search there, every step of it; empty = NUXT_META_BASE_URL and its key.
+interface PlatformRoute { base: string, key: () => string }
+export function platformRoute(webSearch: boolean): PlatformRoute {
+  const c = useRuntimeConfig()
+  if (webSearch && c.searchBaseUrl) {
+    const key = String(c.searchApiKey || '')
+    if (!key) {
+      console.error('[agent] NUXT_SEARCH_API_KEY is not set')
+      throw notConfiguredError('search')
+    }
+    return { base: String(c.searchBaseUrl).replace(/\/$/, ''), key: () => key }
+  }
+  return { base: c.metaBaseUrl, key: apiKey }
+}
+
 const URL_IN_TEXT = /https?:\/\/[^\s<>"')\]]+/g
 
 export async function runAgent(o: {
@@ -106,7 +134,8 @@ export async function runAgent(o: {
   label?: string // names the run in error messages: "<label> failed: …" (default Research)
 }): Promise<AgentRun> {
   const label = o.label ?? 'Research'
-  const { modelId } = useRuntimeConfig()
+  const platform = platformRoute(o.webSearch)
+  const modelId = modelFor(o.purpose as ModelPurpose)
   const limit = EFFORT[o.effort]
   const deadline = Date.now() + limit.maxMs // hard: requests in flight are aborted at it
   // State: stateless replay (store: false). Every item the model produced (reasoning as encrypted content, searches,
@@ -129,89 +158,121 @@ export async function runAgent(o: {
     const nudge = last ? 'Step limit reached: give your final answer now, without calling more tools.' : null
     const t0 = Date.now()
     let reply: Reply
+    const request = { model: modelId, instructions: o.instructions, input: nudge ? [...items, { role: 'user', content: nudge }] : items,
+      ...(tools.length && { tools, max_tool_calls: maxToolCalls }), max_output_tokens: limit.maxOutputTokens, store: false,
+      include: ['reasoning.encrypted_content', ...(searchesLeft && search.length ? ['web_search_call.results'] : [])] }
+    // The AI wallet (server/utils/wallet.ts): each request is checked and reserved first (its input, a web search's results,
+    // its whole max_output_tokens), and settled at its real cost once its step is recorded. A refusal mid-run ends the run.
+    const need = { input_chars: JSON.stringify(request).length, input_tokens: searchesLeft && search.length ? 15_000 : 0, output_tokens: limit.maxOutputTokens }
+    await refreshIfUnpriced(modelId, caller().studio_id, need) // a step the wallet can't cost: the connections' /models first (price-refresh.ts)
+    const hold = holdForCall(o.purpose, modelId, need)
+    // Settled exactly once on every exit path: normally after the step's row (its id and usage), else in the finally below with
+    // whatever usage is known by then (charged without a row) or none (released), so a malformed reply or a failing write can
+    // never leave the reservation held for the life of the process.
+    let settled = false
+    let knownUsage: Usage = NO_USAGE
+    const settle = (callId: string | null, u: Usage) => {
+      if (settled) return
+      settled = true
+      settleCall(hold, callId, modelId, u)
+    }
     try {
-      reply = await responses({ model: modelId, instructions: o.instructions, input: nudge ? [...items, { role: 'user', content: nudge }] : items,
-        ...(tools.length && { tools, max_tool_calls: maxToolCalls }), max_output_tokens: limit.maxOutputTokens, store: false,
-        include: ['reasoning.encrypted_content', ...(searchesLeft && search.length ? ['web_search_call.results'] : [])] }, deadline)
-    } catch (e) {
-      const err = Date.now() >= deadline
-        ? createError({ statusCode: 504, statusMessage: `${label.toUpperCase()}_TIMEOUT`, message: `${label} failed: it ran past its ${limit.maxMs / 60_000}-minute time limit. Nothing was stored.` })
-        : apiFailure(e as Parameters<typeof apiFailure>[0], `${label} failed`, 'Nothing was stored.')
-      recordStep({ ...base, step, tool: null, input: step ? null : o.input, status: 'failed', latency: Date.now() - t0, summary: null, tokens: null, error: err.message })
-      throw err
-    }
-    const out = reply.output ?? []
-    const tokens = reply.usage?.total_tokens ?? null
-    run.steps = step + 1
-    run.tokens += tokens ?? 0
-    const webCalls = out.filter(i => i.type === 'web_search_call')
-    const opens = webCalls.filter(i => i.action?.type === 'open_page' && i.action.url).map(i => i.action!.url!)
-    const searchItems = webCalls.filter(i => i.action?.type !== 'open_page')
-    const searches = searchItems.flatMap(i => i.action?.queries ?? (i.action?.query ? [i.action.query] : []))
-    const results = webCalls.flatMap(i => i.results ?? []).filter(r => r.url)
-    const calls = out.filter(i => i.type === 'function_call' && i.name && i.call_id)
-    const messages = out.filter(i => i.type === 'message')
-    // The answer is the last message that isn't commentary; commentary is never answer text.
-    const answer = messages.filter(i => i.phase !== 'commentary').at(-1)
-    const text = (answer?.content ?? []).filter(c => c.type === 'output_text').map(c => c.text ?? '').join('\n').trim()
-    run.searches.push(...searches)
-    searchCalls += searchItems.length
-    // Candidate sources (each still goes through verification): pages the model opened, then the ones it cited as
-    // url_citation annotations, or (they can be empty) URLs written in its answer.
-    const cited = messages.flatMap(i => i.content ?? []).flatMap(c => c.annotations ?? []).filter(a => a.type === 'url_citation' && a.url).map(a => ({ url: a.url!, title: a.title ?? '' }))
-    run.citations.push(...opens.map(url => ({ url, title: '' })), ...(cited.length ? cited : (text.match(URL_IN_TEXT) ?? []).map(url => ({ url, title: '' }))))
-    recordStep({ ...base, step, tool: webCalls.length ? 'web_search' : null, input: step ? null : o.input, status: 'ok', latency: Date.now() - t0, tokens, error: null,
-      summary: [searches.length && `${plural(searches.length, 'web search')}: ${short(searches.join(' | '), 300)}`,
-        opens.length && `opened ${plural(opens.length, 'page')}: ${short(opens.join(' | '), 300)}`,
-        results.length && `${plural(results.length, 'result')}: ${short(results.map(r => `${r.title || 'untitled'} <${r.url}>`).join(' | '), 600)}`,
-        calls.length && `asked for ${calls.map(c => c.name).join(', ')}`, text && !calls.length && 'answered'].filter(Boolean).join('; ') || 'no output' })
-
-    if (!calls.length || last) {
-      if (!text) {
-        const why = reply.incomplete_details?.reason === 'max_output_tokens' ? `reached its output limit (${limit.maxOutputTokens} tokens) before answering`
-          : calls.length ? `did not finish within ${plural(limit.maxSteps, 'step')}` : 'returned no answer'
-        recordStep({ ...base, step, tool: null, input: null, status: 'failed', latency: 0, summary: null, error: `The model ${why}.`, tokens: null })
-        throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: `${label} failed: the model ${why}. Nothing was stored.` })
-      }
-      run.text = text
-      return run
-    }
-
-    // The model's own items go back as they came (reasoning, searches, calls, any interim message), followed by our outputs.
-    // Search results (asked for with include, for the trace) are not sent back: replayed web_search_call items are recorded
-    // as accepted without them (agent-stateless-search-turn2).
-    items.push(...out.filter(i => ['reasoning', 'web_search_call', 'function_call', 'message'].includes(i.type)).map(({ results: _, ...i }) => i))
-    for (const [k, c] of calls.entries()) {
-      // Past the step's allowance a call is answered "not run", so the step stays bounded even where max_tool_calls isn't honoured.
-      if (k >= limit.calcsPerStep) {
-        items.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify({ error: `Not run: at most ${limit.calcsPerStep} tool calls per step. Call it again in your next step if you still need it.` }) })
-        continue
-      }
-      const t1 = Date.now()
-      const tool = o.tools.find(t => t.name === c.name)
-      // A tool we never offered (a gateway's own, say omniroute_web_search, or a function named like a built-in) didn't run:
-      // it is in the trace as such and the model is told, but it is no tool call of this run (not a failed calculation).
-      if (!tool) {
-        const error = `Unknown tool: ${c.name} was not offered, so it did not run.`
-        recordStep({ ...base, step, tool: c.name!, input: short(c.arguments ?? '', 2000), status: 'failed', latency: 0, tokens: null, summary: null, error })
-        items.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify({ error: `${error} Use only the tools listed.` }) })
-        continue
-      }
-      let args: Record<string, unknown> = {}
-      let call: AgentToolCall
       try {
-        const parsed = JSON.parse(c.arguments || '{}')
-        args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-        const r = await tool.run(args)
-        call = { name: c.name!, args, result: r.result, assumptions: r.assumptions, error: null }
+        reply = await responses(request, deadline, platform)
       } catch (e) {
-        call = { name: c.name!, args, result: null, assumptions: [], error: (e as Error).message }
+        const err = Date.now() >= deadline
+          ? createError({ statusCode: 504, statusMessage: `${label.toUpperCase()}_TIMEOUT`, message: `${label} failed: it ran past its ${limit.maxMs / 60_000}-minute time limit. Nothing was stored.` })
+          // The app's own refusal raised while the request was built (no provider key: MODEL_NOT_CONFIGURED) is not a provider failure.
+          : aiRefusalCode((e as { statusMessage?: string }).statusMessage) ? e as Error
+          : apiFailure(e as Parameters<typeof apiFailure>[0], `${label} failed`, 'Nothing was stored.')
+        settle(recordStep({ ...base, step, tool: null, input: step ? null : o.input, status: 'failed', latency: Date.now() - t0, summary: null, tokens: null, error: (err as { detail?: string }).detail ?? err.message }), NO_USAGE)
+        throw err
       }
-      run.toolCalls.push(call)
-      recordStep({ ...base, step, tool: c.name!, input: short(args, 2000), status: call.error ? 'failed' : 'ok', latency: Date.now() - t1, tokens: null,
-        summary: call.error ? null : short(call.result), error: call.error })
-      items.push({ type: 'function_call_output', call_id: c.call_id,
-        output: JSON.stringify(call.error ? { error: call.error } : { result: call.result, assumptions: call.assumptions }) })
+      const out = reply.output ?? []
+      // A reply without usage is estimated (chars/4 of the request and the output) and flagged, never recorded as free.
+      const used = providerTokens(reply.usage)
+      const usage: Usage = used
+        ? { ...used, units: used.input_tokens + used.output_tokens, unit_kind: 'tokens', source: 'provider', missing: false }
+        : (() => {
+            const est = { input_tokens: estimateTokens(JSON.stringify({ instructions: request.instructions, input: request.input }).length), output_tokens: estimateTokens(JSON.stringify(out).length) }
+            return { ...est, units: est.input_tokens + est.output_tokens, unit_kind: 'tokens' as const, source: 'estimate' as const, missing: true }
+          })()
+      knownUsage = usage
+      const tokens = reply.usage?.total_tokens ?? (used ? used.input_tokens + used.output_tokens : null)
+      run.steps = step + 1
+      run.tokens += tokens ?? 0
+      const webCalls = out.filter(i => i.type === 'web_search_call')
+      const opens = webCalls.filter(i => i.action?.type === 'open_page' && i.action.url).map(i => i.action!.url!)
+      const searchItems = webCalls.filter(i => i.action?.type !== 'open_page')
+      const searches = searchItems.flatMap(i => i.action?.queries ?? (i.action?.query ? [i.action.query] : []))
+      const results = webCalls.flatMap(i => i.results ?? []).filter(r => r.url)
+      const calls = out.filter(i => i.type === 'function_call' && i.name && i.call_id)
+      const messages = out.filter(i => i.type === 'message')
+      // The answer is the last message that isn't commentary; commentary is never answer text.
+      const answer = messages.filter(i => i.phase !== 'commentary').at(-1)
+      const text = (answer?.content ?? []).filter(c => c.type === 'output_text').map(c => c.text ?? '').join('\n').trim()
+      run.searches.push(...searches)
+      searchCalls += searchItems.length
+      // Candidate sources (each still goes through verification): pages the model opened, then the ones it cited as
+      // url_citation annotations, or (they can be empty) URLs written in its answer.
+      const cited = messages.flatMap(i => i.content ?? []).flatMap(c => c.annotations ?? []).filter(a => a.type === 'url_citation' && a.url).map(a => ({ url: a.url!, title: a.title ?? '' }))
+      run.citations.push(...opens.map(url => ({ url, title: '' })), ...(cited.length ? cited : (text.match(URL_IN_TEXT) ?? []).map(url => ({ url, title: '' }))))
+      const stepId = recordStep({ ...base, step, tool: webCalls.length ? 'web_search' : null, input: step ? null : o.input, status: 'ok', latency: Date.now() - t0, tokens, usage, error: null,
+        summary: [searches.length && `${plural(searches.length, 'web search')}: ${short(searches.join(' | '), 300)}`,
+          opens.length && `opened ${plural(opens.length, 'page')}: ${short(opens.join(' | '), 300)}`,
+          results.length && `${plural(results.length, 'result')}: ${short(results.map(r => `${r.title || 'untitled'} <${r.url}>`).join(' | '), 600)}`,
+          calls.length && `asked for ${calls.map(c => c.name).join(', ')}`, text && !calls.length && 'answered'].filter(Boolean).join('; ') || 'no output' })
+      settle(stepId, usage)
+
+      if (!calls.length || last) {
+        if (!text) {
+          const why = reply.incomplete_details?.reason === 'max_output_tokens' ? `reached its output limit (${limit.maxOutputTokens} tokens) before answering`
+            : calls.length ? `did not finish within ${plural(limit.maxSteps, 'step')}` : 'returned no answer'
+          recordStep({ ...base, step, tool: null, input: null, status: 'failed', latency: 0, summary: null, error: `The model ${why}.`, tokens: null })
+          throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: `${label} failed: the model ${why}. Nothing was stored.` })
+        }
+        run.text = text
+        return run
+      }
+
+      // The model's own items go back as they came (reasoning, searches, calls, any interim message), followed by our outputs.
+      // Search results (asked for with include, for the trace) are not sent back: replayed web_search_call items are recorded
+      // as accepted without them (agent-stateless-search-turn2).
+      items.push(...out.filter(i => ['reasoning', 'web_search_call', 'function_call', 'message'].includes(i.type)).map(({ results: _, ...i }) => i))
+      for (const [k, c] of calls.entries()) {
+        // Past the step's allowance a call is answered "not run", so the step stays bounded even where max_tool_calls isn't honoured.
+        if (k >= limit.calcsPerStep) {
+          items.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify({ error: `Not run: at most ${limit.calcsPerStep} tool calls per step. Call it again in your next step if you still need it.` }) })
+          continue
+        }
+        const t1 = Date.now()
+        const tool = o.tools.find(t => t.name === c.name)
+        // A tool we never offered (a gateway's own, say omniroute_web_search, or a function named like a built-in) didn't run:
+        // it is in the trace as such and the model is told, but it is no tool call of this run (not a failed calculation).
+        if (!tool) {
+          const error = `Unknown tool: ${c.name} was not offered, so it did not run.`
+          recordStep({ ...base, step, tool: c.name!, input: short(c.arguments ?? '', 2000), status: 'failed', latency: 0, tokens: null, summary: null, error })
+          items.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify({ error: `${error} Use only the tools listed.` }) })
+          continue
+        }
+        let args: Record<string, unknown> = {}
+        let call: AgentToolCall
+        try {
+          const parsed = JSON.parse(c.arguments || '{}')
+          args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+          const r = await tool.run(args)
+          call = { name: c.name!, args, result: r.result, assumptions: r.assumptions, error: null }
+        } catch (e) {
+          call = { name: c.name!, args, result: null, assumptions: [], error: (e as Error).message }
+        }
+        run.toolCalls.push(call)
+        recordStep({ ...base, step, tool: c.name!, input: short(args, 2000), status: call.error ? 'failed' : 'ok', latency: Date.now() - t1, tokens: null,
+          summary: call.error ? null : short(call.result), error: call.error })
+        items.push({ type: 'function_call_output', call_id: c.call_id,
+          output: JSON.stringify(call.error ? { error: call.error } : { result: call.result, assumptions: call.assumptions }) })
+      }
+    } finally {
+      settle(null, knownUsage)
     }
   }
 }

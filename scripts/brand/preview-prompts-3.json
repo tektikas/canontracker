@@ -1,0 +1,36 @@
+{
+  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations (body {model, prompt, size, n: 1})",
+  "model": "codex/gpt-image-2",
+  "page": "/preview/landing-3 (direction 3: Illustrated, story worlds painted)",
+  "style": "Every prompt starts with the same style line so the set shares one palette and brushwork.",
+  "assets": {
+    "world": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden dusk light, deep teal sea and shadows, soft brush texture like a storybook endpaper. A sweeping view of an invented world: a harbour city on a rocky coast, a tall lighthouse on a headland, a winding road climbing to a mountain pass with a small stone bell tower. Wide sky in the upper third. Original artwork, no people up close, no text, no letters, no signs, no watermark."
+    },
+    "watchtower": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden dusk light, deep teal shadows, soft brush texture like a storybook endpaper. A stone watchtower with a lit signal fire on a cliff, overlooking two roads that cross in a valley below, mist in the distance. Original artwork, no people, no text, no letters, no signs, no watermark."
+    },
+    "archive": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden lamplight, deep teal shadows, soft brush texture like a storybook endpaper. A tall vaulted archive hall with shelves of scrolls and bound volumes, rolling ladders, a long table with neat stacks of pages, dust in shafts of light from high windows. Original artwork, no people, no text, no letters, no writing, no watermark."
+    },
+    "cartographer": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden candlelight, deep teal shadows, soft brush texture like a storybook endpaper. A cartographer's table seen from above at an angle: a painted map of coasts and mountains with no writing on it, brass compass, dividers, ink pots, wax seals, a candle, pins and red thread joining places. Original artwork, no people, no text, no letters, no labels, no watermark."
+    },
+    "council": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden afternoon light, deep teal shadows, soft brush texture like a storybook endpaper. An empty council hall: a round wooden table with many chairs, a map and candles on it, tall windows onto the sea. No people, no text, no letters."
+    },
+    "gate": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden morning light, deep teal shadows, soft brush texture like a storybook endpaper. A great wooden gate standing wide open in an old city wall, a road leading out through it into green hills and distant mountains, open sky. Original artwork, no people, no text, no letters, no signs, no watermark."
+    },
+    "departure": {
+      "size": "1536x1024",
+      "prompt": "Painterly fantasy concept art, gouache and oil, warm golden dawn light, deep teal sea, soft brush texture like a storybook endpaper. A sailing ship leaving a harbour at dawn, passing a lighthouse on a headland, open sea and wide sky ahead, gulls. Original artwork, no people up close, no text, no letters, no flags with symbols, no watermark."
+    }
+  }
+}

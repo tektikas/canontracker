@@ -1,11 +1,13 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'marketing' })
-useMarketingSeo({ title: 'Changelog', description: 'What shipped in CanonTracker, day by day, from day one of the hackathon.', path: '/changelog' })
+useMarketingSeo({ title: 'Changelog', description: 'What shipped in CanonTracker, newest first.', path: '/changelog' })
 
-// From day one (27 Oct). From 30 Oct: the merge commits on master (git log --merges); before that, the project notes (no repo yet).
+// The newest releases come from shared/utils/releases.ts, the same lines the in-app "What's new" shows. Below them, the dated
+// list from 27 Oct. From 30 Oct: the merge commits on master (git log --merges); before that, the project notes (no repo yet).
 // One line per shipped change, newest first. 1 Nov had no commits.
+const releases = RELEASES.filter(r => r.items.length)
 const DAYS: { date: string, label: string, entries: [string, string][] }[] = [
-  { date: '2026-11-04', label: 'Day 9 · 4 Nov 2026', entries: [
+  { date: '2026-11-04', label: '4 Nov 2026', entries: [
     ['Try the demo', 'One click, no account: a demo studio with Broken Tide, The Ashbell Pass and Sherlock Holmes. Most of their canon is in place as labelled sample canon, the conflicts are found, a rule change waits with its impact, and a short review queue is left to try.'],
     ['A fuller guided tour', 'Review, a conflict and a change’s impact first; then, if you want, the wiki, the timeline, Ask, the reader, export and agents. Progress, Back, Skip and Esc on every step.'],
     ['Roadmap', 'A public roadmap: what shipped recently, what comes next and later.'],
@@ -29,17 +31,16 @@ const DAYS: { date: string, label: string, entries: [string, string][] }[] = [
     ['The Oz books and Alice', 'Two more public-domain samples, bringing the total to six.'],
     ['Canon decisions are human-only', 'Agents read canon, check facts and propose; a person decides in CanonTracker. Accepting, rejecting, changes, conflicts, citation re-checks and merges are no longer offered over MCP and are refused for every token. Full access now means editorial edits as you. 37 tools.'],
   ] },
-  { date: '2026-11-03', label: 'Day 8 · 3 Nov 2026', entries: [
+  { date: '2026-11-03', label: '3 Nov 2026', entries: [
     ['Renamed to CanonTracker', 'A graphite and signal-orange palette and a canon-track mark. The product was then called Story Bible in earlier releases.'],
     ['Same detail, two answers', 'A new conflict rule: one character, two different answers for a detail that can only have one (Watson’s wound: shoulder or leg). Deterministic, with both quotes.'],
     ['Sherlock Holmes sample', 'Seven public-domain works, 31 documents and 127,000 words, with the famous continuity slips as a gold set.'],
-    ['Muse Code', 'Connects to CanonTracker over MCP from its settings file; the first example in Settings and on this site.'],
+    ['Agent setup', 'Ready-made MCP setup examples for coding agents, in Settings and on this site.'],
     ['This website', 'Feature, use-case, agents, security, pricing and changelog pages; art and icons in the writer palette; a light and dark switch.'],
     ['MCP parity', 'Agents can do almost everything people do in a project through MCP (team changes, sample loads, audio uploads and downloads stay in the app): 38 tools. Tokens are propose-only or full access (acts as you), and decisions made by an agent show “via agent”.'],
-    ['Open source', 'CanonTracker is licensed under AGPL-3.0.'],
     ['Plain AI labels', 'The product says “AI” everywhere; which model ran is on Agent activity and Metrics.'],
   ] },
-  { date: '2026-11-02', label: 'Day 7 · 2 Nov 2026', entries: [
+  { date: '2026-11-02', label: '2 Nov 2026', entries: [
     ['Continuity check', 'Check a draft or a passage against canon; every finding quotes your text and cites real canon. New Agent activity page lists every AI run.'],
     ['AI critic', 'A confirmed second opinion on each candidate in Review: keep, reject or needs edit, with a reason.'],
     ['Word import', '.docx files with tracked changes, footnotes and tables; Word comments become notes.'],
@@ -61,7 +62,7 @@ const DAYS: { date: string, label: string, entries: [string, string][] }[] = [
     ['Propose a change', 'A guided flow, with impact grouped by hop.'],
     ['Project pages', 'A searchable project list and a page per project.'],
   ] },
-  { date: '2026-10-31', label: 'Day 5 · 31 Oct 2026', entries: [
+  { date: '2026-10-31', label: '31 Oct 2026', entries: [
     ['Conflict severity', 'Hard and soft conflicts.'],
     ['Export and share', 'Story bible export as Markdown, zip and PDF; read-only share links.'],
     ['Re-review tasks', 'Scenes an applied change touches become tasks.'],
@@ -71,7 +72,7 @@ const DAYS: { date: string, label: string, entries: [string, string][] }[] = [
     ['Brand', 'Logo, app icons, illustrations and social images.'],
     ['Duplicate candidates', 'Duplicates are caught by identity and precision across every status.'],
   ] },
-  { date: '2026-10-30', label: 'Day 4 · 30 Oct 2026', entries: [
+  { date: '2026-10-30', label: '30 Oct 2026', entries: [
     ['First version', 'Import, AI candidates with quotes, human review, canon, conflict rules and change impact.'],
     ['Accounts and studios', 'Sign-up, studios, members with roles, invites and projects.'],
     ['Live AI', 'AI features call the model provider live, with every call recorded.'],
@@ -82,40 +83,43 @@ const DAYS: { date: string, label: string, entries: [string, string][] }[] = [
     ['First login', 'Getting started checklist, guided tour, the Lantern Row sample and a phone nav.'],
     ['Image generation', 'Portraits and covers drawn by AI.'],
   ] },
-  { date: '2026-10-29', label: 'Day 3 · 29 Oct 2026', entries: [
-    ['Spec review', 'The spec is reviewed and trimmed to what can ship by 4 Nov.'],
-    ['Build starts', 'The first version takes shape: import with hashes and versions, AI candidates with verbatim quotes, review, canon (committed the next morning).'],
-  ] },
-  { date: '2026-10-27', label: 'Days 1–2 · 27–28 Oct 2026', entries: [
-    ['The idea', 'One place where a story team’s canon lives: every fact cited to its source, a person deciding what becomes canon, and a change shown with what it touches before it ships.'],
-    ['The spec', 'The product spec: human gate, verbatim citations, narrow conflict rules and change impact within two hops.'],
+  { date: '2026-10-27', label: 'Early work', entries: [
+    ['Early work', 'The idea and the product spec: a human gate, verbatim citations, narrow conflict rules and change impact within two hops. Then the first version: import with hashes and versions, AI candidates with verbatim quotes, review and canon.'],
   ] },
 ]
 </script>
 
 <template>
   <div>
-    <MarketingHero title="Changelog" lead="What shipped, day by day, from day one. CanonTracker was built during the Meta AI Developer Hackathon, 27 Oct–4 Nov 2026; the git history starts on day 4." />
+    <MarketingHero title="Changelog" lead="What shipped, newest first." />
     <div class="log">
+      <section v-for="r in releases" :key="r.version" class="day" :aria-labelledby="`r-${r.version}`">
+        <h2 :id="`r-${r.version}`"><time :datetime="r.date">{{ releaseDateLabel(r.date) }}</time><small>Version {{ r.version }}</small></h2>
+        <ul>
+          <li v-for="item in r.items" :key="item.title"><b>{{ item.title }}</b><span>{{ item.text }}</span></li>
+        </ul>
+      </section>
       <section v-for="d in DAYS" :key="d.date" class="day" :aria-labelledby="`d-${d.date}`">
         <h2 :id="`d-${d.date}`"><time :datetime="d.date">{{ d.label }}</time></h2>
         <ul>
           <li v-for="[title, text] in d.entries" :key="title"><b>{{ title }}</b><span>{{ text }}</span></li>
         </ul>
       </section>
-      <p class="src">Full history: <a :href="`${GITHUB}/commits/master`">commits on GitHub</a>. What comes next: the <NuxtLink to="/roadmap">roadmap</NuxtLink>.</p>
+      <p class="src">What comes next: the <NuxtLink to="/roadmap">roadmap</NuxtLink>.</p>
     </div>
   </div>
 </template>
 
 <style scoped>
-.log { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-6) var(--mk-pad) 0; border-top: 1px solid var(--line); }
-.day { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--s-5); padding-block: var(--s-5); border-bottom: 1px solid var(--line); }
-.day h2 { font-size: var(--text-md); margin: 4px 0 0; position: sticky; top: 84px; align-self: start; }
-.day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
-.day li { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-4); line-height: 1.55; }
+.log { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-5) var(--mk-pad) 0; background: var(--mk-rule); }
+.day { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s-5); padding-block: var(--s-6); border-bottom: 1px solid var(--line); }
+.day h2 small { display: block; margin-top: 2px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
+.day h2 { font-size: 1.25rem; font-weight: 700; margin: 4px 0 0; position: sticky; top: 96px; align-self: start; }
+.day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-4); }
+.day li { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-4); line-height: 1.55; font-size: var(--mk-body); }
+.day li b { font-weight: 700; }
 .day li span { color: var(--muted); max-width: 70ch; }
-.src { color: var(--muted); }
+.src { color: var(--muted); margin-top: var(--s-5); }
 @media (max-width: 900px) {
   .day { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
   .day h2 { position: static; }

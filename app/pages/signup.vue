@@ -1,10 +1,13 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'auth' })
-useHead({ title: 'Create your account · CanonTracker' })
 const route = useRoute()
 const me = useMe()
 const invite = computed(() => (typeof route.query.invite === 'string' ? route.query.invite : ''))
 const { data: inviteInfo } = await useFetch(() => `/api/invites/${invite.value}`, { immediate: !!invite.value, key: `invite-${invite.value}` })
+const invited = computed(() => inviteInfo.value?.status === 'valid')
+// Card c125: while sign-up is closed this page is the waitlist, except for someone with a valid invite link.
+const signup = useSignup()
+useHead({ title: () => (signup.open || invited.value ? 'Create your account · CanonTracker' : 'Join the waitlist · CanonTracker') })
 const form = reactive({ name: '', email: '', password: '' })
 const errors = reactive({ name: '', email: '', password: '', form: '' })
 const busy = ref(false)
@@ -21,7 +24,9 @@ async function submit() {
   if (!validate()) return
   busy.value = true
   try {
-    await $fetch('/api/auth/signup', { method: 'POST', body: form })
+    // With a valid invite the new account joins the studio in the same request; open it like accepting the invite would.
+    const r = await $fetch('/api/auth/signup', { method: 'POST', body: { ...form, ...(invited.value ? { invite: invite.value } : {}) } })
+    if ('studio_id' in r) return reloadNuxtApp({ path: r.project_id ? '/' : '/onboarding', force: true })
     await loadMe()
     await navigateTo(invite.value ? `/invite/${invite.value}` : '/onboarding')
   } catch (e) {
@@ -33,18 +38,18 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth-card">
-    <h1>{{ inviteInfo?.status === 'valid' ? `Join ${inviteInfo.studio_name}` : 'Create your account' }}</h1>
-    <p class="muted lead">
+  <WaitlistCard v-if="!signup.open && !invited" source="signup" />
+  <div v-else class="auth-card">
+    <AuthHead art="canon" :title="inviteInfo?.status === 'valid' ? `Join ${inviteInfo.studio_name}` : 'Create your account'">
       <template v-if="inviteInfo?.status === 'valid'">{{ inviteInfo.created_by_name }} invited you as {{ ROLE_LABEL[inviteInfo.role as Role].toLowerCase() }}. Create your account to accept.</template>
       <template v-else>Set up your studio in a minute. You can try it on a sample story before importing your own lore.</template>
-    </p>
+    </AuthHead>
 
     <form class="panel stack form" novalidate @submit.prevent="submit">
       <UiField label="Your name" :error="errors.name" hint="Shown next to every decision you make.">
         <input v-model="form.name" type="text" autocomplete="name" required autofocus>
       </UiField>
-      <UiField label="Work email" :error="errors.email">
+      <UiField label="Email" :error="errors.email">
         <input v-model="form.email" type="email" autocomplete="email" required>
       </UiField>
       <UiField label="Password" :error="errors.password" hint="At least 8 characters.">
@@ -55,6 +60,7 @@ async function submit() {
         <span v-else>{{ errors.form }}</span>
       </p>
       <UiButton type="submit" variant="primary" size="lg" :loading="busy">Create account</UiButton>
+      <p class="small muted note">Your documents stay <NuxtLink to="/security">private</NuxtLink> to your studio. The AI uses them only for the features you run.</p>
     </form>
 
     <p class="small muted switch">
@@ -68,10 +74,9 @@ async function submit() {
 </template>
 
 <style scoped>
-.auth-card h1 { margin-bottom: var(--s-1); }
-.lead { margin-bottom: var(--s-5); }
 .form { gap: var(--s-4); padding: var(--s-5); }
 .form .btn { width: 100%; }
+.note { margin: 0; text-align: center; }
 .switch { text-align: center; margin-top: var(--s-4); }
 .try { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); margin-top: var(--s-3); }
 .try p { margin: 0; }

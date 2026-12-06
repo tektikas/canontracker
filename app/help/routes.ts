@@ -12,9 +12,9 @@ export const HELP_SLUGS = [
   // Ask and tools
   'ask', 'research', 'agent-activity', 'metrics', 'audit', 'export',
   // Studio
-  'settings', 'profile', 'team', 'projects', 'agents-api',
+  'settings', 'plan', 'profile', 'team', 'projects', 'agents-api', 'site-settings',
   // Concepts
-  'candidates-and-canon', 'evidence', 'conflict-rules', 'change-impact', 'versions-and-recheck', 'merges', 'roles', 'shortcuts', 'glossary',
+  'candidates-and-canon', 'evidence', 'conflict-rules', 'change-impact', 'versions-and-recheck', 'timelines', 'merges', 'roles', 'shortcuts', 'glossary',
 ] as const
 export type HelpSlug = typeof HELP_SLUGS[number]
 
@@ -43,16 +43,21 @@ export const HELP_ROUTES: Record<string, HelpSlug | null> = {
   'export': 'export',
   'export-print': 'export',
   'settings': 'settings',
+  'settings-plan': 'plan',
   'settings-profile': 'profile',
   'settings-team': 'team',
   'settings-projects': 'projects',
   'settings-projects-id': 'projects',
   'settings-agents': 'agents-api',
+  'admin-settings': 'site-settings',
   'onboarding': 'getting-started',
   // Public site, sign-in and share pages: no app shell, no `?`
   'login': null,
   'signup': null,
+  'waitlist': null,
+  'verify-email': null,
   'invite-token': null,
+  'join-token': null,
   'share-token': null,
   'about': null,
   'agents': null,
@@ -61,11 +66,17 @@ export const HELP_ROUTES: Record<string, HelpSlug | null> = {
   'features-pillar': null,
   'pricing': null,
   'roadmap': null,
-  'pitch': null,
   'security': null,
   'use-cases-kind': null,
   'help': null,
   'help-slug': null,
+  // Landing previews (staging only, noindex)
+  'preview-landings': null,
+  'preview-landing': null,
+  'preview-landing-1': null,
+  'preview-landing-2': null,
+  'preview-landing-3': null,
+  'preview-landing-4': null,
 }
 
 /** The help page for a route name, or undefined when the page has none. */

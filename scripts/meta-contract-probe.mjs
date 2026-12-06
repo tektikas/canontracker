@@ -48,7 +48,10 @@ async function sent(label, n, path) {
 
 await fetch(`${fake}/_requests`) // start clean
 const run = Date.now().toString(36)
-assert.equal((await api('/api/auth/signup', { name: 'Contract', email: `contract-${run}@meta-probe.test`, password: 'correct horse' })).status, 200)
+// /api/model-calls is site-admin only (c142): the first account is the one the server lists in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL;
+// scripts/check-all.mjs signs it up and restarts the server with its id).
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+assert.equal((await (METRICS_ADMIN ? api('/api/auth/login', { email: METRICS_ADMIN, password: 'correct horse battery staple' }) : api('/api/auth/signup', { name: 'Contract', email: `contract-${run}@meta-probe.test`, password: 'correct horse' }))).status, 200)
 const studio = (await api('/api/studios', { name: 'Contract Studio' })).data
 assert.equal((await api('/api/projects', { name: 'Contract', studio_id: studio.id })).status, 200)
 
@@ -70,16 +73,20 @@ let ask = await api('/api/qa', { question })
 check('ask with a real 200 envelope', { status: ask.status, answer: ask.data.status, error: ask.data.model_error }, { status: 200, answer: 'unknown', error: null })
 await sent('ask', 1, '/chat/completions')
 
-// 3. Ask against Meta's real 404 and 400 bodies: the code and message reach the user; no recorded fallback.
+// 3. Ask against Meta's real 404 and 400 bodies: no recorded fallback. What the Ask answer carries (stored in the conversation
+// and read by every member) is the plain sentence; Meta's own code and message stay in the model-call trace (site admins only).
+const lastFailure = async () => (await api('/api/model-calls')).data.find(c => c.purpose === 'answer' && c.status === 'failed')?.error
 await queue(['error-bad-model'])
 ask = await api('/api/qa', { question })
-check('ask with real 404 model_not_found', [ask.data.status, ask.data.answer, ask.data.model_error],
-  ['source_only', null, 'Model call failed: AI provider error 404 — model_not_found: The requested model was not found. Nothing was replaced with recorded output.'])
+check('ask with real 404 model_not_found: a plain sentence, no recorded fallback', [ask.data.status, ask.data.answer, ask.data.model_error],
+  ['source_only', null, 'Model call failed: the AI service couldn’t handle this request. Nothing was replaced with recorded output.'])
+check('…and Meta’s code and message in the trace', await lastFailure(), 'Model call failed: AI provider error 404 — model_not_found: The requested model was not found. Nothing was replaced with recorded output.')
 await sent('ask 404', 1, '/chat/completions')
 await queue(['error-bad-param'])
 ask = await api('/api/qa', { question })
-assert.match(ask.data.model_error, /^Model call failed: AI provider error 400 — only `"auto"` is supported for `tool_choice`/)
-console.log('ok  ask with real 400 (code null): message shown')
+assert.equal(ask.data.model_error, 'Model call failed: the AI service couldn’t handle this request. Nothing was replaced with recorded output.')
+assert.match(await lastFailure(), /^Model call failed: AI provider error 400 — only `"auto"` is supported for `tool_choice`/)
+console.log('ok  ask with real 400 (code null): a plain sentence, Meta’s message in the trace')
 await sent('ask 400', 1, '/chat/completions')
 
 // 4. Image generation with the real b64_json envelope (webp; the image is the real one, downscaled for the repo).
@@ -117,9 +124,11 @@ const owner = cookie
 cookie = ''
 assert.equal((await api('/api/auth/signup', { name: 'Other', email: `contract-other-${run}@meta-probe.test`, password: 'correct horse' })).status, 200)
 check('another editor joins', (await api(`/api/invites/${link.token}/accept`, {})).status, 200)
-check('other editor: agent activity has no continuity run', (await api('/api/agents/runs?purpose=continuity')).data, [])
-check('other editor: nor by its id', (await api(`/api/agents/runs?run=${mine[0].id}`)).data, [])
-const theirs = (await api('/api/model-calls')).data
-check('other editor: the model-call trace has neither the run nor the draft text', [theirs.some(c => c.purpose === 'continuity'), JSON.stringify(theirs).includes(draft)], [false, false])
+// Agent activity is site-admin only too (c155): the other editor is refused, so the draft text can't reach them there either.
+const theirRuns = await api('/api/agents/runs?purpose=continuity')
+const theirRun = await api(`/api/agents/runs?run=${mine[0].id}`)
+check('other editor: agent activity is refused (site admins only), by list and by id, with no run or draft text', [theirRuns.status, theirRun.status, JSON.stringify([theirRuns.data, theirRun.data]).includes(draft)], [403, 403, false])
+const theirs = await api('/api/model-calls')
+check('other editor: the model-call trace is refused (site admins only), so it holds neither the run nor the draft text', [theirs.status, JSON.stringify(theirs.data).includes(draft)], [403, false])
 cookie = owner
 console.log('\nall meta contract checks passed')

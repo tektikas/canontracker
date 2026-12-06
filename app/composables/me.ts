@@ -35,6 +35,7 @@ export const ROLE_HELP: Record<Role, string> = {
   editor: 'Imports sources, reviews candidates, decides conflicts and changes.',
   viewer: 'Reads canon and asks questions. Can’t change anything.',
 }
+export const PLAN_LABEL: Record<string, string> = { free: 'Free', individual: 'Individual', team: 'Team' }
 export const canEdit = (me: Me | null) => !!me?.current && me.current.role !== 'viewer'
 export const canManage = (me: Me | null) => me?.current?.role === 'owner' || me?.current?.role === 'admin'
 

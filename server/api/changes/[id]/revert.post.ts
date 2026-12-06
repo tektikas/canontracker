@@ -16,8 +16,8 @@ export default defineEventHandler(async (event) => {
   const revertedId = newId('fact')
   tx(() => {
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
-      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id)
-      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id from facts where id = ?`)
+      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id, timeline_id)
+      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id, timeline_id from facts where id = ?`)
       .run(revertedId, change.before_statement, `revert:${id}`, now(), now(), rationale, by, agentToken(), current.id)
     // The original wording is back, so the original sources state it again.
     db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id)

@@ -222,6 +222,7 @@ const ago = (iso: string) => {
   const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
   return mins < 60 ? rtf.format(-mins, 'minute') : mins < 1440 ? rtf.format(-Math.round(mins / 60), 'hour') : rtf.format(-Math.round(mins / 1440), 'day')
 }
+const calendar = useStoryCalendar() // the timeline's axis note
 </script>
 
 <template>
@@ -432,7 +433,7 @@ const ago = (iso: string) => {
     </div>
 
     <!-- Timeline -->
-    <UiPanel v-else-if="tab === 'timeline'" data-tour="timeline" :title="`${e.name} on the story timeline`" description="Canon facts that name this entity, by story time (Day 1 starts at 00:00; earlier days are D0, D-1, …) or in reading order.">
+    <UiPanel v-else-if="tab === 'timeline'" data-tour="timeline" :title="`${e.name} on the story timeline`" :description="`Canon facts that name this entity, by story time (${calendar.axisNote()}) or in reading order.`">
       <StoryTimeline v-if="facts.length" :facts="facts" />
       <UiEmptyState v-else title="No canon facts yet" icon="event">
         No accepted fact names {{ e.name }} yet.
@@ -524,9 +525,9 @@ const ago = (iso: string) => {
 .hero { display: flex; gap: var(--s-5); align-items: flex-start; flex-wrap: wrap; margin-bottom: var(--s-5); }
 .portrait { display: grid; gap: var(--s-2); justify-items: center; width: 256px; }  /* fixed so the header does not shift when Remove appears */
 .portrait-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
-.slot { position: relative; display: grid; border-radius: var(--r-md); }
+.slot { position: relative; display: grid; border-radius: var(--r-lg); }
 .slot.over { outline: 2px dashed var(--accent); outline-offset: 3px; }
-.slot-drop { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: var(--r-md); background: color-mix(in srgb, var(--raised) 85%, transparent); color: var(--accent); font-size: var(--text-xs); font-weight: 600; pointer-events: none; }
+.slot-drop { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--raised) 85%, transparent); color: var(--accent); font-size: var(--text-xs); font-weight: 600; pointer-events: none; }
 .up-note { display: flex; flex-wrap: wrap; gap: 4px var(--s-2); align-items: center; margin: 0; color: var(--muted); }
 .up-note .chip { gap: 4px; }
 .ident { flex: 1 1 320px; min-width: 0; display: grid; gap: var(--s-1); align-content: start; }
@@ -550,7 +551,7 @@ const ago = (iso: string) => {
 .aliases-edit .label { font-weight: 500; font-size: var(--text-sm); }
 .alias-input { flex: 1 1 220px; }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.chip-edit { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); font-size: var(--text-sm); }
+.chip-edit { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); font-size: var(--text-sm); }
 .chip-edit button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: pointer; }
 .chip-edit button:hover { background: var(--sunken); color: var(--bad); }
 .danger-panel { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
@@ -565,8 +566,9 @@ const ago = (iso: string) => {
 .pending svg { flex: none; margin-top: 2px; }
 .fact-groups { display: grid; gap: var(--s-5); }
 .fact-groups h3 { margin: 0 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-.fact-item { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--canvas); }
-.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.fact-item { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: currentColor; }
 .side-note { margin: calc(-1 * var(--s-3)) 0 var(--s-3); }
 .fields { margin: 0; display: grid; gap: var(--s-3); }
 .fields dt { font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
@@ -576,16 +578,16 @@ const ago = (iso: string) => {
 .intro { margin: 0; max-width: 72ch; }
 .app-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); background: var(--surface); }
 .app-head svg { color: var(--muted); }
-.app-title { font-weight: 600; color: var(--ink); }
+.app-title { font: 600 var(--text-md) var(--font-heading); color: var(--ink); }
 .passages { list-style: none; margin: 0; padding: 0; }
 .passages li + li { border-top: 1px solid var(--line); }
 .p-link { display: grid; grid-template-columns: 10ch minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-3) var(--s-4); color: var(--ink); text-decoration: none; }
 .p-link:hover { background: var(--surface); color: var(--ink); }
-.p-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.p-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .cited { align-self: start; margin-top: 3px; }
 .ln { color: var(--faint); font-size: var(--text-xs); text-align: right; padding-top: 4px; }
 .p-text { font-family: var(--font-story); font-size: var(--text-md); line-height: 1.6; max-width: 70ch; }
-.p-text mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.p-text mark { background: var(--highlight); color: var(--ink); border-radius: 2px; padding: 0 1px; }
 .notes-tab { gap: var(--s-4); }
 .text-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); max-width: 760px; }
 .notes { max-width: 70ch; line-height: 1.65; }

@@ -3,7 +3,7 @@
 // as it stands in the passage; the server checks it is verbatim before anything is stored. Opens as a modal <dialog> (focus trap
 // and Esc for free).
 export interface TextSelection {
-  doc: { id: string, title: string }
+  doc: { id: string, title: string, timeline_id?: string | null } // timeline_id: the document's timeline ('main' when none)
   passage: { id: string, start_line: number, end_line: number }
   quote: string
 }
@@ -48,12 +48,16 @@ watch(types, (list) => { if (!list.some(t => t.key === f.kind)) f.kind = list.so
 // Sentence first: the writer says what the passage establishes, and who / does what / where / when are read from that sentence
 // as it is edited (known names, a known place, story times; see `suggestParts`). A part the writer has typed in keeps their words.
 const PARTS = ['subject', 'relation', 'object', 'time_from', 'time_to'] as const
+// Times are typed in the calendar of the document's timeline (the new fact follows its document; its own, else the project's).
+const calendar = useStoryCalendar(() => props.selection.doc.timeline_id)
 type Part = typeof PARTS[number]
 const typed = reactive(new Set<Part>())
 const suggested = computed<Record<Part, string>>(() => {
   const re = lookup.value.pattern
   const known = re ? [...f.statement.matchAll(re)].map(m => ({ name: m[0], kind: lookup.value.byName.get(normName(m[0]))?.kind })) : []
-  return suggestParts(f.statement, known)
+  const s = suggestParts(f.statement, known)
+  // Guessed "D<day>" times read in the project's story calendar, the way the person would type them.
+  return { ...s, time_from: calendar.label(s.time_from), time_to: calendar.label(s.time_to) }
 })
 watch(suggested, (s) => { for (const k of PARTS) if (!typed.has(k)) f[k] = s[k] }, { immediate: true })
 // A guess never becomes canon unseen: structured parts drive conflict checks, so a wrong guess is a false conflict.
@@ -98,7 +102,7 @@ const suggestion = (role: Role) => {
 // With no relation given the fact is a plain statement about its subject.
 const pred = computed(() => relationFor(f.relation) || 'about')
 const known = computed(() => PREDICATES.find(p => p.value === pred.value))
-const timeError = (v: string) => (v.trim() && !storyTime(v) ? 'Use a day, like Day -3650, or a day and time, like Day 2 14:30.' : '')
+const timeError = (v: string) => (v.trim() && !calendar.toStory(v) ? (isDays(calendar.cal.value) ? 'Use a day, like Day -3650, or a day and time, like Day 2 14:30.' : calendar.hint()) : '')
 const detailError = computed(() => !f.subject.trim() ? 'Say who or what this is about.'
   : pred.value === 'is' && !f.object.trim() ? 'Say what they are, for example “keeper of the lighthouse”.'
     : pred.value === 'travel_time' && !f.value.trim() ? 'Say how many minutes the trip takes.'
@@ -152,13 +156,19 @@ async function submit(to: 'canon' | 'review' | 'note' | 'entity') {
           kind: kindForPredicate(pred.value), subject: f.subject, predicate: pred.value, object: f.object, value: f.value, statement: f.statement,
           subject_entity_id: link.subject?.id, object_entity_id: link.object?.id,
           subject_type: nameType.subject, object_type: objectNamed.value ? nameType.object : '',
-          time_from: storyTime(f.time_from) ?? '', time_to: storyTime(f.time_to) ?? '', precision: f.approximate ? 'approximate' : 'exact',
+          time_from: calendar.toStory(f.time_from) ?? '', time_to: calendar.toStory(f.time_to) ?? '', precision: f.approximate ? 'approximate' : 'exact',
+          // The calendar these times were read with, and the timeline it is for: 409 CALENDAR_CHANGED if it changed meanwhile or
+          // the document moved to another timeline.
+          calendar_version: calendar.version(), timeline_id: props.selection.doc.timeline_id ?? undefined,
         },
       })
       emit('saved', 'fact', { ...fact, statement: f.statement, to })
     }
   } catch (e) {
-    error.value = errorMessage(e)
+    // The calendar changed in another tab: it is reloaded, the typed times stay in the form for the person to check.
+    const changed = await calendar.changed(e)
+    if (changed) more.value = true // the times are where the person checks them
+    error.value = changed ?? errorMessage(e)
   } finally {
     busy.value = ''
   }
@@ -257,7 +267,7 @@ const TITLE = { fact: 'Add a fact', entity: 'Add an entity', note: 'Add a note' 
             <fieldset v-else class="when">
               <legend>When in the story</legend>
               <UiField label="From" :error="timeError(f.time_from)">
-                <input v-model="f.time_from" type="text" placeholder="e.g. Day 1 20:30" autocomplete="off" @input="typed.add('time_from')">
+                <input v-model="f.time_from" type="text" :placeholder="isDays(calendar.cal.value) ? 'e.g. Day 1 20:30' : `e.g. ${calendar.example()}`" autocomplete="off" @input="typed.add('time_from')">
               </UiField>
               <UiField label="Until" :error="timeError(f.time_to)">
                 <input v-model="f.time_to" type="text" placeholder="Optional" autocomplete="off" @input="typed.add('time_to')">
@@ -292,7 +302,7 @@ const TITLE = { fact: 'Add a fact', entity: 'Add an entity', note: 'Add a note' 
 }
 .sel-dialog::backdrop { background: var(--scrim); }
 .sel-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
-.sel-head h2 { margin: 0; font-size: var(--text-lg); }
+.sel-head h2 { margin: 0; font: 600 var(--text-lg)/1.3 var(--font-heading); }
 .sel-quote { margin: 0; display: grid; gap: 6px; }
 .sel-quote .quote { max-height: 9.6em; overflow-y: auto; white-space: pre-wrap; }
 .sel-quote figcaption { display: flex; align-items: center; gap: 6px; }
@@ -318,7 +328,8 @@ const TITLE = { fact: 'Add a fact', entity: 'Add an entity', note: 'Add a note' 
 .sel-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .decide { margin: calc(-1 * var(--s-2)) 0 0; }
 .link-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--text-xs); font-weight: 400; color: var(--muted); }
-.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: currentColor; }
 @media (max-width: 720px) {
   .sel-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: var(--s-4); }
   .triple-fields { grid-template-columns: 1fr; grid-template-areas: "s" "sl" "p" "o" "ol"; }

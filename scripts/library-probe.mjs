@@ -3,7 +3,7 @@
 // becomes a new version and unchanged text is skipped, folders/tags/kind/title never touch a document's text or hash,
 // a version diff names the changed passages and the canon citing them (also in a 2,002-passage document), re-extract only adds
 // pending candidates and skips what the project already has, an upload skips candidates already decided, a version is matched
-// by name within its folder (moves keep identity), a new version carries pending candidates whose quote appears exactly once
+// by name within its folder (moves keep identity), a new version carries pending candidates whose quote it still holds (once, or in their own passage) and rejects the rest automatically
 // (never canon), audit/MCP/source refs show the file name and current folder (never the internal key), and another studio gets
 // 404 while a viewer gets 403. The history page opens on a non-empty older → newer diff from any version.
 import assert from 'node:assert/strict'
@@ -152,10 +152,12 @@ const pOnce = await fact4('review', 'The gulls circle the north wall')
 const cOnce = await fact4('canon', 'The gulls circle the north')
 check('pending and canon facts on note-4', [pAmb.status, pGone.status, pOnce.status, cOnce.status], ['pending', 'pending', 'pending', 'canon'])
 const n4v2 = await upTo0('note-4.md', '# Note 4\n\nThe tide turns on day 4.\n\nThe tide turns on day 4, again.\n\nThe gulls circle the north wall at noon.', folder.id)
-check('only the quote found exactly once moves', n4v2.evidence_moved, 1)
+check('the quote found once and the one still in its own unchanged passage move', [n4v2.evidence_moved, n4v2.candidates_rejected], [2, 1])
 const cites = async (status, id) => (await a(`/api/facts?status=${status}`)).data.find(f => f.id === id).evidence[0].document_id
-check('once: now cites v2; twice: stays (ambiguous); gone: stays; canon: stays', [await cites('pending', pOnce.id), await cites('pending', pAmb.id), await cites('pending', pGone.id), await cites('canon', cOnce.id)],
-  [n4v2.document_id, n4v1.id, n4v1.id, n4v1.id])
+check('once: now cites v2; twice but its passage reads the same: cites that passage in v2; gone: rejected automatically, on v1; canon: stays',
+  [await cites('pending', pOnce.id), await cites('pending', pAmb.id), await cites('rejected', pGone.id), await cites('canon', cOnce.id)],
+  [n4v2.document_id, n4v2.document_id, n4v1.id, n4v1.id])
+check('the gone one says why', (await a('/api/facts?status=rejected')).data.find(f => f.id === pGone.id).rationale, `Not in the newer version (v${n4v2.version})`)
 const n2 = docs.find(d => d.filename === 'note-2.md')
 const n2v2 = (await a('/api/documents', { method: 'POST', form: filesForm([['note-2.md', '# Note 2\n\nKeeper 2 lights the lamp.\n\nA new closing line.']], folder.id) })).data.results[0]
 const d2 = (await a(`/api/documents/${n2v2.document_id}/diff?from=${n2.id}`)).data

@@ -8,6 +8,10 @@ const emit = defineEmits<{ text: [text: string] }>()
 
 const state = ref<'idle' | 'starting' | 'recording' | 'transcribing'>('idle')
 const error = ref('')
+// The studio can't run AI now (server/utils/wallet.ts): the compact notice with Upgrade / Raise limit instead of a raw error, shown
+// before recording (so nobody speaks into a refusal) or after the server refused the clip.
+const { data: wallet } = useWallet()
+const walletBlocked = ref(false)
 const seconds = ref(0)
 let rec: MediaRecorder | null = null
 let chunks: Blob[] = []
@@ -19,6 +23,8 @@ const ext = (type: string) => (type.includes('ogg') ? 'ogg' : type.includes('mp4
 
 async function start() {
   error.value = ''
+  walletBlocked.value = !!wallet.value?.blocked
+  if (walletBlocked.value) return
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     error.value = 'This browser can’t record audio.'
     return
@@ -67,7 +73,10 @@ async function send(blob: Blob) {
     if (r.text.trim()) emit('text', r.text.trim())
     else error.value = 'No speech was heard. Try again a little closer to the microphone.'
   } catch (e) {
-    error.value = errorMessage(e)
+    const code = (e as { data?: { statusMessage?: string } }).data?.statusMessage
+    noteWalletError(code) // reads the wallet again, so the notice below has its state
+    if (code && WALLET_CODES.includes(code) && code !== 'MODEL_UNPRICED') walletBlocked.value = true
+    error.value = walletBlocked.value ? '' : errorMessage(e)
   } finally {
     state.value = 'idle'
   }
@@ -92,6 +101,7 @@ onBeforeUnmount(cancel)
     </template>
     <span v-if="state === 'recording'" class="sr-only" role="status">Recording</span>
     <span v-if="error" class="small mic-error" role="alert">{{ error }}</span>
+    <AiBlockedNotice v-else-if="walletBlocked && wallet?.blocked" compact feature="dictation" class="mic-notice" />
   </span>
 </template>
 
@@ -102,6 +112,7 @@ onBeforeUnmount(cancel)
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
 .time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .mic-error { color: var(--bad); flex-basis: 100%; }
+.mic-notice { flex-basis: 100%; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }

@@ -1,20 +1,9 @@
 <script setup lang="ts" generic="T extends string">
 defineProps<{ items: { value: T, label: string, count?: number }[] }>()
 const model = defineModel<T>({ required: true })
-// Tabs scroll sideways on narrow screens instead of wrapping; a fade on the right says there are more.
+// Tabs scroll sideways on narrow screens instead of wrapping; a fade on a cut edge says there are more, and the selected tab stays in view.
 const list = ref<HTMLElement>()
-const more = ref(false)
-const check = () => {
-  const el = list.value
-  more.value = !!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 2
-}
-let ro: ResizeObserver | undefined
-onMounted(() => {
-  check()
-  ro = new ResizeObserver(check)
-  ro.observe(list.value!)
-})
-onBeforeUnmount(() => ro?.disconnect())
+const { more, check } = useOverflowMore(list)
 </script>
 
 <template>

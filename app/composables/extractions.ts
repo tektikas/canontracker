@@ -1,15 +1,20 @@
 // Background extraction statuses (server/utils/extractions.ts), shared by the uploader, the Library, a document page and
 // Review. One poller for the whole page: GET /api/extractions every 2.5 s, only while something is queued, being
-// read or checked by the critic, and only while the tab is visible. When a run ends, the Review count (stats) refreshes and
-// every mounted user's onFinish runs (the Library reloads its rows, Review its queue).
+// read or checked by the critic, and only while the tab is visible. When a run ends, every mounted user's onFinish runs (the
+// Library reloads its rows, Review its queue) and then the stats (the Review count) refresh.
 // The state is module-level and filled only in the browser (on mount), so the server always renders it empty.
 export interface Extraction {
   document_id: string, filename: string, title: string, version: number, status: 'queued' | 'reading' | 'critic' | 'done' | 'failed'
   queued_at: string, started_at: string | null, ended_at: string | null, created: number | null, unverified: number | null, skipped: number | null
-  error: string | null, elapsed_ms: number | null
+  error: string | null, error_code?: string | null, error_action?: 'verify' | null, elapsed_ms: number | null
 }
 const ACTIVE = ['queued', 'reading', 'critic']
 export const extractionActive = (e?: { status: string } | null) => !!e && ACTIVE.includes(e.status)
+
+// More candidates may still come: the stats count a run as active (server-rendered, and read with `pending` in one request, so
+// a finished run's candidates arrive with its end), or the poller sees one the stats don't have yet (an upload just made).
+// Pages use it before saying "no candidates were proposed".
+export const stillReading = (stats?: { reading?: number } | null) => !!stats?.reading || active.value.length > 0
 
 const POLL_MS = 2500
 const list = ref<Extraction[]>([])
@@ -19,7 +24,7 @@ const now = ref(0)
 let fetchedAt = 0
 let users = 0
 let timer: ReturnType<typeof setInterval> | undefined
-const hooks = new Set<() => void>()
+const hooks = new Set<() => unknown>()
 
 async function load() {
   const was = new Map(list.value.map(e => [e.document_id, e.status]))
@@ -27,9 +32,14 @@ async function load() {
   if (!next) return
   list.value = next
   fetchedAt = now.value = Date.now()
-  if (next.some(e => !extractionActive(e) && ACTIVE.includes(was.get(e.document_id) ?? ''))) {
-    refreshNuxtData('stats')
-    for (const h of hooks) h()
+  // A run ended since the last poll, or since the stats on this page were read (they still count it as running).
+  const statsReading = useNuxtData<{ reading?: number }>('stats').data.value?.reading ?? 0
+  if (next.some(e => !extractionActive(e) && ACTIVE.includes(was.get(e.document_id) ?? '')) || statsReading > next.filter(extractionActive).length) {
+    // Pages first (Review's queue), then the stats: until both have the new candidates, the stats still count the run, so
+    // nothing says "no candidates" in between (stillReading).
+    await Promise.allSettled([...hooks].map(h => h()))
+    await refreshNuxtData('stats')
+    walletStale.value++ // a run spent from the AI balance, or was refused for it: the meter and notices read it again
   }
 }
 function tick() {
@@ -59,7 +69,7 @@ function label(e: Extraction) {
   return 'Didn’t finish'
 }
 
-export function useExtractions(onFinish?: () => void) {
+export function useExtractions(onFinish?: () => unknown) {
   onMounted(() => {
     if (onFinish) hooks.add(onFinish)
     if (users++) return

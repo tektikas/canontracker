@@ -29,10 +29,10 @@ export function useDocKinds() {
   }
 }
 
-// Tag colours are design-token tones (DESIGN.md); the names are what a person picks from.
+// Tag colours are design-token tones (DESIGN.md); the names are the palette's (TYPE_COLORS), what a person picks from.
 export const TAG_TONES: { value: 'accent' | 'good' | 'warn' | 'bad' | 'pencil', label: string }[] = [
-  { value: 'accent', label: 'Ink' }, { value: 'good', label: 'Moss' }, { value: 'warn', label: 'Ochre' },
-  { value: 'bad', label: 'Vermilion' }, { value: 'pencil', label: 'Graphite' },
+  { value: 'accent', label: 'Marigold' }, { value: 'good', label: 'Green' }, { value: 'warn', label: 'Rust' },
+  { value: 'bad', label: 'Red pencil' }, { value: 'pencil', label: 'Pencil' },
 ]
 export type TagTone = typeof TAG_TONES[number]['value']
 

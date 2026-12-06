@@ -5,7 +5,7 @@ useMarketingSeo({ title: 'Features', description: 'Canon and review, conflicts a
 
 <template>
   <div>
-    <MarketingHero title="Everything between your first document and a story bible you can share" lead="CanonTracker is one workflow: bring documents in, let the AI propose facts, decide what is canon, keep it consistent and hand it on. Each area has its own page." art="story-world" art-alt="A small world drawn in pencil: a lighthouse on the coast and a mountain pass with a bell tower." />
+    <MarketingHero title="Everything between your first document and a story bible you can share" lead="CanonTracker is one workflow: bring documents in, let the AI propose facts, decide what is canon, keep it consistent and hand it on. Each area has its own page." art="story-world" art-alt="A small painted world: a lighthouse on a rocky islet and a mountain pass with a bronze bell tower." />
 
     <div class="wrap">
       <section v-for="(p, i) in PILLARS" :key="p.slug" class="pillar" :class="{ flip: i % 2 }">
@@ -35,18 +35,19 @@ useMarketingSeo({ title: 'Features', description: 'Canon and review, conflicts a
 
 <style scoped>
 .wrap { max-width: var(--mk-max); margin: 0 auto; padding: 0 var(--mk-pad); display: grid; }
-.pillar { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--s-7); align-items: center; padding-block: 64px; border-top: 1px solid var(--line); }
+.pillar { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--s-7); align-items: center; padding-block: var(--mk-section); border-top: 1px solid var(--line); }
 .pillar.flip { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
 .pillar.flip .pillar-head { order: 2; }
-.pillar-head { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
-.pillar-art { width: 96px; }
-.pillar h2 { font-size: var(--text-xl); letter-spacing: -0.02em; }
+.pillar-head { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
+.pillar-art { width: 112px; }
+.pillar h2 { font-size: var(--mk-h2); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; }
 .pillar h2 a { color: var(--ink); text-decoration: none; }
-.pillar h2 a:hover { color: var(--accent); text-decoration: underline; }
-.pillar p { color: var(--muted); line-height: 1.6; font-size: 1rem; }
-.pillar ul { margin: 0 0 var(--s-5); padding-left: 1.1em; display: grid; gap: 4px; }
-.planned { padding: var(--s-6); margin-top: var(--s-5); border: 1.5px dashed var(--line-strong); border-radius: var(--r-lg); }
-.planned h2 { font-size: var(--text-lg); color: var(--pencil); }
+.pillar h2 a:hover { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.pillar p { color: var(--muted); line-height: 1.6; font-size: var(--mk-body); }
+.pillar ul { margin: 0 0 var(--s-5); padding-left: 1.1em; display: grid; gap: 4px; font-size: var(--mk-body); }
+.pillar ul li::marker { color: var(--accent); }
+.planned { padding: var(--s-6); margin-top: var(--s-5); border: 2px dashed var(--line-strong); border-radius: 20px; }
+.planned h2 { font-size: var(--mk-h3); color: var(--pencil); font-weight: 700; }
 .planned p { margin: 0; color: var(--muted); max-width: 72ch; line-height: 1.6; }
 @media (max-width: 900px) {
   .pillar, .pillar.flip { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); padding-block: var(--s-7); }
@@ -54,7 +55,7 @@ useMarketingSeo({ title: 'Features', description: 'Canon and review, conflicts a
 }
 @media (max-width: 520px) {
   .pillar-head { grid-template-columns: minmax(0, 1fr); }
-  .pillar-art { width: 88px; }
+  .pillar-art { width: 96px; }
   .planned { padding: var(--s-4); }
 }
 </style>

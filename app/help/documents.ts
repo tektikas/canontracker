@@ -10,7 +10,7 @@ export default [
     sections: [
       {
         title: 'Create your account',
-        text: 'Use **Create an account** on the log-in page. Fill in **Your name**, **Work email** and **Password** (at least 8 characters), then press **Create account**. Your name is shown next to every decision you make.',
+        text: 'Use **Create an account** on the log-in page. Fill in **Your name**, **Email** and **Password** (at least 8 characters), then press **Create account**. Your name is shown next to every decision you make.',
       },
       {
         title: 'Joining a team instead',
@@ -80,7 +80,7 @@ export default [
     see: [
       { label: 'Overview', text: 'How many sources the project has, and a reminder that canon holds only facts a person accepted, each tied to its exact passage.' },
       { label: 'Getting started', text: 'A checklist for editors that ticks itself off as the project fills up. See [Getting started](/help/getting-started).' },
-      { label: 'Workflow', text: 'Six steps in order: **Import**, **Review**, **Canon**, **Conflicts**, **Changes**, **Metrics**, each with its count. Under them, **Next step** names the first one that isn’t done, with a button that takes you there.' },
+      { label: 'Workflow', text: 'Five steps in order: **Import**, **Review**, **Canon**, **Conflicts**, **Changes**, each with its count (site admins also get **Metrics** as a sixth). Under them, **Next step** names the first one that isn’t done, with a button that takes you there.' },
       { label: 'Uploads and Your drafts', text: 'Files you just dropped, with their results, and the drafts only you can see. A draft isn’t part of the story until you save it.' },
       { label: 'Library', text: 'Document and version counts, what is waiting in Review, canon that **Needs re-check** after a source changed, and the six most recently changed documents.' },
       { label: 'Add sources', text: 'Editors get three ways in: the Broken Tide demo (admins and owners), **Write it here** and **Your files**.' },
@@ -131,15 +131,15 @@ export default [
     slug: 'library',
     group: 'documents',
     title: 'Library',
-    summary: 'Every source document at its latest version: upload, organise into folders and tags, and see which canon cites each one.',
+    summary: 'Every source document at its latest version: upload, organise into folders and tags, choose which documents AI review reads, and see which canon cites each one.',
     where: 'Sidebar → **Library**',
     shot: { name: 'library', alt: 'The Library in The Ashbell Pass sample: folders and tags on the left, the document table with folder, last change, citations and re-check counts on the right.' },
     see: [
       { label: 'Header', text: 'Document and version counts, a link to canon with outdated evidence when there is any, and **Write a document** and **Upload files** for editors.' },
       { label: 'Folders', text: '**All documents**, **Library root** and your folders, two levels deep, each with its count.' },
       { label: 'Tags', text: 'Coloured labels that cut across folders. Click one to show only its documents.' },
-      { label: 'Toolbar', text: 'Search titles and file names, filter by kind (**All kinds**), **To re-check only**, and **Archived** once a document is archived.' },
-      { label: 'Table', text: '**Title** with the kind icon, file name and tags; **Folder**; **Last change** (version, date and who); **Cited** (canon facts citing it); **Re-check** (canon citing an older version). Click a column to sort; titles sort with their numbers in order (Episode 2 before Episode 10).' },
+      { label: 'Toolbar', text: 'Search titles and file names, filter by kind (**All kinds**) and by role (**All roles**, **Canon sources** or **Reference**), **To re-check only**, and **Archived** once a document is archived. In a project with branches, **All timelines** shows the documents on one timeline.' },
+      { label: 'Table', text: '**Title** with the kind icon, file name, tags and a **Reference** badge on reference documents; **Folder**; **Last change** (version, date and who); **Cited** (canon facts citing it); **Re-check** (canon citing an older version). Click a column to sort; titles sort with their numbers in order (Episode 2 before Episode 10).' },
     ],
     tasks: [
       {
@@ -148,9 +148,10 @@ export default [
           'Press **Upload files**, or drop files anywhere on the Library.',
           'Pick Markdown, text, Fountain (.fountain), Yarn (.yarn), ink (.ink), CSV, TSV, JSON or Word (.docx) files up to 4 MB, or audio recordings up to 30 minutes. A file with no blank lines (a barks list, a CSV) becomes one passage per line.',
           'Open a folder first to upload straight into it.',
+          'Choose how the files are used, then press **Upload**: **Canon source** (the AI reads it and proposes facts for Review) or **Reference** (research material: searchable and read by Research, never sent to Review). The choice is for the whole batch and for new documents; a new version keeps its document’s role. Audio is always a canon source.',
           'Follow each file under **Uploads**: a new file is added, a changed file with the same name becomes its next version, and a file that reads the same as that document’s latest version is skipped (line endings and spaces at line ends don’t count). Going back to an earlier draft’s text makes a new version.',
           'A whole book can go in as one file: it is split into one document per chapter in a folder named after the book, and its row shows how many chapters the AI has read so far. Tick **Keep as one document** to import it unsplit.',
-          'The AI then reads each new version in the background. Its row (and its line in the table) says “Waiting”, “The AI is reading” with a timer, “AI critic checking”, then how many facts it found. You can keep working or leave the page meanwhile.',
+          'The AI then reads each new version in the background. Its row (and its line in the table) says “Waiting”, “The AI is reading” with a timer, “AI critic checking”, then how many facts it found. It proposes at most 20 candidates per document, the facts that matter for continuity, so most documents get fewer. You can keep working or leave the page meanwhile.',
           'Open Review to decide on the candidates the AI proposed. If a run didn’t finish, the row says why; press Try again.',
         ],
       },
@@ -160,7 +161,19 @@ export default [
           'Press **New folder** (the plus next to **Folders**) and type a name; use a folder’s menu for **New subfolder**, **Rename** or **Delete folder**.',
           'Press **New tag** (the plus next to **Tags**), name it, pick a colour and press **Add tag**.',
           'Tick documents in the table, then use **Move to**, **Tag** or **Kind** in the bar that appears.',
-          'Use a row’s menu to **Open** it, see its **History**, **Edit text** or **Rename** it.',
+          'Use a row’s menu to **Open** it, see its **History**, **Edit text**, **Rename** it, or **Create entity from this document** (see [Reader](/help/reader)).',
+          'In a project with branches, use **Put on timeline** in the bar (or a row’s **Timeline** menu) to move documents to a timeline. See [Timelines](/help/timelines).',
+        ],
+      },
+      {
+        title: 'Choose what AI review reads',
+        steps: [
+          'Each document is a **Canon source** or **Reference**. Canon sources are read by the AI, which proposes candidates for Review. Reference is research material: you can search it, Research reads it, and nothing from it is sent to Review.',
+          'Tick documents and use **Role** → **Set as reference** or **Set as canon source** in the bar that appears, or the same item in a row’s menu. The dialog says what will happen before anything changes.',
+          'Set as reference: candidates from those documents still waiting in Review are closed with the reason “Source set to reference by …” and the date. They stay in history, and **Reopen** in [Review](/help/review) brings one back. A candidate another canon source also backs stays, and canon citing the document stays canon.',
+          'Set as canon source: the AI reads the latest version again in the background, as a re-extract does, and its row shows the progress. This uses AI on your plan. Candidates the switch closed come back; facts already in canon and candidates someone rejected are not proposed again.',
+          'Use **All roles** in the toolbar to list only **Canon sources** or only **Reference**.',
+          'You can still add a fact from words you select in a reference document. Only the AI’s automatic review skips it.',
         ],
       },
       {
@@ -192,16 +205,18 @@ export default [
           'Macro-enabled, encrypted or old .doc Word files are refused.',
           'Audio (MP3, WAV, M4A, OGG, WebM, FLAC) is transcribed by AI into a read-only transcript with timed passages. Recordings count towards an hourly audio limit per person and per project.',
           'After import, the AI proposes candidate facts with a quote. Nothing becomes canon until a person accepts it in [Review](/help/review).',
+          'When a new version of a document is saved, the candidates still waiting from its older versions are sorted out first: ones whose quote is still there move to the new version, ones whose passage changed or is gone are rejected for you (**Rejected automatically** in [Review](/help/review), reopenable). Canon is never touched. See [Versions and re-check](/help/versions-and-recheck).',
+          'A studio owner’s **Re-run review** has the AI read the latest version of every canon source again, in the background, the way **Re-extract** does; reference documents are skipped. See [Projects](/help/projects).',
           'An upload only stores the file, so it is done in a moment; the AI reads it afterwards, up to three documents at a time, and new candidates appear in Review as each one finishes. A run cut off by a server restart shows as not finished, with Try again.',
         ],
       },
     ],
     roles: [
       { role: 'Viewer', can: 'Browse, search, filter and sort, and open any document.' },
-      { role: 'Editor, admin, owner', can: 'Upload files and recordings, write documents, archive and unarchive, and manage folders, tags, kinds and titles.' },
+      { role: 'Editor, admin, owner', can: 'Upload files and recordings, write documents, archive and unarchive, set documents as canon source or reference, and manage folders, tags, kinds and titles.' },
     ],
     related: ['reader', 'history', 'write', 'script-vs-recording', 'review', 'versions-and-recheck'],
-    keywords: ['upload', 'import', 'docx', 'word', 'markdown', 'audio', 'recording', 'folder', 'tag', 'kind', 'rename', 'sources', 'manuscript', 'book', 'chapters', 'split'],
+    keywords: ['upload', 'import', 'docx', 'word', 'markdown', 'audio', 'recording', 'folder', 'tag', 'kind', 'rename', 'sources', 'manuscript', 'book', 'chapters', 'split', 'reference', 'research material', 'canon source', 'role'],
   },
   {
     slug: 'reader',
@@ -211,7 +226,7 @@ export default [
     where: 'Library → click a document title',
     shot: { name: 'reader', alt: 'A lore document open in the reader: line-numbered passages on the left, the Facts tab with canon facts and their lines on the right.' },
     see: [
-      { label: 'Header', text: 'Kind, version (a version picker when there are several), tags, a badge such as **Read-only source**, **Saved version** or **Read-only transcript**, and the text’s sha256. Buttons: **History**, and for editors **Re-extract**, **Edit**, **Upload new version** and **Archive**; **Original Word file** for a converted .docx.' },
+      { label: 'Header', text: 'Kind, version (a version picker when there are several), tags, a badge such as **Read-only source**, **Saved version** or **Read-only transcript**, and the text’s sha256. Buttons: **History**, and for editors **Re-extract**, **Create entity**, **Edit**, **Upload new version** and **Archive**; **Original Word file** for a converted .docx.' },
       { label: 'Cover', text: 'An optional picture for the document. Editors can **Upload cover** or **Generate cover**.' },
       { label: 'Reader tools', text: '**Find** (`/` or `Ctrl F`), **Outline** to jump to a heading, and **Line** with **Go** to jump to a line number.' },
       { label: 'Text', text: 'One passage per paragraph, with its line numbers. Known names are underlined: hover or tap one for a short card. A note marker in the margin opens that passage’s notes.' },
@@ -224,7 +239,7 @@ export default [
           'Select the words that say it, within one paragraph.',
           'Press **Add fact** in the bar that appears, or `F`.',
           'Under **What does this passage establish?**, edit the sentence until it says one plain thing.',
-          'Open **Who, where and when** to check **Who or what**, **Does what / is what**, the place, and **From**, **Until** or **Roughly** under **When in the story**.',
+          'Open **Who, where and when** to check **Who or what**, **Does what / is what**, the place, and **From**, **Until** or **Roughly** under **When in the story**. Type times the way the project reads them: `D2 14:30`, or a date such as `13 March 2031 14:30` when the project has a story calendar (set under [Projects](/help/projects)).',
           'Pick the **Subject type** (and the **Object type** when the fact names someone or somewhere) from your project’s entity types, so a new name gets a wiki page of that type instead of **Other**. It starts as the type of the name’s page, if it has one.',
           'Press **Add to canon** if you’re sure (your name goes on it as the one who decided), or **Send to review** to let a teammate decide.',
         ],
@@ -243,6 +258,16 @@ export default [
           'Select words in the text.',
           'Press **Research this** (`R`) to ask Research about them in Ask, with the quote attached; outside answers never become canon.',
           'Press **Check continuity** (`C`) to check them against accepted canon; the report opens in Ask with sources and suggested fixes, never applied.',
+        ],
+      },
+      {
+        title: 'Create an entity page from this document',
+        steps: [
+          'Press **Create entity** (or, in the Library, a row’s menu → **Create entity from this document**). The AI reads the latest version and proposes one page: a character, place, group, item, event or any of your project’s entity types.',
+          'Check the **Name** and pick the **Type**. Tick the **Aliases** to keep and untick any **Facts** you don’t want. Each fact shows its quote; facts whose quote isn’t word for word in the document were already left out, and the count says how many.',
+          'When the name, or one of its aliases, is already a page’s name, choose **Add to** that page or **Create a separate page**. A name another page only lists among its aliases can’t get a page of its own. If the pages change before you send (one is renamed, merged or added), the dialog shows the choice again.',
+          'Press **Send to Review**. The facts become candidates, grouped under the page name in [Review](/help/review); facts the project already has are skipped. Press **Dismiss** to send nothing.',
+          'Nothing becomes canon or a page yet: when someone accepts the first of these candidates, the page is filed (or the existing one updated) with the type and the aliases you kept. A page keeps at most 20 aliases; the result says which ones won’t fit.',
         ],
       },
       {
@@ -268,10 +293,10 @@ export default [
     ],
     roles: [
       { role: 'Viewer', can: 'Read, find, jump, play recordings, research selected words and check their continuity in Ask.' },
-      { role: 'Editor, admin, owner', can: 'Also add facts, entities and notes from a selection, re-extract, edit, tag the document and set its cover.' },
+      { role: 'Editor, admin, owner', can: 'Also add facts, entities and notes from a selection, create an entity page from the document, re-extract, edit, tag the document and set its cover.' },
     ],
     related: ['library', 'history', 'evidence', 'notes', 'entities', 'research', 'ask', 'shortcuts'],
-    keywords: ['read', 'document', 'find', 'outline', 'select', 'add fact', 'add entity', 'add note', 'research', 'continuity', 're-extract', 'cover', 'word', 'transcript'],
+    keywords: ['read', 'document', 'find', 'outline', 'select', 'add fact', 'add entity', 'create entity', 'entity from document', 'add note', 'research', 'continuity', 're-extract', 'cover', 'word', 'transcript'],
   },
   {
     slug: 'history',

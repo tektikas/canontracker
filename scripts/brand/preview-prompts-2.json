@@ -1,0 +1,10 @@
+{
+  "_note": "Landing direction 2 (/preview/landing-2, card c96b). Generated through OmniRoute POST /images/generations; sources kept outside public/, shipped as WebP under public/preview/landing-2/.",
+  "model": "codex/gpt-image-2",
+  "assets": {
+    "tide-chart": {
+      "size": "1536x1024",
+      "prompt": "Abstract nautical tide chart texture seen from above: fine graphite contour lines and soundings on near-black slate, one thin glowing orange line tracing a causeway across the shallows, soft grain, calm, minimal, no text, no letters, no numbers"
+    }
+  }
+}

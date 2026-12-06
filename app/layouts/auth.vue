@@ -1,32 +1,30 @@
 <script setup lang="ts">
-// Log-in, sign-up, onboarding and invite pages: one narrow column, the brand and nothing else to click away to.
-const me = useMe()
+// Log-in, sign-up, e-mail confirmation, invite and onboarding pages: the site header and footer around one narrow column.
+// Signed in, the header offers Log out (Leave demo for a guest) instead of "Open the app"; onboarding uses its reduced form
+// (no page links: an account without a project has one step left, and the footer still lists every page).
+const route = useRoute()
 useHelpKey()
 </script>
 
 <template>
   <div class="auth">
-    <header class="auth-top">
-      <NuxtLink to="/" class="brand"><BrandMark />CanonTracker</NuxtLink>
-      <span class="auth-actions">
-        <HelpButton />
-        <button v-if="me?.user" type="button" class="btn ghost sm" @click="logOut">Log out</button>
-      </span>
-    </header>
+    <SiteHeader sign-out :reduced="route.path === '/onboarding'">
+      <template #tools><HelpButton /></template>
+    </SiteHeader>
     <main class="auth-main">
       <slot />
     </main>
-    <footer class="auth-foot small faint">CanonTracker · the canon tracker for story worlds</footer>
+    <SiteFooter />
   </div>
 </template>
 
 <style scoped>
-.auth { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
-.auth-top { display: flex; align-items: center; justify-content: space-between; padding: var(--s-4) var(--s-5); }
-.auth-actions { display: flex; align-items: center; gap: var(--s-2); }
+/* The site's frame at a form's scale: one column on paper (or plum), the site footer below. The column is minmax(0, 1fr), not the
+   implicit auto: an auto track grows to its widest item's min-content, and the header's (nav + tools + both buttons, ~1065px) made
+   the whole page scroll sideways from 961 to 1071px wide. */
+.auth { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; background: var(--canvas); }
 .auth-main { display: grid; justify-items: center; align-content: start; padding: var(--s-6) var(--s-4) var(--s-7); }
 .auth-main > :deep(*) { width: 100%; max-width: 440px; }
-.auth-foot { text-align: center; padding: var(--s-4); }
-@media (min-height: 760px) { .auth-main { padding-top: 8vh; } }
-@media (max-width: 720px) { .auth-top { padding: var(--s-3) var(--s-4); } .auth-main { padding-top: var(--s-4); } }
+@media (min-height: 760px) { .auth-main { padding-top: 6vh; padding-bottom: 10vh; } }
+@media (max-width: 720px) { .auth-main { padding-top: var(--s-4); } }
 </style>

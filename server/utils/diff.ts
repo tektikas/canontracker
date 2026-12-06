@@ -111,3 +111,52 @@ export function similarity(a: string, b: string) {
   const same = diffWords(a, b).filter(r => r.t === 'same').reduce((n, r) => n + r.text.length, 0)
   return a.length + b.length ? (2 * same) / (a.length + b.length) : 1
 }
+
+/** Two versions of one document, passage by passage: what reads the same, what was edited (changed: a removed passage paired
+ * with the most similar added one in the same run, half its text or more the same, in order), and what was removed or added
+ * outright. One rule for the version diff (GET /api/documents/<id>/diff) and a new version's pending candidates (importer.ts). */
+export function pairPassages<T extends { text: string }>(a: T[], b: T[]) {
+  type Row = { op: 'same' | 'changed' | 'removed' | 'added', from?: T, to?: T }
+  const rows: Row[] = []
+  const ops = diffSeq(a, b, p => p.text)
+  for (let k = 0; k < ops.length;) {
+    const o = ops[k]!
+    if (o.op === 'same') {
+      rows.push({ op: 'same', from: a[o.a], to: b[o.b] })
+      k++
+      continue
+    }
+    const dels: T[] = []
+    const ins: T[] = []
+    for (; k < ops.length && ops[k]!.op !== 'same'; k++) {
+      const x = ops[k]!
+      if (x.op === 'del') dels.push(a[x.a]!)
+      else if (x.op === 'ins') ins.push(b[x.b]!)
+    }
+    // Pair each removed passage with the most similar added one (half its text or more the same), in order: an edit.
+    // What stays unpaired was removed or added outright.
+    const used = new Set<number>()
+    let next = 0
+    for (const d of dels) {
+      let best = -1
+      let bestScore = 0.4999
+      for (let j = next; j < ins.length; j++) {
+        const sc = similarity(d.text, ins[j]!.text)
+        if (sc > bestScore) [best, bestScore] = [j, sc]
+      }
+      if (best < 0) {
+        rows.push({ op: 'removed', from: d })
+        continue
+      }
+      for (; next < best; next++) {
+        rows.push({ op: 'added', to: ins[next] })
+        used.add(next)
+      }
+      used.add(best)
+      next = best + 1
+      rows.push({ op: 'changed', from: d, to: ins[best] })
+    }
+    for (let j = 0; j < ins.length; j++) if (!used.has(j)) rows.push({ op: 'added', to: ins[j] })
+  }
+  return rows
+}

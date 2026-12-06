@@ -3,9 +3,10 @@
 
 import type { IconName } from '~/components/ui/Icon.vue'
 
-export const SITE = 'https://canontracker.trythis.work'
+/** Production origin: canonical links and og:url always point here (staging is noindex). Anything a user copies or a card image must use the serving host instead (`useRequestURL().origin`). */
+export const CANONICAL_SITE = 'https://canontracker.com'
 export const GITHUB = 'https://github.com/tektikas/canontracker'
-export const LICENSE_URL = 'https://github.com/tektikas/canontracker/blob/master/LICENSE'
+export const LICENSE_URL = 'https://github.com/tektikas/canontracker/blob/HEAD/LICENSE'
 export const CONTACT = 'mailto:info@tektik.ai'
 /** YouTube id of the three-minute demo video. Empty hides the landing's video section (and no player loads until a click). */
 export const VIDEO_ID = 'tb1EZ1d2VSk'
@@ -33,7 +34,7 @@ export const PILLARS: Pillar[] = [
       {
         title: 'A second opinion from the AI critic',
         text: 'A second AI reads each verified candidate with the paragraphs around it and the canon about the same names. It says keep, reject or needs edit, with a one-line reason such as figurative, duplicate or wrong subject. It is advice only and never changes a fact.',
-        points: ['A flag stands only if two more readings with the whole document agree', '“Use in Edit & accept” fills in the critic’s suggested fix for you to check', 'Accept every candidate the critic keeps in one decision, or go one by one with the keyboard'],
+        points: ['A flag stands only if two more readings with the whole document agree', '“Use in Edit & accept” fills in the critic’s suggested fix for you to check', 'Accept every candidate with a verified quote in one decision, or go one by one with the keyboard'],
         shot: { name: 'tide-review', alt: 'Review in Broken Tide: “Mara and Leya are sisters” with the AI critic marking it figurative.' },
       },
       {
@@ -159,9 +160,9 @@ export const PILLARS: Pillar[] = [
       },
       {
         title: 'An audit trail nobody can rewrite',
-        text: 'Imports, decisions, merges, changes, exports and share links are recorded in an append-only audit log, with who did it and when. The Agent activity page lists every AI run and what people did with its output.',
+        text: 'Imports, decisions, merges, changes, exports and share links are recorded in an append-only audit log, with who did it and when.',
         points: ['Removed members keep their name on past decisions', 'Export the audit log as JSON or Markdown'],
-        shot: { name: 'agent-activity', alt: 'Agent activity: every AI run, its steps and what happened to its output.' },
+        shot: { name: 'audit', alt: 'The audit log: who did what and when, with filters and an export.' },
       },
     ],
   },
@@ -277,6 +278,8 @@ export const ROADMAP: RoadmapStage[] = [
       { title: 'Six samples to explore', text: 'Three original stories, one of them a game, and three public-domain classics: Sherlock Holmes, the Oz books and Alice.' },
       { title: 'A timeline in reading order', text: 'A novel without clock times still gets a timeline: each fact sits in the chapter that tells it.', for: ['novelists'] },
       { title: 'Same detail, two answers', text: 'Flags one character with two answers for a detail that can only have one, like a wound in the shoulder and in the leg, with both quotes.' },
+      { title: 'In-world calendars', text: 'Real dates, or your world’s own months, eras and years, instead of numbered days. AI suggests one from your text.', for: ['worldbuilders', 'games', 'novelists'] },
+      { title: 'Branching timelines', text: 'A timeline that splits at a moment in the story: branches share the past before it and never clash with each other.', for: ['novelists', 'games', 'screen'] },
     ],
   },
   {
@@ -284,7 +287,7 @@ export const ROADMAP: RoadmapStage[] = [
     title: 'Next',
     lead: 'Planned after the current work. Not built yet.',
     items: [
-      { title: 'In-world calendars', text: 'Your world’s own months, eras and years, instead of numbered days.', for: ['worldbuilders', 'games', 'novelists'] },
+      { title: 'A calendar per timeline', text: 'Each timeline can keep its own calendar: the present in real dates, a flashback or another world in its own.', for: ['novelists', 'worldbuilders', 'games'] },
       { title: 'Project roles and secret canon', text: 'Give someone a role in one project only, and keep GM-only facts that share links never show.', for: ['games', 'worldbuilders'] },
       { title: 'One fact, many sources', text: 'A fact told in three chapters cites all three, so cutting one scene doesn’t leave it unsupported.' },
       { title: 'Change sets', text: 'One proposed change that touches many facts, like a renamed city or a moved date, with its impact shown as a whole.' },
@@ -310,7 +313,7 @@ export const ROADMAP: RoadmapStage[] = [
 
 export const MARKETING_PAGES = [
   '/features', ...PILLARS.map(p => `/features/${p.slug}`), ...USE_CASES.map(u => `/use-cases/${u.slug}`),
-  '/agents', '/security', '/pricing', '/changelog', '/roadmap', '/about', '/pitch',
+  '/agents', '/security', '/pricing', '/changelog', '/roadmap', '/about',
 ]
 /** Public pages that render the same for everyone (the middleware lets them through without a project). Help too. */
 export const isMarketingPath = (path: string) => {
@@ -320,14 +323,14 @@ export const isMarketingPath = (path: string) => {
 
 /** Title, description and social card for a marketing page. `image` is an og-*.png in public/. */
 export function useMarketingSeo(o: { title: string, description: string, image?: string, path: string }) {
-  const image = `${SITE}/${o.image ?? 'og-default'}.png`
+  const image = `${useRequestURL().origin}/${o.image ?? 'og-default'}.png`
   const title = o.title.includes('CanonTracker') ? o.title : `${o.title} · CanonTracker`
   useSeoMeta({
     title, description: o.description,
-    ogTitle: title, ogDescription: o.description, ogImage: image, ogUrl: SITE + o.path, ogImageAlt: 'CanonTracker',
+    ogTitle: title, ogDescription: o.description, ogImage: image, ogUrl: CANONICAL_SITE + o.path, ogImageAlt: 'CanonTracker',
     twitterCard: 'summary_large_image', twitterTitle: title, twitterDescription: o.description, twitterImage: image,
   })
-  useHead({ link: [{ rel: 'canonical', href: SITE + o.path }] })
+  useHead({ link: [{ rel: 'canonical', href: CANONICAL_SITE + o.path }] })
 }
 
 export interface Agent { name: string, icon: IconName, does: string, never: string, model: string }

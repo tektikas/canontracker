@@ -17,6 +17,13 @@ import { candidateFingerprint } from '../shared/utils/review.ts'
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body) => METRICS_ADMIN
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 const asset = f => JSON.parse(readFileSync(new URL(`../server/assets/ashbell-pass/${f}`, import.meta.url), 'utf8'))
 const gold = asset('gold.json')
 const manifest = asset('manifest.json')
@@ -42,7 +49,7 @@ const sorted = a => [...a].sort()
 const step = n => console.log(`\n-- step ${n}`)
 
 const a = client()
-check('sign up', (await a('/api/auth/signup', { method: 'POST', body: { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' } })).status, 200)
+check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Ashbell Studio' } })).data
 check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass (demo)', studio_id: studio.id } })).status, 200)
 
@@ -236,14 +243,14 @@ const tok = (await a('/api/agent-tokens', { method: 'POST', body: { name: 'Claud
 const mcp = new Client({ name: 'ashbell-probe', version: '1.0.0' })
 await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tok.secret}` } } }))
 const callTool = async (name, args) => { const r = await mcp.callTool({ name, arguments: args }); return { isError: !!r.isError, data: JSON.parse(r.content[0].text) } }
-const good = await callTool('sb_propose_candidate', { document: 'codex-factions.md', quote: 'The Pass Guard answers to the Abbess in matters of fire and to no one in matters of snow.', statement: 'The Pass Guard answers to the Abbess in matters of fire.', kind: 'claim', subject: 'Pass Guard', predicate: 'answers_to', object: 'Hesper' })
+const good = await callTool('ct_propose_candidate', { document: 'codex-factions.md', quote: 'The Pass Guard answers to the Abbess in matters of fire and to no one in matters of snow.', statement: 'The Pass Guard answers to the Abbess in matters of fire.', kind: 'claim', subject: 'Pass Guard', predicate: 'answers_to', object: 'Hesper' })
 check('agent proposal accepted as pending', good.isError, false)
 const proposed = (await a('/api/facts?status=pending')).data.find(f => f.id === good.data.fact_id)
-check('pending, origin agent:mcp, for Ada', [proposed.status, proposed.origin, proposed.agent_name, proposed.proposed_by_name, proposed.evidence[0].verified], ['pending', 'agent:mcp', 'Claude Code (Ada)', 'Ada', 1])
-const bad = await callTool('sb_propose_candidate', { document: 'codex-factions.md', quote: 'The Pass Guard was founded by Aldous Ashdown.', statement: 'The Pass Guard was founded by Aldous.', kind: 'claim', subject: 'Pass Guard', predicate: 'founded_by', object: 'Aldous' })
+check('pending, origin agent:mcp, for Ada', [proposed.status, proposed.origin, proposed.agent_name, proposed.proposed_by_name, proposed.evidence[0].verified], ['pending', 'agent:mcp', 'Claude Code (Ada)', METRICS_ADMIN ? 'Site Admin' : 'Ada', 1])
+const bad = await callTool('ct_propose_candidate', { document: 'codex-factions.md', quote: 'The Pass Guard was founded by Aldous Ashdown.', statement: 'The Pass Guard was founded by Aldous.', kind: 'claim', subject: 'Pass Guard', predicate: 'founded_by', object: 'Aldous' })
 check('invented quote refused', [bad.isError, bad.data.error?.code], [true, 'QUOTE_NOT_VERBATIM'])
 check('refusal audited', (await a('/api/audit')).data.some(e => e.event_type === 'agent.proposal_refused'), true)
-const pack = await callTool('sb_get_context_pack', { topic: 'Ashbell' })
+const pack = await callTool('ct_get_context_pack', { topic: 'Ashbell' })
 check('context pack on the Ashbell reads canon', [pack.isError, pack.data.facts.length > 0], [false, true])
 await mcp.close()
 

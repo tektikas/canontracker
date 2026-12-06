@@ -49,7 +49,8 @@ const groups = computed(() => {
   return GROUPS.map(g => ({ ...g, rows: [...rows.values()].filter(r => r.group === g.key) })).filter(g => g.rows.length)
 })
 const page = (name: string) => lookup.value.byName.get(normName(name))
-const times = (facts: Fact[]) => [...new Set(facts.map(f => f.time_label).filter(Boolean))]
+const calendar = useStoryCalendar()
+const times = (facts: Fact[]) => [...new Set(facts.map(f => calendar.factLabel(f)).filter((t): t is string => !!t))]
 </script>
 
 <template>
@@ -92,14 +93,14 @@ const times = (facts: Fact[]) => [...new Set(facts.map(f => f.time_label).filter
 <style scoped>
 .groups { display: grid; gap: var(--s-5); }
 .group h3 { margin: 0 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); }
+.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev-panel); }
 .rows li + li { border-top: 1px solid var(--line); }
 summary { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-4); cursor: pointer; list-style: none; min-height: 48px; }
 summary::-webkit-details-marker { display: none; }
 summary::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint); transform: rotate(-45deg); transition: transform var(--dur-1) var(--ease); margin-right: -4px; }
 details[open] > summary::before { transform: rotate(45deg); }
 summary:hover { background: var(--surface); }
-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-lg); }
+summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-lg); }
 .line { flex: 1 1 260px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; min-width: 0; }
 .me { font-weight: 600; }
 .other { font-weight: 600; }

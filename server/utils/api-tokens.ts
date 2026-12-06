@@ -18,14 +18,14 @@ export function createApiToken(a: Access, name: string, level: TokenLevel = 'pro
   return { id, secret }
 }
 
-// Bearer token -> the same Access the web guard builds: that user's live role in the token's project. Null when the token is unknown, revoked or its owner left the studio.
+// Bearer token -> the same Access the web guard builds: that user's live role in the token's project. Null when the token is unknown, revoked, its owner left the studio or is disabled.
 export function accessForToken(event: H3Event): { access: Access, token: TokenRow } | null {
   const secret = getRequestHeader(event, 'authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
   if (!secret?.startsWith(TOKEN_PREFIX)) return null
   const db = useDb()
   const token = db.prepare('select * from api_tokens where token_hash = ? and revoked_at is null').get(hashToken(secret)) as unknown as TokenRow | undefined
   if (!token) return null
-  const user = db.prepare('select id, name, email from users where id = ?').get(token.user_id) as Access['user'] | undefined
+  const user = db.prepare('select id, name, email from users where id = ? and disabled_at is null').get(token.user_id) as Access['user'] | undefined
   const project = db.prepare('select * from projects where id = ?').get(token.project_id) as unknown as ProjectRow | undefined
   const role = user && project && roleIn(project.studio_id, user.id)
   if (!user || !project || !role) return null

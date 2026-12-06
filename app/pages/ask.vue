@@ -1,4 +1,6 @@
 <script setup lang="ts">
+const { data: wallet } = useWallet()
+const researchPaused = computed(() => !!wallet.value && !wallet.value.guest && !!wallet.value.blocked)
 // Ask: the project's conversations. Left, every conversation on the project (anyone on the team can read and post in any);
 // right, the open one (?c=<id>; none = a new conversation, started by its first message). The list refreshes every 5 s
 // while the tab is visible, so a teammate's new conversation or message shows up without a reload.
@@ -131,6 +133,7 @@ function tryExample(ex: string) {
           <p v-if="deleteError" class="field-error" role="alert">{{ deleteError }}</p>
         </template>
       </header>
+      <AiBlockedNotice feature="AI answers and research" class="chat-notice" />
 
       <ChatThread ref="thread" v-model:conv="current" @changed="refresh">
         <template #empty>
@@ -140,7 +143,7 @@ function tryExample(ex: string) {
               <div class="explain research"><b><UiIcon name="research" :size="14" />Research</b><span class="small muted">Real-world questions: history, science, procedure. Outside sources, slower, never added to canon.</span></div>
             </div>
             <template v-if="stats && !stats.canon">
-              <p class="small muted">This project has no accepted canon yet, so Canon answers “unknown” for now. Research works without it.</p>
+              <p class="small muted">This project has no accepted canon yet, so Canon answers “unknown” for now.<template v-if="!researchPaused"> Research works without it.</template></p>
             </template>
             <template v-else-if="examples.length">
               <p class="small muted">Try one of these:</p>
@@ -159,13 +162,13 @@ function tryExample(ex: string) {
 .ask { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
 .convs { position: sticky; top: var(--s-4); display: grid; gap: var(--s-3); align-content: start; max-height: calc(100dvh - 2 * var(--s-4)); overflow-y: auto; padding-right: 2px; }
 .convs-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.convs-head h1 { margin: 0; font-size: var(--text-2xl); }
+.convs-head h1 { margin: 0; }
 .conv-search { width: 100%; }
 .none { margin: 0; }
 .conv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .conv { display: flex; gap: var(--s-2); align-items: flex-start; padding: 8px 10px; border-radius: var(--r-md); color: var(--ink); text-decoration: none; }
 .conv:hover { background: var(--sunken); }
-.conv[aria-current] { background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong); }
+.conv[aria-current] { background: var(--accent-soft); }
 .conv-mode { flex: none; margin-top: 2px; color: var(--accent); }
 .conv-mode.research { color: var(--research); }
 .conv-text { display: grid; min-width: 0; gap: 1px; }
@@ -173,6 +176,7 @@ function tryExample(ex: string) {
 .conv[aria-current] .conv-title { font-weight: 600; }
 .conv-meta { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-col { display: grid; gap: var(--s-3); min-width: 0; }
+.chat-notice { margin: var(--s-3) 0 0; }
 .chat-head { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: flex-start; justify-content: space-between; padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
 .chat-title { min-width: 0; flex: 1 1 300px; }
 .chat-title h2 { margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
@@ -185,15 +189,16 @@ function tryExample(ex: string) {
 .starter { display: grid; gap: var(--s-3); padding: var(--s-4) 0; }
 .starter p { margin: 0; }
 .modes-explained { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-3); }
-.explain { display: grid; gap: 4px; padding: var(--s-3); border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--r-lg); background: var(--raised); }
-.explain b { display: inline-flex; align-items: center; gap: 6px; }
-.explain.canon { border-left-color: var(--accent); }
-.explain.canon b { color: var(--accent); }
+.explain { display: grid; gap: 4px; padding: var(--s-3); border: 1px solid var(--line); border-left-width: 3px; border-radius: var(--r-md); background: var(--raised); }
+.explain b { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-heading); font-weight: 650; }
+.explain.canon { border-left-color: var(--action-edge); }
+.explain.canon b { color: var(--ink); }
+.explain.canon b svg { color: var(--accent); }
 .explain.research { border-left-color: var(--research); }
 .explain.research b { color: var(--research); }
 .examples { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.example { font: inherit; font-size: var(--text-sm); color: var(--muted); background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-md); padding: 6px 10px; min-height: 34px; cursor: pointer; text-align: left; }
-.example:hover { color: var(--ink); border-color: var(--line-strong); }
+.example { font: inherit; font-family: var(--font-story); font-style: italic; font-size: var(--text-sm); color: var(--ink); background: var(--quote-bg); border: 1px solid var(--line); border-left: 3px solid var(--action-edge); border-radius: var(--r-md); padding: 6px 12px; min-height: 36px; cursor: pointer; text-align: left; }
+.example:hover { border-color: var(--line-strong); border-left-color: var(--action-edge); background: var(--accent-soft); }
 @media (max-width: 900px) {
   .ask { grid-template-columns: minmax(0, 1fr); }
   .convs { position: static; max-height: none; overflow: visible; }
@@ -201,5 +206,6 @@ function tryExample(ex: string) {
   .ask:not(.showing-chat) .chat-col { display: none; }
   .back { display: inline-flex; }
   .conv { min-height: 52px; padding: 10px; }
+  .example { min-height: 44px; }
 }
 </style>

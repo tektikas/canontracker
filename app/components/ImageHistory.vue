@@ -273,10 +273,10 @@ const isNew = (i: ImageItem) => added.value.includes(i.id) || !!props.fresh?.inc
 .up-result { margin: 0; color: var(--muted); font-size: var(--text-xs); }
 .bad-text { color: var(--bad); }
 .bar { height: 4px; border-radius: 2px; background: var(--sunken); overflow: hidden; }
-.bar span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-1) linear; }
+.bar span { display: block; height: 100%; background: var(--action); transition: width var(--dur-1) linear; }
 .bar.added span { background: var(--good); }
-.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; justify-self: start; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s-3); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; justify-self: start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(224px, 1fr)); gap: var(--s-3); }
 .shot { margin: 0; display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); overflow: hidden; }
 .shot.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .thumb { display: block; aspect-ratio: 1; background: var(--sunken); }

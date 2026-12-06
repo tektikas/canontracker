@@ -19,6 +19,7 @@ const contents = computed(() => [
   showFacts.value && { id: 'canon', label: 'Canon by entity' },
   b.value.rules.length && { id: 'rules', label: 'World rules' },
   b.value.timeline.length && { id: 'timeline', label: 'Timeline' },
+  b.value.timelines?.length && { id: 'timelines', label: 'Timelines' },
   on.value.has('conflicts') && { id: 'conflicts', label: 'Open conflicts (not canon)' },
   extra.value.length && { id: 'referenced', label: 'Facts referenced above' },
   b.value.sources.length && { id: 'sources', label: 'Sources' },
@@ -102,7 +103,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
     <section v-if="b.timeline.length" id="timeline" class="sec">
       <h2>Timeline</h2>
-      <p class="small muted">Timed canon in story order. Day 1 starts at 00:00.</p>
+      <p class="small muted">Timed canon in story order. {{ b.time_note ?? calendarTimelineNote() }}</p>
       <ol class="timeline">
         <li v-for="n in b.timeline" :key="n">
           <span class="when" :class="{ approx: fact.get(n)!.approximate }">{{ fact.get(n)!.time_label }}</span>
@@ -110,6 +111,16 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
           <a class="ref mono small" :href="`#${n}`">{{ n }}</a>
         </li>
       </ol>
+    </section>
+
+    <section v-if="b.timelines?.length" id="timelines" class="sec">
+      <h2>Timelines</h2>
+      <p class="small muted">{{ TIMELINES_INTRO }}</p>
+      <div v-for="t in b.timelines" :key="t.name" class="group">
+        <h3 class="group-head">{{ t.name }}</h3>
+        <p class="small muted">{{ branchLine(t) }}</p>
+        <BibleFact v-for="n in t.facts" :key="n" :fact="fact.get(n)!" />
+      </div>
     </section>
 
     <section v-if="on.has('conflicts')" id="conflicts" class="sec">
@@ -148,30 +159,30 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 <style scoped>
 .bible { max-width: 860px; margin: 0 auto; }
-.cover { padding-bottom: var(--s-5); border-bottom: 2px solid var(--ink); margin-bottom: var(--s-5); }
-.kicker { margin: 0 0 var(--s-2); color: var(--accent); font-weight: 600; font-size: var(--text-sm); }
+.cover { padding-bottom: var(--s-5); border-bottom: 3px solid var(--action-edge); margin-bottom: var(--s-5); }
+.kicker { margin: 0 0 var(--s-2); color: var(--muted); font-weight: 600; font-size: var(--text-sm); }
 .cover h1 { font-size: 2.5rem; margin-bottom: var(--s-2); overflow-wrap: anywhere; }
 .meta { color: var(--muted); margin-bottom: var(--s-4); }
 .promise { display: flex; gap: var(--s-2); align-items: flex-start; margin: 0; max-width: 66ch; color: var(--muted); font-size: var(--text-sm); }
 .promise svg { color: var(--accent); margin-top: 2px; }
 .contents { margin-bottom: var(--s-6); }
-.contents h2 { font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--s-2); }
+.contents h2 { font-size: var(--text-md); margin-bottom: var(--s-2); }
 .contents ol { margin: 0; padding-left: 1.4em; columns: 2; column-gap: var(--s-6); }
 .contents li { padding: 2px 0; break-inside: avoid; }
 .sec { margin-bottom: var(--s-7); scroll-margin-top: var(--s-5); }
 .sec > h2 { font-size: var(--text-xl); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line-strong); margin-bottom: var(--s-4); }
 .stats { display: flex; flex-wrap: wrap; gap: var(--s-6); margin: 0 0 var(--s-3); }
 .stats dt { color: var(--muted); font-size: var(--text-sm); }
-.stats dd { margin: 0; font-size: var(--text-2xl); font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats dd { margin: 0; font-family: var(--font-heading); font-size: var(--text-2xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .sec .notice { margin-top: var(--s-3); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s-3); }
-.card-e { display: grid; gap: var(--s-3); align-content: start; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); break-inside: avoid; scroll-margin-top: var(--s-5); }
+.card-e { display: grid; gap: var(--s-3); align-content: start; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); break-inside: avoid; scroll-margin-top: var(--s-5); }
 .card-top { display: flex; gap: var(--s-3); align-items: flex-start; }
 .card-name { display: grid; gap: 2px; min-width: 0; }
 .card-name h3 { margin: 0; overflow-wrap: anywhere; }
 .card-name p { margin: 0; }
 .editorial { padding: var(--s-3); border: 1px dashed var(--line-strong); border-radius: var(--r-md); }
-.ed-label { margin: 0 0 var(--s-1); color: var(--pencil); font-weight: 600; }
+.ed-label { margin: 0 0 var(--s-1); color: var(--pencil); font-weight: 700; }
 .ed-text { margin: 0 0 var(--s-2); color: var(--ink); white-space: pre-line; }
 .ed-text:last-child { margin-bottom: 0; }
 .ed-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--s-3); margin: 0 0 var(--s-2); }

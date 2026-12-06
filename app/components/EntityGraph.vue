@@ -14,7 +14,7 @@ const props = defineProps<{ facts: Fact[], selected?: string }>()
 
 // The one place a node gets its type's label, colour and legend order: the project's entity types (useKind), with the
 // tokens behind their colour names (.kt-* in main.css).
-const TONES: Record<TypeColor, string> = { neutral: 'var(--muted)', accent: 'var(--accent)', good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)', pencil: 'var(--pencil)' }
+const TONES: Record<TypeColor, string> = { neutral: 'var(--muted)', accent: 'var(--accent)', good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)', pencil: 'var(--pencil)', research: 'var(--research)', slate: 'var(--slate)', teal: 'var(--teal)', ink: 'var(--ink)' }
 const kindOf = useKind()
 const { data: projectTypes } = useNuxtData<EntityTypeItem[]>('entity-types')
 function typeStyle(kind: string) {
@@ -332,7 +332,7 @@ const summary = computed(() => `${counted(nodes.value.length, 'entity', 'entitie
       <div class="tools">
         <input v-model="find" type="search" list="graph-names" placeholder="Find entity…" aria-label="Find an entity in the graph">
         <datalist id="graph-names"><option v-for="n in ranked" :key="n" :value="n" /></datalist>
-        <button v-if="ranked.length > TOP" type="button" class="all" :aria-pressed="showAll" @click="showAll = !showAll">{{ showAll ? `Show top ${TOP}` : `Show all ${ranked.length}` }}</button>
+        <button v-if="ranked.length > TOP" type="button" class="choice all" :aria-pressed="showAll" @click="showAll = !showAll">{{ showAll ? `Show top ${TOP}` : `Show all ${ranked.length}` }}</button>
         <div class="zoom" role="group" aria-label="Zoom">
           <button type="button" aria-label="Zoom in" @click="zoom(1.4)">+</button>
           <button type="button" aria-label="Zoom out" @click="zoom(1 / 1.4)">−</button>
@@ -418,9 +418,7 @@ const summary = computed(() => `${counted(nodes.value.length, 'entity', 'entitie
 .l.rel { border-top: 2px solid var(--ink); opacity: .6; }
 .tools { display: flex; gap: var(--s-2); align-items: center; }
 .tools input { width: 180px; min-height: 34px; }
-.tools .all { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; white-space: nowrap; }
-.tools .all:hover { background: var(--sunken); }
-.zoom { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-md); overflow: hidden; }
+.zoom { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
 .zoom button { min-width: 36px; min-height: 34px; padding: 0 10px; border: 0; background: var(--raised); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
 .zoom button + button { border-left: 1px solid var(--line-strong); }
 .zoom button:hover { background: var(--sunken); }
@@ -452,7 +450,7 @@ svg:active { cursor: grabbing; }
 .hubs { display: grid; gap: 2px; }
 .hubs li { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); }
 .to { display: inline-flex; align-items: center; min-height: 30px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 var(--text-sm) var(--font-ui); text-align: left; cursor: pointer; }
-.to:hover { color: var(--accent); text-decoration: underline; }
+.to:hover { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .rel-text { color: var(--muted); font-weight: 500; }
 .why { display: grid; gap: 2px; font-family: var(--font-story); }
 
@@ -463,7 +461,7 @@ svg:active { cursor: grabbing; }
 @media (max-width: 720px) {
   .tools { width: 100%; flex-wrap: wrap; }
   .tools input { flex: 1 1 100%; min-width: 0; min-height: 44px; width: auto; }
-  .tools .all { min-height: 44px; flex: 1; }
+  .tools .all { flex: 1; justify-content: center; }
   .zoom button { min-width: 44px; min-height: 44px; }
   .to { min-height: 44px; }
 }

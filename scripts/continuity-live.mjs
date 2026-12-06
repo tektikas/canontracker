@@ -1,7 +1,9 @@
 // Live continuity checks (not in the gate: they call the live model). Two steps on one database, because loading the Ashbell
 // Pass in live mode would re-extract all 28 documents with the model:
 //   1. recorded-mode server:  node scripts/continuity-live.mjs prepare http://localhost:<port>
-//      (an account continuity-live@probe.test with the Ashbell Pass loaded and its verified candidates accepted)
+//      (an account continuity-live@probe.test with the Ashbell Pass loaded and its verified candidates accepted; it prints the
+//      account's user id: the live server must list it in NUXT_SITE_ADMINS, because `run` reads each run's steps from Agent
+//      activity, which is site-admin only)
 //   2. the same database, served live:  node scripts/continuity-live.mjs run http://localhost:<port> [fixture.json]
 // `run` checks three drafts and one passage of S06 and prints each report's findings and rule checks next to what is expected.
 // With a fixture path it writes the recorded runs for scripts/continuity-probe.mjs (server/assets/continuity/recorded.json):
@@ -42,11 +44,14 @@ if (mode === 'prepare') {
   const pending = (await call('/api/facts?status=pending')).data
   const bulk = (await call('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
   console.log(`prepared: ${bulk.accepted?.length ?? bulk.accepted} canon facts accepted, ${bulk.skipped.length} skipped`)
+  console.log(`user id for NUXT_SITE_ADMINS on the live server: ${(await call('/api/me')).data.user.id}`)
   process.exit(0)
 }
 if (mode !== 'run') throw new Error('usage: continuity-live.mjs prepare|run <base> [fixture.json]')
 
 if ((await call('/api/auth/login', { method: 'POST', body: account })).status !== 200) throw new Error('log in failed: run prepare first')
+const me = (await call('/api/me')).data.user
+if (!me.site_admin) throw new Error(`Agent activity is site-admin only: start the live server with NUXT_SITE_ADMINS=${me.id}`)
 const docs = (await call('/api/documents')).data
 const doc = docs.find(d => d.filename === PASSAGE.file)
 const passage = (await call(`/api/documents/${doc.id}`)).data.passages.find(p => p.text.includes(PASSAGE.quote))

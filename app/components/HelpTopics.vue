@@ -16,12 +16,17 @@ defineProps<{ current?: string }>()
 </template>
 
 <style scoped>
+/* Rows carry their own inner padding, so the current row's tint has room around its words. No negative margin: the desktop list
+   scrolls (overflow clips anything outside it), so the heading and "Help home" take the same 10px inset to keep one text edge. */
 .topics { display: grid; gap: var(--s-4); }
-.home { font-weight: 600; color: var(--ink); text-decoration: none; }
+.home { display: flex; align-items: center; min-height: 32px; padding: 0 10px; border-radius: var(--r-md); font-weight: 600; color: var(--ink); text-decoration: none; }
+.home:hover { background: var(--sunken); }
 .group { display: grid; }
-h2 { font-size: var(--text-xs); font-weight: 600; color: var(--faint); margin: 0 0 var(--s-1); }
-.group a { padding: 5px 10px; margin-left: -10px; border-radius: var(--r-md); color: var(--muted); text-decoration: none; font-size: var(--text-sm); }
+h2 { font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 700; color: var(--faint); margin: 0 0 var(--s-1); padding-left: 10px; letter-spacing: 0; }
+.group a { padding: 6px 10px; border-radius: var(--r-md); color: var(--muted); text-decoration: none; font-size: var(--text-base); }
 .group a:hover { color: var(--ink); background: var(--sunken); }
 .group a[aria-current=page] { color: var(--ink); font-weight: 600; background: var(--accent-soft); }
-@media (max-width: 900px) { .group a { min-height: 40px; display: flex; align-items: center; margin-left: 0; } }
+.home:focus-visible, .group a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* Phones and tablets (the "All help topics" sheet): every row is a 44px tap target. */
+@media (max-width: 900px) { .home, .group a { min-height: 44px; display: flex; align-items: center; } }
 </style>

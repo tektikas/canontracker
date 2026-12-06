@@ -1,14 +1,23 @@
 <script setup lang="ts">
 // Viewers read only; the server refuses their writes too (server/middleware/access.ts).
 const editor = computed(() => canEdit(useMe().value))
+// The continuity run behind a candidate is on Agent activity, which is for site admins only: nobody else gets the link.
+const siteAdmin = computed(() => !!useMe().value?.user?.site_admin)
 const route = useRoute()
 // ?doc=<document id> / ?folder=<folder id> narrow the queue to candidates citing that document (any version) or a document in
 // that Library folder (and the folders inside it). The server filters; the URL keeps the choice.
 const qs = (k: string) => (typeof route.query[k] === 'string' && route.query[k] ? route.query[k] as string : undefined)
 const docFilter = computed(() => qs('doc'))
 const folderFilter = computed(() => qs('folder'))
-const filtered = computed(() => !!docFilter.value || !!folderFilter.value)
-const { data: pending, refresh } = await useFetch('/api/facts', { query: computed(() => ({ status: 'pending', doc: docFilter.value, folder: folderFilter.value })) })
+// ?timeline=main|<id>: candidates that timeline sees (its own and its shared history; server/utils/timelines.ts).
+const timelineFilter = computed(() => qs('timeline'))
+// ?language=other: only the candidates the language banner counts (server/utils/language.ts notInLanguage, the list Re-phrase sends).
+const languageFilter = computed(() => qs('language') === 'other')
+const filtered = computed(() => !!docFilter.value || !!folderFilter.value || !!timelineFilter.value || languageFilter.value)
+const { data: language } = useFetch('/api/language', { key: 'review-language', lazy: true })
+await useTimelines()
+const { branched, timelines, name: timelineName } = useTimelineNames()
+const { data: pending, refresh } = await useFetch('/api/facts', { query: computed(() => ({ status: 'pending', doc: docFilter.value, folder: folderFilter.value, timeline: timelineFilter.value, language: languageFilter.value ? 'other' : undefined })) })
 // What the filters offer: documents and folders with candidates waiting (pending_facts is per document, every version).
 const { data: libDocs } = useFetch('/api/documents', { key: 'review-docs', lazy: true, default: () => [] })
 const { data: library } = useFetch('/api/library', { key: 'review-library', lazy: true })
@@ -18,9 +27,27 @@ const folderOptions = computed(() => (library.value?.folders ?? []).map((f) => {
   const parent = library.value?.folders.find(p => p.id === f.parent_id)
   return { id: f.id, path: parent ? `${parent.name} / ${f.name}` : f.name, pending: (libDocs.value ?? []).filter(d => d.folder_id && ids.has(d.folder_id)).reduce((n, d) => n + d.pending_facts, 0) }
 }).filter(f => f.pending > 0 || f.id === folderFilter.value))
-const filterLabel = computed(() => [docFilter.value && `“${docOptions.value.find(d => d.id === docFilter.value)?.title ?? 'this document'}”`,
-  folderFilter.value && `the folder ${folderOptions.value.find(f => f.id === folderFilter.value)?.path ?? ''}`].filter(Boolean).join(' in '))
-const setFilter = (k: 'doc' | 'folder', v: string) => navigateTo({ query: { ...route.query, [k]: v || undefined, fact: undefined } }, { replace: true })
+// Where the queue is narrowed to, in words, for the bulk menu and its confirmation ("From: …"). The server filters by document,
+// folder and timeline; a timeline keeps what it sees (its own candidates and its shared history), so it reads "seen from".
+const languageText = computed(() => `aren’t in ${language.value?.name ?? 'the project’s language'}`)
+const scopeText = computed(() => {
+  const place = [docFilter.value && `“${docOptions.value.find(d => d.id === docFilter.value)?.title ?? 'this document'}”`,
+    folderFilter.value && (folderOptions.value.find(f => f.id === folderFilter.value)?.path ?? 'this folder')].filter(Boolean).join(' in ')
+  return [place || 'all documents', timelineFilter.value && `seen from ${timelineName(timelineFilter.value)}`, languageFilter.value && `only candidates that ${languageText.value}`].filter(Boolean).join(', ')
+})
+// A pending candidate's timeline: its document's, or one set on the candidate (editors; canon is moved on Canon).
+const moveError = ref('')
+async function moveCandidate(id: string, to: string) {
+  moveError.value = ''
+  try {
+    await $fetch(`/api/facts/${id}/timeline`, { method: 'POST', body: { timeline_id: to || null } })
+    selectedId.value = id
+    await Promise.all([refresh(), refreshTimelines()])
+  } catch (e) {
+    moveError.value = errorMessage(e)
+  }
+}
+const setFilter = (k: 'doc' | 'folder' | 'timeline', v: string) => navigateTo({ query: { ...route.query, [k]: v || undefined, fact: undefined } }, { replace: true })
 const { data: rejected, refresh: refreshRejected } = await useFetch('/api/facts', { query: { status: 'rejected' } })
 const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
 const fill = useFillAction()
@@ -29,22 +56,38 @@ const fill = useFillAction()
 const { active: reading } = useExtractions(async () => {
   if (current.value) selectedId.value = current.value.id
   await refresh()
+  refreshNuxtData('review-language')
 })
 
+// The language notice's count (key review-language) is refreshed wherever the queue is (after a decision, a reopen, new candidates),
+// so the notice and the "that aren't in …" filter line never disagree until a reload.
 // Decisions made on this visit. They leave the queue at once; the refresh that follows confirms it from the server.
 const decided = reactive<Record<string, 'accepted' | 'rejected'>>({})
 const last = ref<{ decision: 'accepted' | 'rejected' | 'added', statement: string }>()
+// The confirmation is a short-lived toast above the decide bar, on every screen: the page is the only scroller, so a line in the
+// page would be out of sight whenever the candidate is. It takes no tap (pointer-events: none) and goes away on its own.
+const lastShown = ref(false)
+let lastTimer: ReturnType<typeof setTimeout> | undefined
+watch(last, () => {
+  lastShown.value = true
+  clearTimeout(lastTimer)
+  lastTimer = setTimeout(() => { lastShown.value = false }, 5000)
+})
+onBeforeUnmount(() => clearTimeout(lastTimer))
 const tour = useTourSignal()
 const all = computed(() => (pending.value ?? []).filter(f => !decided[f.id]))
 // Every candidate ends up pending, canon or rejected; applying a change swaps one canon fact for another, so this sum stays the candidate count.
 const total = computed(() => (stats.value ? stats.value.canon - stats.value.authored_canon + stats.value.rejected + stats.value.pending : all.value.length))
 const reviewed = computed(() => Math.max(0, total.value - all.value.length))
 
-// The AI critic's opinion is advice on a candidate: a badge and one line why. The queue can be narrowed or sorted by it.
+// The AI critic's opinion is advice on a candidate, shown as an "AI note": a badge and one line why. The queue can be narrowed or
+// sorted by it. A keep is no approval (c171: the critic keeps nearly everything, and many of its keeps were wrong or trivial), so it
+// reads "No issue found" in a neutral tone, gets no badge in the queue and narrows no bulk accept.
 type Cand = NonNullable<typeof pending.value>[number]
 // A keep read before canon about its names changed is stale (it may now repeat a fact): no verdict here, like bulk accept.
 const verdictOf = (f: Cand) => (f.critic?.current && !(f.critic.verdict === 'keep' && f.critic.canon_changed) ? f.critic.verdict : null)
-const CRITIC_TONE = { keep: 'good', reject: 'bad', needs_edit: 'warn' } as const
+const CRITIC_TONE = { keep: 'neutral', reject: 'bad', needs_edit: 'warn' } as const
+const CRITIC_LABEL = { keep: 'No issue found', reject: 'Says reject', needs_edit: 'Says needs edit' } as const
 const CRITIC_ORDER = { reject: 0, needs_edit: 1, keep: 2 } as const
 const criticFilter = ref<'all' | CriticVerdict | 'none'>('all')
 const criticFirst = ref(false)
@@ -57,11 +100,25 @@ const queue = computed(() => {
 // The last candidate of a filtered view was decided: show the whole queue again rather than an empty one.
 watch(() => queue.value.length, (n) => { if (!n && criticFilter.value !== 'all') criticFilter.value = 'all' })
 const decidedNow = computed(() => Object.values(decided))
+// The header counts what the filters leave of what waits in the project. The server-side filters (document, folder, timeline) hide the
+// rest from the list, so the project's total comes from the stats; the AI critic filter only narrows the list already loaded.
+const waitingTotal = computed(() => (filtered.value && stats.value ? Math.max(stats.value.pending, all.value.length) : all.value.length))
+const elsewhere = computed(() => Math.max(0, waitingTotal.value - all.value.length))
+const filterCount = computed(() => [docFilter.value, folderFilter.value, timelineFilter.value, languageFilter.value].filter(Boolean).length + (criticFilter.value === 'all' ? 0 : 1))
+const queueCount = computed(() => (queue.value.length === waitingTotal.value ? `${waitingTotal.value} waiting` : `${queue.value.length} of ${waitingTotal.value} waiting`))
+function clearFilters() {
+  criticFilter.value = 'all'
+  if (filtered.value) navigateTo({ query: { ...route.query, doc: undefined, folder: undefined, timeline: undefined, language: undefined, fact: undefined } }, { replace: true })
+}
+// The filters sit behind one button on every screen; they start open only while a filter is on, so the list gets the room otherwise.
+const filtersOpen = ref(filterCount.value > 0)
 
 const selectedId = ref(typeof route.query.fact === 'string' ? route.query.fact : undefined)
 // The guided tour opens a candidate by link while Review is already open.
 watch(() => route.query.fact, (v) => { if (typeof v === 'string') selectedId.value = v })
 const current = computed(() => queue.value.find(f => f.id === selectedId.value) ?? queue.value[0])
+// The workbench shows while there is a candidate, and also when the filters leave none but others wait (the filters must stay reachable).
+const showSplit = computed(() => !!current.value || (filtered.value && elsewhere.value > 0))
 const index = computed(() => (current.value ? queue.value.indexOf(current.value) : -1))
 const verified = (f: Record<string, any>) => f.evidence.some((e: any) => e.verified)
 const lowConfidence = (f: Record<string, any>) => f.confidence != null && f.confidence < 0.7
@@ -72,7 +129,10 @@ const form = reactive({ statement: '', subject: '', predicate: '', object: '', t
 // The candidate's own story time, as the edit form opened with it: time is sent only when the person (or a suggestion) changed it.
 const timeAtOpen = ref('')
 const timeOf = () => JSON.stringify([form.time_from.trim(), form.time_to.trim(), form.approximate])
-const timeError = (v: string) => (v.trim() && !storyTime(v) ? 'Use a day, like D3, or a day and time, like D2 14:30.' : '')
+// Times are shown and typed in the story calendar of the candidate's timeline (its own, else the project's); the API gets
+// "D<day>" (useStoryCalendar).
+const calendar = useStoryCalendar(() => current.value?.timeline_id)
+const timeError = (v: string) => (v.trim() && !calendar.toStory(v) ? calendar.hint() : '')
 const error = ref('')
 const busy = ref(false)
 const evIndex = ref(0)
@@ -91,6 +151,29 @@ watch(() => current.value?.id, () => {
 
 const panel = ref<HTMLElement>()
 const firstField = ref<HTMLInputElement | HTMLTextAreaElement>()
+// Narrow screens: From / Until / Roughly / Note sit behind "Time and note" so the first four fields fit the card without scrolling;
+// wide screens always show them. A time that does not parse opens them (its message must be seen).
+const moreFields = ref(false)
+const optionalOpen = computed(() => moreFields.value || !!timeError(form.time_from) || !!timeError(form.time_to))
+const timeSummary = computed(() => [form.time_from.trim(), form.time_to.trim() && `until ${form.time_to.trim()}`, form.approximate && 'roughly', form.rationale.trim() && 'note'].filter(Boolean).join(' · '))
+async function toggleMore() {
+  moreFields.value = !optionalOpen.value
+  await nextTick()
+  if (moreFields.value) reveal(panel.value?.querySelector('.optional'))
+}
+const shownTime = (t: ReturnType<typeof splitTimeLabel>) => ({ ...t, from: calendar.label(t.from), to: calendar.label(t.to) })
+// What open() put in the time boxes, as stored labels (the candidate's own time, and what was put: its own or a suggestion's) and as
+// shown. When the calendar changes in another tab (409 CALENDAR_CHANGED), boxes still showing what open() put are re-labelled in the
+// new calendar; anything the person typed stays exactly as typed.
+let opened = { own: splitTimeLabel(''), put: splitTimeLabel(''), shown: { from: '', to: '' } }
+function relabelOpened() {
+  const shown = { from: calendar.label(opened.put.from), to: calendar.label(opened.put.to) }
+  if (form.time_from === opened.shown.from) form.time_from = shown.from
+  if (form.time_to === opened.shown.to) form.time_to = shown.to
+  opened.shown = shown
+  const own = shownTime(opened.own)
+  timeAtOpen.value = JSON.stringify([own.from.trim(), own.to.trim(), own.approximate])
+}
 // prefill: the AI critic's suggested edit, put in the form for the person to read, change and save (or cancel).
 async function open(m: Mode, prefill?: CriticSuggestion | null) {
   const f = current.value
@@ -100,18 +183,91 @@ async function open(m: Mode, prefill?: CriticSuggestion | null) {
     return
   }
   error.value = ''
-  const t = splitTimeLabel(f.time_label)
+  const own = splitTimeLabel(f.time_label)
+  const t = shownTime(own)
   // A detail ("wound_location_is") shows its answer in the third box; whatever is typed there is saved as the answer.
   const answer = (predicate: string, object: string | null | undefined) => object || (isDetailPredicate(predicate) ? f.value ?? '' : '')
   Object.assign(form, { statement: f.statement, subject: f.subject, predicate: f.predicate, object: answer(f.predicate, f.object), time_from: t.from, time_to: t.to, approximate: t.approximate, rationale: '' })
   timeAtOpen.value = timeOf()
   if (prefill) {
-    const s = prefill.time === undefined ? t : splitTimeLabel(prefill.time)
+    const s = prefill.time === undefined ? t : shownTime(splitTimeLabel(prefill.time))
     Object.assign(form, { statement: prefill.statement, subject: prefill.subject, predicate: prefill.predicate, object: answer(prefill.predicate, prefill.object), time_from: s.from, time_to: s.to, approximate: s.approximate, rationale: 'AI critic suggestion' })
   }
+  opened = { own, put: prefill && prefill.time !== undefined ? splitTimeLabel(prefill.time) : own, shown: { from: form.time_from, to: form.time_to } }
+  moreFields.value = false
   mode.value = m
   await nextTick()
-  firstField.value?.focus()
+  fitText(firstField.value)
+  measurePin()
+  await nextTick() // a card taller than the window stops being sticky before the form is brought into view
+  // preventScroll: the browser's own scroll-to-focus ignores the decide bar; reveal() keeps the form clear of it.
+  firstField.value?.focus({ preventScroll: true })
+  reveal(panel.value?.querySelector('form.decision'))
+}
+// The page is the one scroller. What can sit on top of what a person is reading: the phone top bar (sticky, under 900px), the bottom
+// nav (phones) and the decide bar (sticky at the foot of the window while the candidate is on screen).
+const topInset = () => {
+  const bar = document.querySelector('.topbar')
+  return bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().bottom : 0
+}
+const bottomInset = () => {
+  const nav = document.querySelector('.bottom-nav')
+  const navTop = nav && nav.getClientRects().length ? nav.getBoundingClientRect().top : innerHeight
+  const bar = panel.value?.querySelector<HTMLElement>('.decide-bar')
+  return innerHeight - navTop + (bar?.offsetHeight ?? 0)
+}
+// Scroll the page just enough that `el` sits clear of the top bar and the decide bar: all of it if it fits, else from its top.
+function reveal(el?: Element | null) {
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const top = topInset() + 8
+  const limit = innerHeight - bottomInset() - 8
+  if (r.bottom > limit) window.scrollBy({ top: r.height <= limit - top ? r.bottom - limit : r.top - top, behavior: 'instant' })
+  else if (r.top < top) window.scrollBy({ top: r.top - top, behavior: 'instant' })
+}
+// Wide screens: while the card fits in the window it is sticky (CSS, .pin), so the queue and the source can be read beside and under
+// it with the quote and the buttons still on screen. A card taller than the window (a form open, a long note) scrolls with the page
+// and never gets a scroll of its own. --src-top keeps the source's sticky header under a pinned card.
+const pin = ref(false)
+const cardH = ref(0)
+function measurePin() {
+  const el = panel.value
+  cardH.value = el?.offsetHeight ?? 0
+  // Pinned only while the card and the source's sticky header (which sits under it) both fit the window; else the page scrolls it.
+  const head = document.querySelector('.source-head')?.getBoundingClientRect().height ?? 0
+  pin.value = !!el && matchMedia('(min-width: 1101px)').matches && el.offsetHeight + head + 48 <= innerHeight
+}
+const pinSizes = import.meta.client ? new ResizeObserver(measurePin) : undefined
+watch(panel, (el, old) => {
+  if (old) pinSizes?.unobserve(old)
+  if (el) pinSizes?.observe(el)
+  measurePin()
+}, { flush: 'post' })
+// The statement box grows with its text, so it never scrolls inside the card.
+const fitText = (el?: Element | null) => {
+  if (!(el instanceof HTMLTextAreaElement)) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` // scrollHeight has no border
+}
+const refit = () => { fitText(panel.value?.querySelector('form.decision textarea')); measurePin() }
+onMounted(() => window.addEventListener('resize', refit))
+onBeforeUnmount(() => { window.removeEventListener('resize', refit); pinSizes?.disconnect() })
+// The source's context steps (PassageReader keeps them for the cited passage): Show less sits in the source's sticky header, and
+// folding the source brings its top back into the window instead of leaving the page somewhere below it.
+const sourceSteps = ref(0)
+async function lessSource() {
+  sourceSteps.value = 0
+  await nextTick()
+  const top = document.querySelector('.reader-panel')?.getBoundingClientRect().top
+  if (top != null && top < topInset()) window.scrollBy({ top: top - topInset() - 8, behavior: 'instant' })
+}
+// A candidate just opened (a row, J/K, a decision): the card's top must be on screen below the top bar. Only a card whose top is
+// off the window moves the page; one already in view stays where it is.
+function showCard() {
+  const el = panel.value
+  if (!el) return
+  const t = el.getBoundingClientRect().top
+  if (t < topInset() || t > innerHeight - 120) window.scrollBy({ top: t - topInset() - 12, behavior: 'instant' })
 }
 function cancel() {
   mode.value = 'idle'
@@ -129,7 +285,30 @@ function formKey(e: KeyboardEvent) {
 
 function move(step: number) {
   const next = queue.value[index.value + step]
-  if (next) selectedId.value = next.id
+  if (!next) return
+  // The slice stays "first N rows plus the open one": K and J move the open row without growing N, except J stepping off row N itself.
+  if (step > 0 && index.value + 1 === shownN.value) shownN.value++
+  selectedId.value = next.id
+  // J/K are a row tap's twin: the card is brought into view and takes focus.
+  nextTick(bringCard)
+}
+// A row: opens its candidate, brings the card's top into view (below the top bar) and focuses it; a click on the open row does the
+// last two alone.
+async function pick(id: string) {
+  if (id !== current.value?.id) {
+    selectedId.value = id
+    await nextTick()
+  }
+  bringCard()
+}
+function bringCard() {
+  showCard()
+  panel.value?.focus({ preventScroll: true })
+}
+// Is the card on the window at all? (A/E/R with the card out of sight only bring it back: a person must see the quote they decide on.)
+const cardOffScreen = () => {
+  const r = panel.value?.getBoundingClientRect()
+  return !r || r.bottom <= topInset() || r.top >= innerHeight
 }
 
 async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
@@ -159,12 +338,22 @@ async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
         rationale: mode.value === 'idle' ? undefined : form.rationale,
         corrected: decision === 'correct_and_accept'
           ? { statement: form.statement, subject: form.subject, predicate: form.predicate, object: form.object,
-              ...(retimed && { time_from: storyTime(form.time_from) ?? '', time_to: storyTime(form.time_to) ?? '', precision: form.approximate ? 'approximate' : 'exact' }) }
+              ...(retimed && { time_from: calendar.toStory(form.time_from) ?? '', time_to: calendar.toStory(form.time_to) ?? '', precision: form.approximate ? 'approximate' : 'exact' }) }
           : undefined,
+        // The calendar these times were read with (the candidate's timeline's): a calendar changed meanwhile, or the candidate
+        // moved to another timeline, is refused (409 CALENDAR_CHANGED), nothing decided.
+        calendar_version: retimed ? calendar.version() : undefined,
+        timeline_id: retimed ? f.timeline_id : undefined,
       },
     })
   } catch (e) {
-    error.value = errorMessage(e)
+    const changed = await calendar.changed(e)
+    if (changed) {
+      await refresh() // the candidate may be on another timeline now
+      relabelOpened()
+      moreFields.value = true // the times are where the person checks them
+    }
+    error.value = changed ?? errorMessage(e)
     return
   } finally {
     busy.value = false
@@ -181,22 +370,47 @@ async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
   // Not awaited: a newer refresh cancels an older one, and a cancelled refresh never settles.
   refresh()
   refreshRejected()
-  refreshNuxtData('stats')
+  refreshNuxtData(['stats', 'review-language'])
   if (decision !== 'reject') refreshEntities() // a new canon name gets its page; mentions link it
+}
+
+// Where a candidate came from: its document and version ("Dallanma noktası · v2"), the verified citation first.
+// The document a row's source line names, by id (two documents may share a title and version).
+const srcDocOf = (f: Record<string, any>) => (f.evidence.find((x: any) => x.verified) ?? f.evidence[0])?.document_id ?? ''
+const srcOf = (f: Record<string, any>) => {
+  const e = f.evidence.find((x: any) => x.verified) ?? f.evidence[0]
+  return e ? `${e.document_title} · v${e.document_version}` : ''
+}
+// A person sends a rejected candidate back to the queue (an automatic rejection after a newer version, or anyone's).
+const reopening = ref<string>()
+const reopenError = reactive<Record<string, string>>({})
+async function reopen(f: { id: string }) {
+  reopening.value = f.id
+  delete reopenError[f.id]
+  try {
+    await $fetch(`/api/facts/${f.id}/reopen`, { method: 'POST', body: {} })
+    delete decided[f.id]
+    await Promise.all([refresh(), refreshRejected()])
+    refreshNuxtData(['stats', 'review-language'])
+  } catch (e) {
+    reopenError[f.id] = errorMessage(e)
+  } finally {
+    reopening.value = undefined
+  }
 }
 
 // Accept every verified candidate still waiting, as one informed decision: the sheet lists each one (statement and source)
 // before anything happens. Blocked candidates (quote not in the source) are never in the list; the server re-checks each.
 const verifiedLeft = computed(() => all.value.filter(verified))
-// "Accept all the AI critic keeps": the verified candidates whose current opinion is keep, read against today's canon about
-// their names. Same sheet, same one human click; the fingerprint then covers the opinion shown too.
-const criticKeeps = computed(() => verifiedLeft.value.filter(f => verdictOf(f) === 'keep'))
-const bulkMode = ref<'verified' | 'critic'>('verified')
-const bulkList = () => (bulkMode.value === 'critic' ? criticKeeps.value : verifiedLeft.value)
+// The AI critic's keeps are no longer a bulk set of their own (c171): its "keep" is advice, not a check.
+const bulkList = () => verifiedLeft.value
 const bulkOpen = ref(false)
 const bulkBusy = ref(false)
 const bulkError = ref('')
 const bulkShown = ref<typeof verifiedLeft.value>([])
+// Candidates the person unticked in the sheet: they are not sent, so they stay in the queue. Everything starts ticked.
+const bulkOff = reactive(new Set<string>())
+const bulkSel = computed(() => bulkShown.value.filter(f => !bulkOff.has(f.id)))
 // Candidates the server refused because they changed after the sheet opened; they stay in the queue for a one-by-one look.
 const bulkChanged = ref<typeof verifiedLeft.value>([])
 const citeEv = (f: Record<string, any>) => f.evidence.find((x: any) => x.verified)
@@ -206,13 +420,50 @@ const cite = (f: Record<string, any>) => {
 }
 // Merge decisions that rename names on accept, as the single review shows them; counted once per name.
 const bulkBlocked = computed(() => all.value.length - verifiedLeft.value.length)
-const bulkMapped = computed(() => new Set(bulkShown.value.flatMap(f => f.identity.map(i => `${i.from}\u0000${i.to}`))).size)
-function openBulk(mode: 'verified' | 'critic' = 'verified') {
-  bulkMode.value = mode
+const bulkMapped = computed(() => new Set(bulkSel.value.flatMap(f => f.identity.map(i => `${i.from}\u0000${i.to}`))).size)
+// What stays waiting after this decision, in one muted line: verified candidates not in the set, blocked ones, and (with a
+// document, folder or timeline filter) what the filter hides.
+const bulkStays = computed(() => {
+  const parts = [
+    { n: verifiedLeft.value.length - bulkSel.value.length, one: 'other verified candidate' },
+    { n: bulkBlocked.value, one: 'blocked candidate' },
+  ].filter(p => p.n > 0)
+  const line = parts.length ? `${parts.map(p => counted(p.n, p.one)).join(' and ')} ${parts.length === 1 && parts[0]!.n === 1 ? 'stays' : 'stay'} waiting.` : ''
+  return [line, elsewhere.value ? `${elsewhere.value} more ${elsewhere.value === 1 ? 'is' : 'are'} waiting outside this filter.` : ''].filter(Boolean).join(' ')
+})
+// "Bulk accept…": the verified set, as a menu item. It comes from the document/folder/timeline-filtered list; the AI note filter
+// and the sort never narrow it.
+const bulkChoices = computed(() => {
+  const v = verifiedLeft.value.length
+  return v ? [{ n: v, title: `Accept ${counted(v, 'candidate')} with verified quotes…`, sub: 'Each quote was found word for word in its source' }] : []
+})
+// The menu opens over the list (absolute, under the button's row), so it never pushes rows around or gets cut by the panel.
+const bulkMenu = ref(false)
+function closeBulkMenu(refocus = false) {
+  bulkMenu.value = false
+  if (refocus) document.querySelector<HTMLElement>('.q-bulk-btn')?.focus()
+}
+const bulkOutside = (e: Event) => { if (!(e.target instanceof Element && e.target.closest('.q-bulk-part'))) closeBulkMenu() }
+const bulkMenuEl = ref<HTMLElement>()
+watch(bulkMenu, async (o) => {
+  document[o ? 'addEventListener' : 'removeEventListener']('pointerdown', bulkOutside)
+  if (!o) return
+  await nextTick()
+  bulkMenuEl.value?.scrollIntoView({ block: 'nearest' })
+  bulkMenuEl.value?.querySelector('button')?.focus({ preventScroll: true })
+})
+watch(() => bulkChoices.value.length, (n) => { if (!n) closeBulkMenu() })
+onBeforeUnmount(() => document.removeEventListener('pointerdown', bulkOutside))
+function openBulk() {
   bulkShown.value = bulkList()
+  bulkOff.clear()
   bulkChanged.value = []
   bulkError.value = ''
   bulkOpen.value = !!bulkShown.value.length
+}
+function pickBulk() {
+  closeBulkMenu()
+  openBulk()
 }
 // The tour opens the sheet with ?bulk=1; the person still reads the list and confirms.
 watch(() => route.query.bulk, (v) => {
@@ -221,24 +472,29 @@ watch(() => route.query.bulk, (v) => {
   navigateTo({ query: { ...route.query, bulk: undefined } }, { replace: true })
 })
 onMounted(() => { if (route.query.bulk === '1' && editor.value) openBulk() })
+// Ctrl/⌘+Enter on a ticked row sends the sheet: the rows sit outside the dialog's footer form, so the app-wide shortcut can't find it.
+function bulkKey(e: KeyboardEvent) {
+  if (!pressed(e, 'form.send') || composing(e)) return
+  e.preventDefault()
+  acceptAll()
+}
 async function acceptAll() {
-  if (bulkBusy.value) return
+  if (bulkBusy.value || !bulkSel.value.length) return
   bulkBusy.value = true
   bulkError.value = ''
   try {
     // Each candidate goes with the fingerprint of what this sheet shows; the server refuses the lot if any of them changed.
-    const critic = bulkMode.value === 'critic'
-    const items = bulkShown.value.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f, critic) }))
+    const items = bulkSel.value.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) }))
     // The server takes at most BULK_MAX per request: send the confirmed list in order, batch by batch. A batch that finds
     // a changed candidate stops here (earlier batches stay accepted) and the changed ones are shown again below.
     const r = { accepted: [] as string[], skipped: [] as unknown[] }
     for (let i = 0; i < items.length; i += BULK_MAX) {
-      const part = await $fetch('/api/facts/accept-verified', { method: 'POST', body: { items: items.slice(i, i + BULK_MAX), ...(critic && { critic }) } })
+      const part = await $fetch('/api/facts/accept-verified', { method: 'POST', body: { items: items.slice(i, i + BULK_MAX) } })
       for (const id of part.accepted) decided[id] = 'accepted'
       r.accepted.push(...part.accepted)
       r.skipped.push(...part.skipped)
     }
-    last.value = { decision: 'accepted', statement: `${counted(r.accepted.length, 'candidate')}${r.skipped.length ? ` · ${r.skipped.length} skipped (already decided, quote not found or no longer kept by the AI critic)` : ''}` }
+    last.value = { decision: 'accepted', statement: `${counted(r.accepted.length, 'candidate')}${r.skipped.length ? ` · ${r.skipped.length} skipped (already decided or quote not found)` : ''}` }
     tour.value = { did: 'bulk' }
     bulkOpen.value = false
   } catch (e) {
@@ -255,7 +511,7 @@ async function acceptAll() {
   }
   if (!current.value || decided[current.value.id]) selectedId.value = queue.value[0]?.id
   refresh()
-  refreshNuxtData('stats')
+  refreshNuxtData(['stats', 'review-language'])
   refreshEntities()
 }
 
@@ -269,7 +525,7 @@ async function askCritic(ids: string[]) {
   criticNote.value = ''
   try {
     const r = await $fetch('/api/facts/critic', { method: 'POST', body: { ids } })
-    criticNote.value = r.opinions ? `The AI critic gave ${counted(r.opinions, 'opinion')}${r.left ? `; ${r.left} more next time` : ''}.` : 'The AI critic had no opinion on this.'
+    criticNote.value = r.opinions ? `The AI wrote ${counted(r.opinions, 'note')}${r.left ? `; ${r.left} more next time` : ''}.` : 'The AI had no note on this.'
     await refresh()
   } catch (e) {
     criticNote.value = errorMessage(e)
@@ -285,6 +541,7 @@ function onKey(e: KeyboardEvent) {
   if (pressed(e, 'review.next')) move(1)
   else if (pressed(e, 'review.prev')) move(-1)
   else if (e.repeat) return
+  else if ((['review.accept', 'review.edit', 'review.reject'] as const).some(k => pressed(e, k)) && cardOffScreen()) bringCard()
   else if (pressed(e, 'review.accept')) decide('accept')
   else if (pressed(e, 'review.edit')) open('edit')
   else if (pressed(e, 'review.reject')) open('reject')
@@ -294,15 +551,29 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
-// Keep the selected row visible inside the queue list without scrolling the page.
-const list = ref<HTMLElement>()
-watch(() => current.value?.id, async () => {
+// The queue is part of the page: it shows its first PAGE rows and "Show 30 more" adds more. The open candidate's row is always
+// there, even past the slice. Numbers are positions in the whole queue.
+const PAGE = 30
+const shownN = ref(PAGE)
+// A row whose document is the one of the row above leaves its source line out (the list is denser).
+const rows = computed(() => {
+  const shown = queue.value.map((f, i) => ({ f, n: i + 1 })).filter(r => r.n <= shownN.value || r.f.id === current.value?.id)
+  return shown.map((r, i) => ({ ...r, same: i > 0 && !!srcDocOf(r.f) && srcDocOf(r.f) === srcDocOf(shown[i - 1]!.f) }))
+})
+const hidden = computed(() => queue.value.length - rows.value.length)
+// Show 30 more always adds 30 rows: when the open candidate's row was already shown past the slice and the new slice reaches it,
+// the slice grows by one more.
+function showMoreRows() {
+  const open = index.value + 1
+  shownN.value += PAGE + (open > shownN.value && open <= shownN.value + PAGE ? 1 : 0)
+}
+watch([criticFilter, criticFirst, docFilter, folderFilter, timelineFilter, languageFilter], () => { shownN.value = PAGE })
+
+// A new selection shows its card from the top, below the top bar (the page scrolls; only when the top is off the window).
+watch(() => current.value?.id, async (id, was) => {
+  if (!was || !id) return
   await nextTick()
-  const box = list.value
-  const el = box?.querySelector<HTMLElement>('[aria-current="true"]')
-  if (!box || !el) return
-  if (el.offsetTop < box.scrollTop) box.scrollTop = el.offsetTop
-  else if (el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = el.offsetTop + el.offsetHeight - box.clientHeight
+  showCard()
 }, { flush: 'post' })
 
 // A fact or note added from the source panel: a fact sent to review joins the queue; one added to canon shows on top.
@@ -310,13 +581,17 @@ function sourceSaved(kind: 'fact' | 'note', r: Record<string, any>) {
   if (kind === 'note') return
   last.value = { decision: r.to === 'canon' ? 'accepted' : 'added', statement: r.statement }
   refresh()
-  refreshNuxtData('stats')
+  refreshNuxtData(['stats', 'review-language'])
   if (r.to === 'canon') refreshEntities()
 }
 
 // Source passage for the split view.
 const source = computed(() => current.value?.evidence[evIndex.value] ?? current.value?.evidence[0])
 const docId = computed(() => source.value?.document_id as string | undefined)
+// Another candidate (or another citation of it) reads at the clamped view, whatever the last one was widened to.
+watch(() => [current.value?.id, source.value?.document_id, source.value?.passage_id], () => { sourceSteps.value = 0 })
+// The source's sticky header changes height with its buttons (Show less, several sources): the card's pin is judged again.
+watch([sourceSteps, () => current.value?.evidence.length], () => nextTick(measurePin))
 // useRequestFetch forwards the session cookie during SSR; a bare $fetch there is signed out and the panel would hydrate empty.
 const reqFetch = useRequestFetch()
 const { data: doc } = await useAsyncData('review-source', () => (docId.value ? reqFetch(`/api/documents/${docId.value}`) : Promise.resolve(null)), { watch: [docId] })
@@ -336,8 +611,12 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       </div>
     </template>
   </UiPageHeader>
+  <!-- One notice at a time is mounted (it calls useWallet): here while no candidate is open, else inside .split, where the grid puts it
+       above the candidate on a wide screen and under it on a phone, so a decision button stays on the first screen. -->
+  <AiBlockedNotice v-if="!showSplit" feature="AI extraction and AI notes" />
+  <LanguageNotice v-if="!docFilter && !folderFilter && !timelineFilter" @changed="refresh()" />
 
-  <p class="last" aria-live="polite">
+  <p class="last" :class="{ gone: !lastShown }" aria-live="polite">
     <template v-if="last">
       <UiBadge :tone="last.decision === 'accepted' ? 'accent' : last.decision === 'added' ? 'pencil' : 'bad'">{{ last.decision === 'accepted' ? 'Accepted into canon' : last.decision === 'added' ? 'Added to the queue' : 'Rejected' }}</UiBadge>
       <span class="last-text">{{ last.statement }}</span>
@@ -348,20 +627,11 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
     <span class="spinner" aria-hidden="true" />{{ counted(reading.length, 'document') }} still being read; new candidates appear here.
   </p>
 
-  <p v-if="filtered" class="notice info filter-note" role="status">
-    <UiIcon name="review" :size="16" />
-    <span>{{ counted(all.length, 'candidate') }} from {{ filterLabel }}. <NuxtLink to="/review">Show the whole queue</NuxtLink></span>
-  </p>
-
-  <UiPanel v-if="!current && filtered">
-    <UiEmptyState title="Nothing waiting from here" icon="review">No candidates from {{ filterLabel }} are waiting for review.
-      <template #actions><UiButton variant="primary" to="/review" icon="review">Show the whole queue</UiButton></template>
-    </UiEmptyState>
-  </UiPanel>
-  <UiPanel v-else-if="!current">
+  <UiPanel v-if="!showSplit">
     <UiEmptyState :title="reviewed ? 'Queue done' : 'Nothing waiting for review'" :icon="reviewed ? 'check' : 'review'">
       <template v-if="decidedNow.length">You decided {{ decidedNow.length }} {{ decidedNow.length === 1 ? 'candidate' : 'candidates' }} on this visit: {{ decidedNow.filter(d => d === 'accepted').length }} accepted, {{ decidedNow.filter(d => d === 'rejected').length }} rejected.</template>
       <template v-else-if="reviewed">All {{ reviewed }} candidates have a decision.</template>
+      <template v-else-if="stillReading(stats)">Candidates appear here as soon as the AI finishes reading.</template>
       <template v-else-if="stats?.documents">No candidates were proposed from this project’s sources. Select words in a source to add a fact, or send one here for someone to review.</template>
       <template v-else>Add sources on Home and the AI’s candidates show up here. You can also select text in a source and send a fact here for someone to review.</template>
       <template v-if="reviewed || decidedNow.length || stats?.canon" #actions>
@@ -375,7 +645,8 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
   </UiPanel>
 
   <div v-else class="split">
-    <section ref="panel" class="panel candidate" data-tour="candidate" :data-fact="current.id" tabindex="-1" :aria-label="`Candidate ${index + 1} of ${queue.length}`">
+    <div class="main-col" :style="pin ? { '--src-top': `${cardH + 32}px` } : undefined">
+    <section v-if="current" ref="panel" class="panel candidate" :class="{ pin }" data-tour="candidate" :data-fact="current.id" tabindex="-1" :aria-label="`Candidate ${index + 1} of ${queue.length}`">
       <header class="cand-head">
         <span class="cand-pos">Candidate {{ index + 1 }} <span class="faint">of {{ queue.length }}</span></span>
         <div class="row">
@@ -389,11 +660,22 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       </header>
       <p v-if="current.origin === 'human'" class="small faint model">Added by {{ current.created_by_name ?? 'a teammate' }} from the source, not proposed by a model</p>
       <p v-else-if="current.origin.startsWith('research:')" class="small faint model">Promoted by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink :to="`/research/${current.origin.slice(9)}`">research note</NuxtLink> (outside sources, not canon until you accept it)</p>
-      <p v-else-if="current.origin.startsWith('continuity:')" class="small faint model">Sent by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink :to="`/agents/runs?run=${current.origin.slice(11)}`">continuity check</NuxtLink> (the AI’s reading of the source; not canon until you accept it)</p>
+      <p v-else-if="current.origin.startsWith('continuity:')" class="small faint model">Sent by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink v-if="siteAdmin" :to="`/agents/runs?run=${current.origin.slice(11)}`">continuity check</NuxtLink><template v-else>continuity check</template> (the AI’s reading of the source; not canon until you accept it)</p>
+      <p v-else-if="current.entity_proposal" class="small faint model">From ‘Create entity’ on <NuxtLink :to="`/documents/${current.entity_proposal.document_id}`">{{ current.entity_proposal.document_title ?? 'a document' }}</NuxtLink><template v-if="current.agent_name"> by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</template><template v-else-if="current.created_by_name">, sent by {{ current.created_by_name }}</template> (the AI’s reading of the source; not canon until you accept it)</p>
       <p v-else-if="current.agent_name" class="small faint model">Proposed by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</p>
       <p v-else class="small faint model">Proposed by AI</p>
 
       <FactSummary v-if="mode !== 'edit'" :fact="current" />
+      <div v-if="branched" class="tl-line small">
+        <TimelineChip :id="current.timeline_id" :shared="!!timelineFilter && current.timeline_id !== timelineFilter" />
+        <label v-if="editor" class="tl-move">Timeline
+          <select :value="current.timeline_set ? current.timeline_id : ''" aria-label="Timeline of this candidate" @change="moveCandidate(current.id, ($event.target as HTMLSelectElement).value)">
+            <option value="">Its document’s</option>
+            <option v-for="t in timelines" :key="t.id" :value="t.id">{{ t.name }}</option>
+          </select>
+        </label>
+        <span v-if="moveError" class="field-error" role="alert">{{ moveError }}</span>
+      </div>
 
       <p v-for="i in current.identity" :key="i.role" class="notice info identity">
         <UiIcon name="merge" :size="16" />
@@ -405,32 +687,33 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       </p>
 
       <div class="evidence">
-        <SourceRef v-for="ev in current.evidence" :key="ev.id" :ev="ev" />
+        <SourceRef v-for="ev in current.evidence" :key="ev.id" :ev="ev" clamp />
       </div>
 
-      <section v-if="current.critic" class="critic" :class="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'old'" aria-label="AI critic opinion" data-test="critic">
+      <section v-if="current.critic" class="critic" :class="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'old'" aria-label="AI note" data-test="critic">
         <div class="critic-head">
           <UiIcon name="review" :size="15" />
-          <b>AI critic</b>
-          <UiBadge :tone="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'neutral'">{{ CRITIC_VERDICTS[current.critic.verdict] }}</UiBadge>
-          <span class="small muted">{{ CRITIC_REASONS[current.critic.reason] }}</span>
+          <b>AI note</b>
+          <UiBadge :tone="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'neutral'">{{ CRITIC_LABEL[current.critic.verdict] }}</UiBadge>
+          <span v-if="current.critic.verdict !== 'keep'" class="small muted">{{ CRITIC_REASONS[current.critic.reason] }}</span>
         </div>
-        <p class="critic-why">{{ current.critic.explanation }}</p>
+        <p v-if="current.critic.explanation" class="critic-why">{{ current.critic.explanation }}</p>
         <p v-if="current.critic.duplicate_of" class="small">Same as canon: <NuxtLink :to="`/canon#fact-${current.critic.duplicate_of}`">“{{ current.critic.duplicate_statement ?? current.critic.duplicate_of }}”</NuxtLink></p>
         <div v-if="current.critic.suggestion && current.critic.current" class="critic-edit small">
           <span>Suggested: “{{ current.critic.suggestion.statement }}”
-            <span class="faint">{{ current.critic.suggestion.subject }} → {{ current.critic.suggestion.predicate }}<template v-if="current.critic.suggestion.object"> → {{ current.critic.suggestion.object }}</template><template v-if="(current.critic.suggestion.time ?? null) !== current.time_label"> · {{ current.critic.suggestion.time ?? 'no time' }}</template></span></span>
+            <span class="faint">{{ current.critic.suggestion.subject }} → {{ current.critic.suggestion.predicate }}<template v-if="current.critic.suggestion.object"> → {{ current.critic.suggestion.object }}</template><template v-if="(current.critic.suggestion.time ?? null) !== current.time_label"> · {{ calendar.label(current.critic.suggestion.time) ?? 'no time' }}</template></span></span>
           <UiButton v-if="editor && mode === 'idle' && verified(current)" size="sm" @click="open('edit', current.critic.suggestion)">Use in Edit &amp; accept</UiButton>
         </div>
         <p class="small faint critic-foot">
-          <template v-if="!current.critic.current">This opinion is about an earlier form of the candidate (its source, wording or names changed since). </template>
-          <template v-else-if="current.critic.canon_changed">Canon about these names changed since the AI critic read this, so it may now repeat a fact. </template>
-          Advice only: you decide.
+          <template v-if="current.critic.wording_changed">This opinion is about earlier wording of the candidate (re-phrased since), so its note isn’t shown. </template>
+          <template v-else-if="!current.critic.current">This opinion is about an earlier form of the candidate (its source, wording or names changed since). </template>
+          <template v-else-if="current.critic.canon_changed">Canon about these names changed since the AI read this, so it may now repeat a fact. </template>
+          Advice only, not a check: you decide.
           <button v-if="editor && (!current.critic.current || current.critic.canon_changed)" type="button" class="linklike" :disabled="criticBusy" @click="askCritic([current.id])">Ask again</button>
         </p>
       </section>
       <p v-else-if="editor && verified(current)" class="small faint critic-none">
-        No AI critic opinion yet. <button type="button" class="linklike" :disabled="criticBusy" @click="askCritic([current.id])">{{ criticBusy ? 'Asking…' : 'Ask the AI critic' }}</button>
+        No AI note yet. <button type="button" class="linklike" :disabled="criticBusy" @click="askCritic([current.id])">{{ criticBusy ? 'Asking…' : 'Ask for an AI note' }}</button>
       </p>
 
       <p v-if="!verified(current)" class="notice bad" data-tour="blocked" :class="{ refused: error === BLOCKED }">
@@ -438,24 +721,37 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         <span><b v-if="error === BLOCKED" role="alert">Accept refused. </b>The AI quoted a sentence that isn’t in the source, so this can’t become canon. Reject it. If the fact is true, select the real sentence in the source and use Add fact.</span>
       </p>
 
+      <!-- Above the buttons: the sticky bar would cover a message under it. -->
+      <p v-if="error && error !== BLOCKED" class="notice bad" role="alert">{{ error }}</p>
+
+      <!-- Above the bar, not in it: the bar stays one row of buttons (under 80px). -->
+      <p v-if="editor && mode === 'idle'" class="keys small faint">
+        <kbd>{{ keyLabel('review.next') }}</kbd> <kbd>{{ keyLabel('review.prev') }}</kbd> next / previous · <kbd>{{ keyLabel('review.accept') }}</kbd> accept · <kbd>{{ keyLabel('review.edit') }}</kbd> edit · <kbd>{{ keyLabel('review.reject') }}</kbd> reject · <kbd>{{ keyLabel('review.cancel') }}</kbd> cancel
+      </p>
+
       <form v-if="mode === 'edit'" class="stack decision" data-tour="decide" @submit.prevent="decide('correct_and_accept')" @keydown="formKey">
         <UiField label="Statement">
-          <textarea ref="firstField" v-model="form.statement" rows="2" required />
+          <textarea ref="firstField" v-model="form.statement" rows="2" required @input="fitText($event.target as HTMLElement)" />
         </UiField>
         <div class="triple-fields">
           <UiField label="Subject"><input v-model="form.subject" type="text" required></UiField>
           <UiField label="Predicate"><input v-model="form.predicate" type="text" required></UiField>
           <UiField :label="isDetailPredicate(form.predicate) ? 'Answer' : 'Object'"><input v-model="form.object" type="text"></UiField>
         </div>
-        <div class="triple-fields">
-          <UiField label="From" :error="timeError(form.time_from)"><input v-model="form.time_from" type="text" placeholder="e.g. D2 14:30" autocomplete="off"></UiField>
-          <UiField label="Until" :error="timeError(form.time_to)"><input v-model="form.time_to" type="text" placeholder="Optional" autocomplete="off"></UiField>
-          <label class="check"><input v-model="form.approximate" type="checkbox"> Roughly</label>
+        <div class="optional" :class="{ open: optionalOpen }">
+          <button type="button" class="more-toggle" :aria-expanded="optionalOpen" @click="toggleMore">
+            <UiIcon name="down" :size="16" class="chev" /> Time and note<span v-if="timeSummary" class="faint"> · {{ timeSummary }}</span>
+          </button>
+          <div class="triple-fields time-fields">
+            <UiField label="From" :error="timeError(form.time_from)"><input v-model="form.time_from" type="text" :placeholder="`e.g. ${calendar.example()}`" autocomplete="off"></UiField>
+            <UiField label="Until" :error="timeError(form.time_to)"><input v-model="form.time_to" type="text" placeholder="Optional" autocomplete="off"></UiField>
+            <label class="check"><input v-model="form.approximate" type="checkbox"> Roughly</label>
+          </div>
+          <UiField label="Note" hint="Optional. Saved to the audit log.">
+            <input v-model="form.rationale" type="text" placeholder="e.g. Fixed the time to match the scene">
+          </UiField>
         </div>
-        <UiField label="Note" hint="Optional. Saved to the audit log.">
-          <input v-model="form.rationale" type="text" placeholder="e.g. Fixed the time to match the scene">
-        </UiField>
-        <div class="row">
+        <div class="row decide-bar">
           <UiButton type="submit" variant="primary" icon="check" :loading="busy">Save &amp; accept <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
           <UiButton @click="cancel">Cancel <kbd>{{ keyLabel('review.cancel') }}</kbd></UiButton>
         </div>
@@ -471,27 +767,29 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           <option value="Quote not found in the source" />
           <option value="Duplicate of an existing fact" />
         </datalist>
-        <div class="row">
+        <div class="row decide-bar">
           <UiButton type="submit" variant="danger" :loading="busy" :disabled="!form.rationale.trim()">Confirm reject <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
           <UiButton @click="cancel">Cancel <kbd>{{ keyLabel('review.cancel') }}</kbd></UiButton>
         </div>
       </form>
 
       <p v-else-if="!editor" class="small muted decision"><UiIcon name="lock" :size="14" /> View only. An editor, admin or owner decides on candidates.</p>
-      <div v-else class="row decision" data-tour="decide">
-        <UiButton variant="primary" icon="check" :loading="busy" :disabled="!verified(current)" @click="decide('accept')">Accept <kbd>{{ keyLabel('review.accept') }}</kbd></UiButton>
-        <UiButton :disabled="busy || !verified(current)" @click="open('edit')">Edit &amp; accept <kbd>{{ keyLabel('review.edit') }}</kbd></UiButton>
-        <UiButton variant="danger" :disabled="busy" @click="open('reject')">Reject… <kbd>{{ keyLabel('review.reject') }}</kbd></UiButton>
+      <div v-else class="decision decide-bar" data-tour="decide">
+        <div class="row">
+          <UiButton variant="primary" icon="check" :loading="busy" :disabled="!verified(current)" @click="decide('accept')">Accept <kbd>{{ keyLabel('review.accept') }}</kbd></UiButton>
+          <UiButton :disabled="busy || !verified(current)" @click="open('edit')">Edit &amp; accept <kbd>{{ keyLabel('review.edit') }}</kbd></UiButton>
+          <UiButton variant="danger" :disabled="busy" @click="open('reject')">Reject… <kbd>{{ keyLabel('review.reject') }}</kbd></UiButton>
+        </div>
       </div>
-
-      <p v-if="error && error !== BLOCKED" class="notice bad" role="alert">{{ error }}</p>
-
-      <p v-if="editor" class="keys small faint">
-        <kbd>{{ keyLabel('review.next') }}</kbd> <kbd>{{ keyLabel('review.prev') }}</kbd> next / previous · <kbd>{{ keyLabel('review.accept') }}</kbd> accept · <kbd>{{ keyLabel('review.edit') }}</kbd> edit · <kbd>{{ keyLabel('review.reject') }}</kbd> reject · <kbd>{{ keyLabel('review.cancel') }}</kbd> cancel
-      </p>
     </section>
+    <!-- Filters leave nothing: the panel and its filters stay so one of them can be changed. -->
+    <UiPanel v-else class="split-empty">
+      <UiEmptyState title="No candidates match these filters." icon="review">{{ counted(elsewhere, 'candidate') }} {{ elsewhere === 1 ? 'is' : 'are' }} waiting elsewhere.
+        <template #actions><UiButton variant="primary" icon="review" @click="clearFilters">Clear filters</UiButton></template>
+      </UiEmptyState>
+    </UiPanel>
 
-    <UiPanel class="reader-panel" flush>
+    <UiPanel v-if="current" class="reader-panel" flush>
       <header class="source-head">
         <div class="source-title">
           <UiIcon name="file" :size="16" />
@@ -500,77 +798,108 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           <ClipButton v-if="source?.verified && source.start_ms != null" :doc-id="source.document_id" :start="source.start_ms" :end="source.end_ms" label="Play" />
         </div>
         <div class="row">
+          <UiButton v-if="sourceSteps > 0" size="sm" variant="ghost" @click="lessSource">Show less</UiButton>
           <template v-if="current.evidence.length > 1">
             <UiButton v-for="(ev, i) in current.evidence" :key="ev.id" size="sm" :variant="i === evIndex ? 'primary' : 'ghost'" @click="evIndex = i">Source {{ i + 1 }}</UiButton>
           </template>
           <UiButton v-if="source" size="sm" variant="ghost" :to="`/documents/${source.document_id}${source.passage_id ? `#${source.passage_id}` : ''}`">Open document</UiButton>
         </div>
       </header>
-      <PassageReader v-if="docReady" class="source-body" :doc="docReady" :active="source?.passage_id" :quote="source?.verified ? source.quote : undefined" contained :annotate="editor && docReady.latest.id === docReady.id" @saved="sourceSaved" />
+      <PassageReader v-if="docReady" class="source-body" :doc="docReady" :active="source?.passage_id" :quote="source?.verified ? source.quote : undefined" v-model:steps="sourceSteps" clamp :annotate="editor && docReady.latest.id === docReady.id" @saved="sourceSaved" />
       <p v-else class="source-body faint small loading">Loading source…</p>
     </UiPanel>
+    </div>
 
-    <UiPanel class="queue" flush title="Queue" :description="queue.length === all.length ? `${all.length} waiting` : `${queue.length} of ${all.length} waiting`">
-      <template v-if="editor && verifiedLeft.length" #actions>
-        <UiButton v-if="criticKeeps.length" size="sm" icon="check" data-test="bulk-critic" @click="openBulk('critic')">Accept {{ criticKeeps.length }} the AI critic keeps…</UiButton>
-        <UiButton size="sm" icon="check" data-tour="bulk" @click="openBulk()">Accept all {{ verifiedLeft.length }} verified…</UiButton>
-      </template>
-      <div class="criticbar small">
-        <label>AI critic
-          <select v-model="criticFilter" aria-label="Filter by AI critic opinion">
-            <option value="all">All candidates</option>
-            <option value="reject" :disabled="!criticCount('reject')">Says reject ({{ criticCount('reject') }})</option>
-            <option value="needs_edit" :disabled="!criticCount('needs_edit')">Says needs edit ({{ criticCount('needs_edit') }})</option>
-            <option value="keep" :disabled="!criticCount('keep')">Says keep ({{ criticCount('keep') }})</option>
-            <option value="none" :disabled="!criticCount('none')">No current opinion ({{ criticCount('none') }})</option>
-          </select>
-        </label>
-        <label><input v-model="criticFirst" type="checkbox"> Rejects first</label>
-        <UiButton v-if="editor && unread.length" size="sm" variant="ghost" :loading="criticBusy" @click="askCritic(unread.map(f => f.id))">Ask the AI critic ({{ unread.length }})</UiButton>
-        <span v-if="criticNote" class="muted" role="status">{{ criticNote }}</span>
-      </div>
-      <div class="criticbar small">
-        <label>Document
-          <select :value="docFilter ?? ''" aria-label="Filter by document" @change="setFilter('doc', ($event.target as HTMLSelectElement).value)">
-            <option value="">All documents</option>
-            <option v-for="d in docOptions" :key="d.id" :value="d.id">{{ d.title }} ({{ d.pending_facts }})</option>
-          </select>
-        </label>
-        <label v-if="folderOptions.length || folderFilter">Folder
-          <select :value="folderFilter ?? ''" aria-label="Filter by folder" @change="setFilter('folder', ($event.target as HTMLSelectElement).value)">
-            <option value="">All folders</option>
-            <option v-for="f in folderOptions" :key="f.id" :value="f.id">{{ f.path }} ({{ f.pending }})</option>
-          </select>
-        </label>
-      </div>
-      <ol ref="list" class="queue-list">
-        <TransitionGroup name="q">
-          <li v-for="(f, i) in queue" :key="f.id">
-            <button type="button" class="queue-item" :aria-current="f.id === current.id ? 'true' : undefined" @click="selectedId = f.id">
-              <span class="q-n faint">{{ i + 1 }}</span>
-              <span class="q-text">{{ f.statement }}</span>
-              <UiBadge v-if="verdictOf(f)" :tone="CRITIC_TONE[verdictOf(f)!]" class="q-critic" :title="`AI critic: ${CRITIC_VERDICTS[verdictOf(f)!]} (${CRITIC_REASONS[f.critic!.reason]}). ${f.critic!.explanation}`">{{ verdictOf(f) === 'needs_edit' ? 'Edit' : CRITIC_VERDICTS[verdictOf(f)!] }}</UiBadge>
-              <span v-else />
-              <UiBadge v-if="!verified(f)" tone="bad" dot title="Quote not found in source">Blocked</UiBadge>
-              <span v-else-if="f.origin === 'human'" class="q-conf" title="Added by a person">by hand</span>
-              <span v-else-if="f.agent_name" class="q-conf" :title="`Proposed by agent ${f.agent_name}`">agent</span>
-              <span v-else class="q-conf" :class="{ low: lowConfidence(f) }">{{ percent(f.confidence) }}</span>
+    <AiBlockedNotice feature="AI extraction and AI notes" class="ai-notice" />
+
+    <section class="panel queue flush" aria-labelledby="queue-title">
+      <header class="q-head">
+        <h2 id="queue-title">Queue</h2>
+        <span class="q-count" role="status">{{ queueCount }}</span>
+        <button v-if="filterCount" type="button" class="linklike q-clear" @click="clearFilters">Clear filters</button>
+      </header>
+      <!-- Two rows, the same on every screen: Filters | Bulk accept…, then the sort toggle | Ask for AI notes. The filters unfold
+           inside the scrolling list below; the Bulk accept… menu opens over the list. -->
+      <div class="q-tools">
+        <div class="q-row q-top">
+          <UiButton class="q-filter-toggle" aria-controls="q-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">Filters{{ filterCount ? ` · ${filterCount}` : '' }}</UiButton>
+          <UiButton v-if="editor && bulkChoices.length" class="q-bulk-btn q-bulk-part" icon="check" data-tour="bulk" aria-haspopup="true" :aria-expanded="bulkMenu" :disabled="bulkBusy || busy" @click="bulkMenu = !bulkMenu" @keydown.esc.prevent="closeBulkMenu(true)">Bulk accept…</UiButton>
+          <div v-if="editor && bulkMenu && bulkChoices.length" ref="bulkMenuEl" class="q-bulk-menu q-bulk-part" role="group" aria-label="Bulk accept" @keydown.esc.prevent="closeBulkMenu(true)">
+            <button v-for="c in bulkChoices" :key="c.title" type="button" class="bulk-choice" data-test="bulk-verified" @click="pickBulk()">
+              <span class="bulk-title">{{ c.title }}</span>
+              <span class="bulk-sub">{{ c.sub }}</span>
             </button>
-          </li>
-        </TransitionGroup>
-      </ol>
-    </UiPanel>
+            <p class="bulk-scope small muted">From: {{ scopeText }}. The AI note filter doesn’t narrow this.</p>
+            <button type="button" class="bulk-close" @click="closeBulkMenu(true)">Close</button>
+          </div>
+        </div>
+        <div class="q-row">
+          <label class="q-sort"><input v-model="criticFirst" type="checkbox"> Show AI flags first</label>
+          <UiButton v-if="editor && unread.length" class="q-ask" icon="review" :loading="criticBusy" @click="askCritic(unread.map(f => f.id))">Ask for AI notes ({{ unread.length }})</UiButton>
+        </div>
+        <p v-if="editor && criticNote" class="q-note small muted" role="status">{{ criticNote }}</p>
+        <p v-if="!editor" class="q-viewonly small muted"><UiIcon name="lock" :size="14" /> View only: editors decide.</p>
+      </div>
+      <div class="q-body">
+        <div v-show="filtersOpen" id="q-filters" class="q-filters" role="group" aria-label="Filter">
+          <p class="q-legend" aria-hidden="true">Filter</p>
+          <label class="q-field"><span>Document</span>
+            <select :value="docFilter ?? ''" aria-label="Filter by document" @change="setFilter('doc', ($event.target as HTMLSelectElement).value)">
+              <option value="">All documents</option>
+              <option v-for="d in docOptions" :key="d.id" :value="d.id">{{ d.title }} ({{ d.pending_facts }})</option>
+            </select>
+          </label>
+          <label v-if="folderOptions.length || folderFilter" class="q-field"><span>Folder</span>
+            <select :value="folderFilter ?? ''" aria-label="Filter by folder" @change="setFilter('folder', ($event.target as HTMLSelectElement).value)">
+              <option value="">All folders</option>
+              <option v-for="f in folderOptions" :key="f.id" :value="f.id">{{ f.path }} ({{ f.pending }})</option>
+            </select>
+          </label>
+          <label v-if="branched" class="q-field"><span>Timeline</span>
+            <TimelineFilter :model-value="timelineFilter ?? ''" @update:model-value="v => setFilter('timeline', v)" />
+          </label>
+          <label class="q-field"><span>AI note</span>
+            <select v-model="criticFilter" aria-label="Filter by AI note">
+              <option value="all">All</option>
+              <option value="reject" :disabled="!criticCount('reject')">Says reject ({{ criticCount('reject') }})</option>
+              <option value="needs_edit" :disabled="!criticCount('needs_edit')">Says needs edit ({{ criticCount('needs_edit') }})</option>
+              <option value="keep" :disabled="!criticCount('keep')">No issue found ({{ criticCount('keep') }})</option>
+              <option value="none" :disabled="!criticCount('none')">No note yet ({{ criticCount('none') }})</option>
+            </select>
+          </label>
+          <p v-if="languageFilter" class="q-lang small muted">Only candidates that {{ languageText }}.</p>
+        </div>
+        <ol class="queue-list">
+          <TransitionGroup name="q">
+            <li v-for="({ f, n, same }, idx) in rows" :key="f.id">
+              <p v-if="f.entity_proposal && rows[idx - 1]?.f.entity_proposal?.id !== f.entity_proposal.id" class="q-group small" data-test="entity-group">
+                <UiIcon name="entities" :size="14" /><span><b>{{ f.entity_proposal.target_name ?? f.entity_proposal.name }}</b> <span class="faint">· From ‘Create entity’ on {{ f.entity_proposal.document_title ?? 'a document' }}</span></span>
+              </p>
+              <button type="button" class="queue-item" :aria-current="f.id === current?.id ? 'true' : undefined" @click="pick(f.id)">
+                <span class="q-n faint">{{ n }}</span>
+                <span class="q-text"><span class="q-statement">{{ f.statement }}</span><span v-if="srcOf(f) && !same" class="q-src faint">{{ srcOf(f) }}</span></span>
+                <span class="q-badges">
+                  <UiBadge v-if="verdictOf(f) && verdictOf(f) !== 'keep'" :tone="CRITIC_TONE[verdictOf(f)!]" class="q-critic" :title="`AI note: ${CRITIC_LABEL[verdictOf(f)!]} (${CRITIC_REASONS[f.critic!.reason]}). ${f.critic!.explanation}`">{{ verdictOf(f) === 'needs_edit' ? 'Edit' : CRITIC_VERDICTS[verdictOf(f)!] }}</UiBadge>
+                  <UiBadge v-if="!verified(f)" tone="bad" dot title="Quote not found in source">Blocked</UiBadge>
+                  <span v-else-if="f.origin === 'human'" class="q-conf" title="Added by a person">by hand</span>
+                  <span v-else-if="f.agent_name" class="q-conf" :title="`Proposed by agent ${f.agent_name}`">agent</span>
+                  <span v-else class="q-conf" :class="{ low: lowConfidence(f) }">{{ percent(f.confidence) }}</span>
+                </span>
+              </button>
+            </li>
+          </TransitionGroup>
+        </ol>
+        <button v-if="hidden > 0" type="button" class="q-more" @click="showMoreRows">Show {{ Math.min(PAGE, hidden) }} more<span v-if="hidden > PAGE" class="faint"> · {{ hidden }} left</span></button>
+      </div>
+    </section>
+
   </div>
 
-  <UiDialog v-model:open="bulkOpen" wide :title="bulkMode === 'critic' ? `Accept ${counted(bulkShown.length, 'candidate')} the AI critic keeps?` : `Accept ${counted(bulkShown.length, 'verified candidate')}?`" @submit="acceptAll">
-    <p v-if="bulkMode === 'critic'" class="notice info">
-      <UiIcon name="review" :size="16" />
-      <span>The AI critic read each of these against its source and said keep. That is advice: accepting is your decision.
-        {{ counted(verifiedLeft.length - bulkShown.length, 'other verified candidate') }} {{ verifiedLeft.length - bulkShown.length === 1 ? 'stays' : 'stay' }} in the queue.</span>
-    </p>
-    <p>Each one becomes canon with your name on it in the audit log. Every quote below appears word for word in its source.
-      <template v-if="bulkBlocked"> {{ counted(bulkBlocked, 'blocked candidate') }} (quote not found) {{ bulkBlocked === 1 ? 'stays' : 'stay' }} in the queue.</template>
-      Read the list first; anything you’re unsure of, close this and decide it on its own.</p>
+  <UiDialog v-model:open="bulkOpen" wide class="bulk-dialog" :title="`Accept ${counted(bulkSel.length, 'candidate')} into canon?`" @submit="acceptAll">
+    <p class="bulk-lead">{{ bulkSel.length === 1 ? 'This candidate becomes' : `These ${bulkSel.length} candidates become` }} canon, recorded under your name.</p>
+    <p>Each quote was found word for word in its source.</p>
+    <p>From: {{ scopeText }}</p>
+    <p v-if="bulkStays" class="small faint">{{ bulkStays }}</p>
     <div v-if="bulkChanged.length" class="notice warn" role="alert">
       <UiIcon name="conflicts" :size="16" />
       <span><b>Nothing was accepted.</b> {{ counted(bulkChanged.length, 'candidate') }} changed since you opened the list (its source, version or name mapping), so {{ bulkChanged.length === 1 ? 'it was' : 'they were' }} taken out — review {{ bulkChanged.length === 1 ? 'it' : 'them' }} on {{ bulkChanged.length === 1 ? 'its' : 'their' }} own:
@@ -581,24 +910,29 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       <UiIcon name="merge" :size="16" />
       <span>{{ bulkMapped === 1 ? '1 name will be linked to an existing page' : `${bulkMapped} names will be linked to existing pages` }} (merged earlier); marked below. The statement and quote stay as written.</span>
     </p>
-    <ol class="bulk-list">
+    <p class="small muted">Untick a candidate to leave it waiting.</p>
+    <ol class="bulk-list" @keydown="bulkKey">
       <li v-for="f in bulkShown" :key="f.id">
-        <span class="statement">{{ f.statement }}</span>
-        <span class="small muted">
-          <UiBadge tone="good" dot>Quote verified</UiBadge>
-          {{ cite(f) }}
-          <UiBadge v-if="citeEv(f) && citeEv(f).latest_version > citeEv(f).document_version" tone="warn">Stale: source now v{{ citeEv(f).latest_version }}</UiBadge>
-        </span>
-        <span v-if="bulkMode === 'critic' && f.critic" class="small muted">AI critic: {{ f.critic.explanation }}</span>
-        <span v-for="i in f.identity" :key="i.role" class="small mapping">
-          <UiIcon name="merge" :size="14" /> Saved with {{ i.role }} <b>{{ i.from }} → {{ i.to }}</b>
-        </span>
+        <label class="bulk-row">
+          <input type="checkbox" :checked="!bulkOff.has(f.id)" @change="bulkOff.has(f.id) ? bulkOff.delete(f.id) : bulkOff.add(f.id)">
+          <span class="bulk-body">
+            <span class="statement">{{ f.statement }}</span>
+            <span class="small muted bulk-meta">
+              <UiBadge tone="good" dot>Quote verified</UiBadge>
+              {{ cite(f) }}
+              <UiBadge v-if="citeEv(f) && citeEv(f).latest_version > citeEv(f).document_version" tone="warn">Stale: source now v{{ citeEv(f).latest_version }}</UiBadge>
+            </span>
+            <span v-for="i in f.identity" :key="i.role" class="small mapping">
+              <UiIcon name="merge" :size="14" /> Saved with {{ i.role }} <b>{{ i.from }} → {{ i.to }}</b>
+            </span>
+          </span>
+        </label>
       </li>
     </ol>
     <p v-if="bulkError" class="notice bad" role="alert">{{ bulkError }}</p>
     <template #actions>
-      <UiButton variant="ghost" @click="bulkOpen = false">Cancel</UiButton>
-      <UiButton variant="primary" type="submit" icon="check" :loading="bulkBusy" :disabled="!bulkShown.length">Accept {{ bulkShown.length }} into canon<UiSendKey /></UiButton>
+      <UiButton class="bulk-cancel" autofocus @click="bulkOpen = false">Cancel</UiButton>
+      <UiButton variant="primary" type="submit" icon="check" :loading="bulkBusy" :disabled="!bulkSel.length">Accept {{ bulkSel.length }} into canon<UiSendKey /></UiButton>
     </template>
   </UiDialog>
 
@@ -607,30 +941,71 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
     <ul class="rejected-list">
       <li v-for="f in rejected" :key="f.id">
         <div class="statement">{{ f.statement }}</div>
-        <div class="small muted"><template v-if="f.decided_by_name">Rejected by {{ f.decided_by_name }}<template v-if="f.decided_via"> via agent “{{ f.decided_via }}”</template> · </template>Reason: {{ f.rationale }}</div>
+        <div v-if="f.auto_rejected" class="small muted">Rejected automatically: {{ f.auto_rejected.reason === 'changed' ? 'changed in' : 'not in' }}
+          <NuxtLink :to="`/documents/${f.auto_rejected.document_id}`">the newer version ({{ f.auto_rejected.title }} · v{{ f.auto_rejected.version }})</NuxtLink><template v-if="srcOf(f)"> · was {{ srcOf(f) }}</template></div>
+        <div v-else class="small muted"><template v-if="f.decided_by_name">Rejected by {{ f.decided_by_name }}<template v-if="f.decided_via"> via agent “{{ f.decided_via }}”</template> · </template>Reason: {{ f.rationale }}</div>
+        <div v-if="editor" class="rejected-actions">
+          <UiButton size="sm" variant="ghost" icon="refresh" :aria-label="`Reopen: ${[f.subject, f.predicate.replaceAll('_', ' '), f.object ?? f.value].filter(Boolean).join(' ')}`" :loading="reopening === f.id" :disabled="!!reopening" @click="reopen(f)">Reopen</UiButton>
+          <span v-if="reopenError[f.id]" class="small bad" role="alert">{{ reopenError[f.id] }}</span>
+        </div>
       </li>
     </ul>
   </details>
 </template>
 
 <style scoped>
+.tl-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; }
+.tl-move { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); }
 .progress { display: grid; gap: 6px; min-width: 200px; }
 .progress-label { display: flex; justify-content: space-between; gap: var(--s-3); font-size: var(--text-sm); }
 .progress-bar { height: 6px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
-.progress-bar span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-2) var(--ease); }
+.progress-bar span { display: block; height: 100%; background: var(--action); transition: width var(--dur-2) var(--ease); }
 
-.last { display: flex; align-items: center; gap: var(--s-2); min-height: 22px; margin: 0 0 var(--s-3); font-size: var(--text-sm); color: var(--muted); }
+/* The confirmation: a toast above the decide bar, centred in the page (the sidebar is 240px wide from 901px). It takes no tap and
+   covers nothing a person must press for the five seconds it stays. */
+.last { position: fixed; z-index: 30; left: calc(240px + (100vw - 240px) / 2); bottom: calc(var(--bottom-nav-h, 0px) + 76px); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-2); width: fit-content; max-width: min(560px, calc(100vw - 280px)); margin: 0; padding: 8px var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--elev-overlay); font-size: var(--text-sm); color: var(--muted); pointer-events: none; }
+.last:empty, .last.gone { display: none; }
 .last-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
+/* One page scroll, nothing scrolls inside the page (c172). Wide screens: the candidate and the source reader run down the left
+   (.main-col), the queue down the right; all of it is in the page's flow, so the page scrolls them. While the candidate fits in the
+   window it is sticky (.pin, set from its measured height), so the queue and the source scroll beside and under it. */
 .split {
   display: grid; gap: var(--s-4); align-items: start;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-areas: "candidate source" "queue source";
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  grid-template-areas: "main queue";
+  /* The page is moved only by our own scrolls (showCard, bringCard), never by the browser's scroll anchoring when a card or the source changes height. */
+  overflow-anchor: none;
 }
-.candidate { grid-area: candidate; display: grid; gap: var(--s-3); outline: none; }
-.candidate:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-.reader-panel { grid-area: source; position: sticky; top: var(--s-5); display: flex; flex-direction: column; max-height: calc(100vh - 2 * var(--s-5)); }
-.queue { grid-area: queue; }
+.split:has(> .ai-notice) { grid-template-areas: "notice notice" "main queue"; }
+/* A flex column, not a grid: the sticky card's room is the whole column (a grid item sticks only inside its own row). */
+.main-col { grid-area: main; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; align-self: stretch; }
+.candidate { display: grid; gap: var(--s-3); align-content: start; min-width: 0; padding-bottom: 0; outline: none; }
+@media (min-width: 1101px) {
+  .candidate.pin { position: sticky; top: var(--s-4); z-index: 6; }
+  /* Opaque page-coloured plates over the gaps above and below the pinned card, so the source and the queue never show through
+     between the card and the window's top or the source's header. */
+  .candidate.pin::before, .candidate.pin::after { content: ''; position: absolute; left: -1px; right: -1px; height: var(--s-4); background: var(--bg); z-index: -1; pointer-events: none; }
+  .candidate.pin::before { bottom: 100%; height: calc(var(--s-4) + 2px); } /* 2px more: the card's top sits on a fractional pixel */
+  .candidate.pin::after { top: 100%; height: calc(var(--s-4) + 1px); } /* the source header sits at the card's rounded-up height: no sliver between */
+}
+.candidate:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The suggested fact reads as the story's own words, a step above the 16px story text of lists. */
+.candidate :deep(.statement) { font-size: 1.0625rem; }
+/* Accept / Edit & accept / Reject: one row at the foot of the window while any of the card is on screen (sticky inside the card, so
+   it rests at the card's foot and never covers what is under the card), above the bottom nav on phones. Under 80px, no scroll. */
+.candidate .decide-bar { position: sticky; bottom: var(--bottom-nav-h, 0px); z-index: 5; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-2) var(--s-5); border-top: 1px solid var(--line); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); background: var(--raised); box-shadow: 0 -8px 12px -10px var(--shadow-pinned); }
+.candidate > p.decision:last-child { padding-bottom: var(--s-4); }
+/* Time and note: always shown beside the other fields on a wide screen; a toggle on narrow ones (below). */
+.optional { display: contents; }
+.more-toggle { display: none; }
+.panel.reader-panel { display: flex; flex-direction: column; min-width: 0; overflow: visible; }
+/* A decided row folds away in place: the page must not follow it (scroll anchoring would move the card under a finger). */
+.queue { grid-area: queue; min-width: 0; }
+/* The Bulk accept… menu opens over the list and may reach past a short queue's bottom edge. */
+.panel.queue.flush { overflow: visible; }
+/* The AI notice takes a row only while it renders (:has), so a page without one has no empty row and gap. */
+.split > .ai-notice { grid-area: notice; margin: 0; }
 
 .cand-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .cand-pos { font-weight: 600; font-size: var(--text-sm); }
@@ -639,43 +1014,93 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .notice.reading { margin-bottom: var(--s-4); align-items: center; }
 .notice.refused { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
 .decision { padding-top: var(--s-3); border-top: 1px solid var(--line); }
+/* The statement box is sized to its text (fitText), so it never scrolls inside the card. */
+.decision textarea { overflow: hidden; resize: none; }
 .triple-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 .check { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 36px; font-weight: 400; }
 .check input { width: auto; }
 .keys { margin: 0; }
 
-.source-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); background: var(--surface); }
-.source-title { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--text-sm); }
+/* The source's header row (Show less, Open document) sticks under what is on top while the passage is open; it is in the page's flow. */
+.source-head { position: sticky; top: var(--src-top, var(--s-2)); z-index: 4; display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--surface); }
+/* An opaque page-coloured plate over the gap above the stuck header (under the phone top bar, or the window's top), so the passage
+   never shows through between them; 2px more above for a fractional edge. Its last pixel overlaps the header in the header's own
+   colour: where the header's top falls inside a device pixel (2.625× phones) the two edges never leave a half-covered row. It sits in
+   the gap between the card and the source otherwise. */
+.source-head::before { content: ''; position: absolute; left: -1px; right: -1px; bottom: calc(100% - 1px); height: calc(var(--s-2) + 3px); background: linear-gradient(var(--bg) calc(100% - 1px), var(--surface) 0); z-index: -1; pointer-events: none; }
+.source-title { display: flex; align-items: center; gap: var(--s-2); flex: 1 1 10rem; min-width: 0; font-size: var(--text-sm); }
 .source-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-title .faint { white-space: nowrap; }
-.source-body { flex: 1; min-height: 0; padding: var(--s-3); }
+.source-body { padding: var(--s-3); }
 .loading { margin: 0; }
 
-.queue-list { list-style: none; margin: 0; padding: 0 0 var(--s-2); max-height: 360px; overflow-y: auto; position: relative; }
+.queue-list { list-style: none; margin: 0; padding: 0 0 var(--s-2); position: relative; }
+/* The first rows, then a button for 30 more: the list is as long as the page makes it, never a box of its own. */
+.q-more { display: block; width: 100%; min-height: 44px; padding: 0 var(--s-5); border: 0; border-top: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); text-align: left; cursor: pointer; }
+.q-more:hover { background: var(--sunken); }
+.q-more .faint { font-weight: 400; }
 .queue-item {
-  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: var(--s-2); align-items: center;
-  width: 100%; min-height: 36px; padding: 6px var(--s-5); border: 0; background: none; text-align: left;
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 2px var(--s-2); align-items: start;
+  width: 100%; min-height: 44px; padding: 5px var(--s-5); border: 0; background: none; text-align: left;
   font: inherit; font-size: var(--text-sm); color: var(--muted); cursor: pointer;
 }
+/* Candidates one Create entity proposal sent (c169) sit under its page name. */
+.q-group { display: flex; gap: 6px; align-items: center; margin: var(--s-2) 0 0; padding: 4px var(--s-5); color: var(--ink); border-top: 1px solid var(--line); }
+.q-group svg { flex: none; color: var(--muted); }
+.q-group > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-item:hover { background: var(--sunken); color: var(--ink); }
-.queue-item[aria-current="true"] { background: var(--accent-soft); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
-.q-n { font-family: var(--font-code); font-size: var(--text-xs); text-align: right; }
-.q-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.criticbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--line); }
-.criticbar label { display: flex; align-items: center; gap: 6px; }
-.criticbar input[type=checkbox] { width: auto; }
-.criticbar select { width: auto; max-width: 16rem; }
-.filter-note { margin: 0 0 var(--s-3); }
-.critic { display: grid; gap: 6px; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: inset 3px 0 0 var(--faint); }
-.critic.good { box-shadow: inset 3px 0 0 var(--good); }
-.critic.bad { box-shadow: inset 3px 0 0 var(--bad); }
-.critic.warn { box-shadow: inset 3px 0 0 var(--warn); }
+.queue-item[aria-current="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--action-edge); }
+.q-n { font-family: var(--font-code); font-size: var(--text-xs); text-align: right; padding-top: 3px; }
+.q-text { display: grid; gap: 1px; min-width: 0; }
+/* The statement wraps to two lines (three on a phone), then clamps; it is never cut to one. */
+.q-statement { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.q-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 1.25; font-weight: 400; }
+.q-badges { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 6px; padding-top: 1px; }
+
+/* Header, the two button rows, the filters (folded) and the list: one column, top to bottom, the same on every screen. */
+.q-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--s-3); padding: var(--s-3) var(--s-5) var(--s-2); border-bottom: 1px solid var(--line); }
+.q-head h2 { margin: 0; font-size: 1.0625rem; }
+.q-count { margin-left: auto; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.q-clear { font-size: var(--text-sm); }
+.q-tools { display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-5) var(--s-2); border-bottom: 1px solid var(--line); }
+.q-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--s-2); }
+.q-row > :only-child { grid-column: 1 / -1; }
+.q-row .btn { width: 100%; min-height: 36px; white-space: normal; text-align: center; padding-inline: var(--s-3); }
+.q-top { position: relative; }
+.q-filters { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); background: var(--surface); }
+.q-legend { margin: 0; font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
+.q-field { gap: 4px; min-width: 0; }
+.q-field select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+@media (min-width: 721px) { .q-field select { min-height: 32px; padding-block: 4px; } }
+.q-lang, .q-note, .q-viewonly { margin: 0; }
+.q-sort { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; font-weight: 400; line-height: 1.25; }
+.q-sort input { width: auto; flex: none; }
+.q-viewonly { display: flex; align-items: center; gap: 6px; }
+/* Over the list: under the button row, as wide as the panel's content, above the rows and the pinned cards. */
+.q-bulk-menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0; display: grid; gap: var(--s-2); padding: var(--s-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--elev-overlay); }
+.bulk-choice { display: grid; gap: 2px; width: 100%; padding: 10px var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.bulk-choice:hover { border-color: var(--ink); }
+.bulk-title { font-size: var(--text-base); font-weight: 600; overflow-wrap: anywhere; }
+.bulk-sub { font-size: var(--text-sm); color: var(--muted); }
+.bulk-scope { margin: 0; padding: 0 var(--s-1); overflow-wrap: anywhere; }
+.bulk-close { justify-self: end; min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
+.bulk-close:hover { border-color: var(--ink); }
+@media (max-width: 720px) { .bulk-close { min-height: 44px; } }
+/* The AI critic writes in the margin, like the landing's notes: a 3px rule in its verdict's colour (a keep stays neutral), no box. An opinion about an
+   earlier form of the candidate is pencil and dashed: it no longer counts. */
+.critic { display: grid; gap: 6px; padding: 2px 0 2px var(--s-3); border-left: 3px solid var(--faint); }
+.critic.bad { border-left-color: var(--bad); }
+.critic.warn { border-left-color: var(--warn); }
+.critic.old { border-left: 3px dashed var(--pencil); }
 .critic-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .critic-head svg { color: var(--faint); }
 .critic-why, .critic p { margin: 0; }
+.critic-why { color: var(--ink); }
 .critic-edit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .critic-none { margin: 0; }
-.linklike { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.linklike:hover { text-decoration-color: currentColor; }
+.linklike:disabled { color: var(--faint); cursor: default; text-decoration-style: dashed; }
 .q-critic { font-size: var(--text-xs); }
 .q-conf { font-size: var(--text-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
 .q-conf.low { color: var(--warn); font-weight: 600; }
@@ -685,30 +1110,69 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .q-leave-to { opacity: 0; max-height: 0; }
 @media (prefers-reduced-motion: reduce) { .q-leave-active { transition: none; } }
 
-.bulk-list { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: var(--r-md); max-height: min(50vh, 420px); overflow-y: auto; color: var(--ink); }
-.bulk-list li { display: grid; gap: 4px; padding: var(--s-2) var(--s-3); }
+.bulk-list { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--ink); }
 .bulk-list li + li { border-top: 1px solid var(--line); }
-.bulk-list .statement { font-size: var(--text-base); }
-.bulk-list .small { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.bulk-list .mapping { color: var(--ink); }
+.bulk-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--s-3); align-items: start; min-height: 44px; padding: var(--s-2) var(--s-3); color: inherit; font-size: var(--text-base); font-weight: 400; cursor: pointer; }
+.bulk-row input { width: 18px; height: 18px; margin: 3px 0 0; }
+.bulk-body { display: grid; gap: 4px; min-width: 0; }
+.bulk-body .small { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bulk-body .mapping { color: var(--ink); }
+.bulk-lead { color: var(--ink); font-weight: 600; }
+.bulk-dialog :deep(.ui-dialog-actions .btn) { min-height: 44px; }
+/* The sheet's body is the one scroller while the dialog is open: the page behind it stays put at its ends. */
+.bulk-dialog :deep(.ui-dialog-body) { overscroll-behavior: contain; }
 
 .rejected { margin-top: var(--s-5); }
-.rejected summary { cursor: pointer; display: flex; gap: var(--s-2); align-items: baseline; flex-wrap: wrap; }
+.rejected summary { cursor: pointer; display: flex; gap: var(--s-2); align-items: baseline; flex-wrap: wrap; min-height: 32px; }
 .rejected-list { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: var(--s-3); }
-.rejected-list .statement { text-decoration: line-through; text-decoration-color: var(--faint); color: var(--muted); }
+.rejected-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: 4px; }
+.rejected-list .statement { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 70%, transparent); color: var(--muted); }
 
+/* Narrow screens (tablet, foldable, phone): one column, the card first, then the queue, then the source reader. Nothing is pinned
+   but the decide bar at the foot of the window; the card does not scroll inside itself. */
 @media (max-width: 1100px) {
-  .split { grid-template-columns: minmax(0, 1fr); grid-template-areas: "candidate" "source" "queue"; }
-  .reader-panel { position: static; max-height: none; }
-  .source-body { max-height: 45vh; }
+  .split { display: flex; flex-direction: column; align-items: stretch; }
+  /* The main column's two panels join the split's column: card, source, then the queue. */
+  .main-col { display: contents; }
+  .split > .ai-notice { order: -1; }
+  .split-empty { order: -1; }
+  .candidate { flex: none; order: 0; }
+  .panel.reader-panel { order: 1; }
+  .queue { order: 2; }
+  /* Time and note sit behind a toggle here: the form stays short beside the bar. */
+  .optional { display: grid; gap: var(--s-3); }
+  .more-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: 600; text-align: left; cursor: pointer; }
+  .more-toggle .faint { font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .more-toggle .chev { flex: none; transition: transform var(--dur-1) var(--ease); }
+  .optional.open .more-toggle .chev { transform: rotate(180deg); }
+  .optional:not(.open) > :not(.more-toggle) { display: none; }
+}
+@media (max-width: 900px) { .source-head { top: var(--src-top, calc(52px + var(--s-2))); } .last { left: 50%; max-width: calc(100vw - 2 * var(--s-4)); } }
+/* Phones: the AI notice sits under the candidate so a decision button stays on the first screen. */
+@media (max-width: 640px) {
+  .page-head { padding-bottom: var(--s-4); }
+  .split > .ai-notice { order: 0; }
 }
 @media (max-width: 720px) {
-  .source-head { flex-wrap: nowrap; }
-  .source-title { flex: 1; }
-  .source-head .row { flex: none; }
   .triple-fields { grid-template-columns: 1fr; }
-  .queue-item { padding: 8px var(--s-4); min-height: 42px; }
-  .criticbar { padding: var(--s-2) var(--s-4); }
+  .time-fields { grid-template-columns: 1fr 1fr; }
+  .time-fields .check { grid-column: 1 / -1; min-height: 28px; }
+  /* The three buttons share one row, so more of the quote shows above them. */
+  .decide-bar.row { flex-wrap: nowrap; gap: 6px; }
+  .candidate .decide-bar { margin-inline: calc(-1 * var(--s-4)); padding-inline: var(--s-4); }
+  .decide-bar .row { flex-wrap: nowrap; gap: 6px; }
+  .decide-bar :deep(.btn) { flex: 1 1 auto; justify-content: center; padding-inline: 8px; white-space: nowrap; }
+  .queue-item { grid-template-columns: 28px minmax(0, 1fr); padding: 10px var(--s-4); min-height: 48px; }
+  .q-statement { -webkit-line-clamp: 3; line-clamp: 3; }
+  .q-badges { grid-column: 2; justify-content: flex-start; }
+  .q-head, .q-tools, .q-filters { padding-inline: var(--s-4); }
+  .q-row .btn { min-height: 44px; }
+  .q-sort { min-height: 44px; }
+  .q-bulk-menu { left: calc(-1 * var(--s-2)); right: calc(-1 * var(--s-2)); }
+  /* The sheet starts clear of the app's top bar instead of cutting through it; Cancel and Accept are both full 44px buttons, 12px apart. */
+  .bulk-dialog.ui-dialog { max-height: calc(100dvh - 64px); }
+  .bulk-dialog :deep(.ui-dialog-sheet) { max-height: calc(100dvh - 64px - 1px); }
+  .bulk-dialog :deep(.ui-dialog-actions) { gap: var(--s-3); }
   .progress { min-width: 0; width: 100%; }
 }
 /* Shortcuts are a desktop affordance; touch users get the same buttons without the key hints. */

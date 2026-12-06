@@ -1,0 +1,51 @@
+{
+  "_note": "Landing direction 1 (editorial). Generated 2026-11-24 through OmniRoute images; sources kept outside public/, shipped as greyscale WebP under public/preview/landing-1/. `size` is what was requested; `returned` is what the gateway gave back (it ignored the portrait size for the frontispiece). Shipped: greyscale, WebP q72 (sharp), at `shipped_widths`. The map prompt was shortened after three gateway timeouts.",
+  "model": "codex/gpt-image-2",
+  "assets": {
+    "frontispiece": {
+      "size": "1024x1536",
+      "prompt": "Copperplate engraving of a lighthouse on a rocky headland, waves breaking on the rocks below, gulls, a small cottage beside the tower, fine crosshatching, black ink on plain white paper, nineteenth-century book frontispiece. No text, no lettering, no border, no frame.",
+      "returned": "1536x1024",
+      "shipped_widths": [
+        600,
+        1000
+      ]
+    },
+    "desk": {
+      "size": "1536x1024",
+      "prompt": "Pen-and-ink etching of a writer's desk seen at an angle from above: stacked manuscript pages, index cards pinned to a board and joined by thread, an inkwell and dip pen, a magnifying glass, an open notebook. Fine crosshatching, black ink on plain white paper. No text, no lettering, pages blank or with wavy lines only.",
+      "returned": "1536x1024",
+      "shipped_widths": [
+        640,
+        960
+      ]
+    },
+    "map": {
+      "size": "1536x1024",
+      "prompt": "Engraved antique map of an invented island chain: hills, a forest, dotted sea routes. Black ink on plain white paper. No text, no labels.",
+      "returned": "1536x1024",
+      "shipped_widths": [
+        640,
+        960
+      ]
+    },
+    "bell": {
+      "size": "1024x1024",
+      "prompt": "Wood engraving of a large bell hanging in a stone arch in a narrow mountain pass, snowy peaks behind, a winding road below, fine line hatching, black ink on plain white paper, book vignette. No text, no lettering.",
+      "returned": "1536x1024",
+      "shipped_widths": [
+        560,
+        900
+      ]
+    },
+    "tailpiece": {
+      "size": "1536x1024",
+      "prompt": "Small engraved book tailpiece vignette, centred on plain white paper: a closed book, a dip pen and a sprig of laurel, fine black ink line hatching. No text, no lettering, no border.",
+      "returned": "1774x887",
+      "shipped_widths": [
+        480,
+        800
+      ]
+    }
+  }
+}

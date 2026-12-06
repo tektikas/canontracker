@@ -72,8 +72,12 @@ export function bibleBook(b: Bible): Book {
     c.sections.push(section('rules-body', '', { facts: b.rules.map(n => bookFact(c, n)) }))
   }
   if (b.timeline.length) {
-    const c = chapter('timeline', 'Timeline', 'Timed canon in story order. Day 1 starts at 00:00. Sources are in the chapters above, under the fact number.')
+    const c = chapter('timeline', 'Timeline', `Timed canon in story order. ${b.time_note ?? calendarTimelineNote()} Sources are in the chapters above, under the fact number.`)
     c.sections.push(section('timeline-body', '', { facts: b.timeline.map(n => bookFact(c, n, false)) }))
+  }
+  if (b.timelines?.length) {
+    const c = chapter('timelines', 'Timelines', TIMELINES_INTRO)
+    for (const [i, t] of b.timelines.entries()) c.sections.push(section(`timeline-branch-${i}`, t.name, { paras: [{ text: branchLine(t), kind: 'small' }], facts: t.facts.map(n => bookFact(c, n)) }))
   }
   if (on.has('conflicts')) {
     const c = chapter('conflicts', 'Open conflicts (not canon)', b.conflicts.length ? 'Flagged as possible clashes in canon. Nobody has judged them yet; they are questions for the team, not canon.' : 'No open conflicts in this scope.')

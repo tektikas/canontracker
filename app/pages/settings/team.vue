@@ -5,6 +5,8 @@ const { data: team, refresh } = await useFetch('/api/team')
 const ROLES: Role[] = ['owner', 'admin', 'editor', 'viewer']
 const isOwner = computed(() => team.value?.role === 'owner')
 const owners = computed(() => team.value?.members.filter(m => m.role === 'owner').length ?? 0)
+// The plan's seat limit (server/utils/billing.ts): members plus open links.
+const seatsFull = computed(() => { const s = team.value?.seats; return !!s && s.members + s.invited >= s.limit })
 
 // Invite form
 const invite = reactive({ role: 'editor' as Role, days: 7 })
@@ -99,7 +101,12 @@ const inDays = (iso: string) => {
 <template>
   <div v-if="team" class="stack" style="gap: var(--s-5)">
     <UiPanel v-if="team.can_manage" title="Invite people" description="Create a link for each person you want to add. They pick a password and land in this studio with the role you choose.">
-      <form class="invite-form" @submit.prevent="createInvite">
+      <div v-if="seatsFull" class="notice info seat-note" role="status">
+        <span v-if="team.seats.plan !== 'team'">Upgrade to Team to invite members. The {{ PLAN_LABEL[team.seats.plan] }} plan {{ team.seats.limit === 1 ? 'is for one person' : `has ${team.seats.limit} seats` }}.</span>
+        <span v-else>All {{ team.seats.limit }} seats on your {{ PLAN_LABEL[team.seats.plan] }} plan are taken or reserved by an open invite. Revoke an open link or remove a member to invite someone else.</span>
+        <UiButton v-if="team.seats.plan !== 'team'" size="sm" to="/settings/plan">See plans</UiButton>
+      </div>
+      <form v-else class="invite-form" @submit.prevent="createInvite">
         <UiField label="Role">
           <select v-model="invite.role">
             <option v-for="r in inviteRoles" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
@@ -114,7 +121,7 @@ const inDays = (iso: string) => {
         </UiField>
         <UiButton type="submit" variant="primary" icon="link" :loading="inviteBusy">Create invite link</UiButton>
       </form>
-      <p class="small muted role-hint">{{ ROLE_LABEL[invite.role] }}: {{ ROLE_HELP[invite.role] }}</p>
+      <p v-if="!seatsFull" class="small muted role-hint">{{ ROLE_LABEL[invite.role] }}: {{ ROLE_HELP[invite.role] }}</p>
       <p v-if="inviteError" class="notice bad" role="alert">{{ inviteError }}</p>
 
       <div v-if="created" class="created" role="status">
@@ -173,7 +180,7 @@ const inDays = (iso: string) => {
       <ul v-else class="invites">
         <li v-for="i in team.invites" :key="i.id">
           <div class="invite-meta">
-            <div><UiBadge>{{ ROLE_LABEL[i.role as Role] }}</UiBadge> <span class="small muted">created by {{ i.created_by_name }} · expires {{ inDays(i.expires_at) }}</span></div>
+            <div><UiBadge>{{ ROLE_LABEL[i.role as Role] }}</UiBadge> <span class="small muted">created {{ dateTime(i.created_at) }} by {{ i.created_by_name }} · expires {{ inDays(i.expires_at) }}</span></div>
             <div v-if="rowError[i.id]" class="field-error" role="alert">{{ rowError[i.id] }}</div>
           </div>
           <div class="row">
@@ -213,7 +220,7 @@ const inDays = (iso: string) => {
 .who { min-width: 0; }
 .name { font-weight: 500; display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
 .email { overflow-wrap: anywhere; }
-.avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: var(--text-xs); font-weight: 700; }
+.avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--sunken); color: var(--ink); border: 1px solid var(--line); font-size: var(--text-xs); font-weight: 700; }
 td { vertical-align: middle; }
 .role-select { width: auto; min-width: 116px; }
 .role-static { display: inline-flex; gap: var(--s-2); align-items: center; }
@@ -242,4 +249,7 @@ td { vertical-align: middle; }
   .members td:first-child { grid-column: 1 / -1; }
   .role-select { min-width: 140px; }
 }
+.seat-note { align-items: center; }
+.seat-note span { flex: 1; min-width: 0; }
+@media (max-width: 720px) { .seat-note { flex-wrap: wrap; } .seat-note .btn { flex: 1 1 100%; } }
 </style>

@@ -34,12 +34,13 @@ const backdrop = (e: MouseEvent) => { if (e.target === dlg.value) dlg.value?.clo
 
 <style scoped>
 .ui-dialog {
-  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0;
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); color: var(--ink); box-shadow: var(--elev-overlay);
 }
 .ui-dialog.wide { width: min(720px, calc(100vw - 32px)); }
 .ui-dialog::backdrop { background: var(--scrim); }
-.ui-dialog-sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+/* The sheet fits inside the dialog's border (1px each side), so the dialog itself never scrolls: only the body does. */
+.ui-dialog-sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 48px - 2px); }
 .ui-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-4) var(--s-5) 0; }
 .ui-dialog-head h2 { margin: 0; font-size: var(--text-lg); }
 .ui-dialog-head .icon-btn { color: var(--muted); margin-right: calc(-1 * var(--s-2)); }
@@ -47,8 +48,9 @@ const backdrop = (e: MouseEvent) => { if (e.target === dlg.value) dlg.value?.clo
 .ui-dialog-body :deep(p) { margin: 0; }
 .ui-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); padding: var(--s-3) var(--s-5) var(--s-4); border-top: 1px solid var(--line); }
 @media (max-width: 720px) {
-  .ui-dialog, .ui-dialog.wide { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; }
-  .ui-dialog-sheet { max-height: calc(100dvh - 24px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  /* The sheet and the dialog share one height, so the footer stays on screen and only the body scrolls. */
+  .ui-dialog, .ui-dialog.wide { width: 100vw; max-width: 100vw; max-height: calc(100dvh - 24px); overflow: hidden; margin: auto 0 0; border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; }
+  .ui-dialog-sheet { max-height: calc(100dvh - 24px - 1px); padding-bottom: env(safe-area-inset-bottom, 0px); } /* 1px: the top border */
   .ui-dialog-head { padding: var(--s-4) var(--s-4) 0; }
   .ui-dialog-body { padding: var(--s-3) var(--s-4) var(--s-4); }
   .ui-dialog-actions { padding: var(--s-3) var(--s-4) var(--s-4); flex-direction: column-reverse; }

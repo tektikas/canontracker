@@ -4,7 +4,7 @@ const route = useRoute()
 const token = String(route.params.token)
 const me = useMe()
 const { data: invite, error: loadError } = await useFetch(`/api/invites/${token}`, { key: `invite-${token}` })
-useHead({ title: () => (invite.value ? `Join ${invite.value.studio_name} · CanonTracker` : 'Invite · CanonTracker') })
+useHead({ title: () => (invite.value ? `Join ${invite.value.studio_name} · CanonTracker` : 'Invite · CanonTracker'), meta: [{ name: 'robots', content: 'noindex' }, { name: 'referrer', content: 'no-referrer' }] })
 const busy = ref(false)
 const error = ref('')
 const expires = computed(() => invite.value && shortDate(invite.value.expires_at))
@@ -27,28 +27,24 @@ const open = () => join() // already a member: accept only switches into the stu
 <template>
   <div class="invite">
     <div v-if="loadError || !invite" class="stack">
-      <h1>This invite link doesn’t work</h1>
-      <p class="muted">It may have been mistyped or copied only in part. Ask the person who sent it for a new link.</p>
+      <AuthHead art="team" title="This invite link doesn’t work">It may have been mistyped or copied only in part. Ask the person who sent it for a new link.</AuthHead>
       <UiButton :to="me?.user ? '/' : '/login'" variant="primary">{{ me?.user ? 'Go to CanonTracker' : 'Log in' }}</UiButton>
     </div>
 
     <div v-else-if="invite.member" class="stack">
-      <h1>You’re already in {{ invite.studio_name }}</h1>
-      <p class="muted">Your account is already a member of this studio, so there’s nothing to accept.</p>
+      <AuthHead art="team" :title="`You’re already in ${invite.studio_name}`">Your account is already a member of this studio, so there’s nothing to accept.</AuthHead>
       <p v-if="error" class="notice bad" role="alert">{{ error }}</p>
       <UiButton variant="primary" :loading="busy" @click="open">Open {{ invite.studio_name }}</UiButton>
     </div>
 
     <div v-else-if="invite.status !== 'valid'" class="stack">
-      <h1>This invite has {{ invite.status === 'used' ? 'already been used' : invite.status === 'expired' ? 'expired' : 'been revoked' }}</h1>
-      <p class="muted">Invite links work once and only until they expire. Ask {{ invite.created_by_name }} at {{ invite.studio_name }} to send you a new one.</p>
+      <AuthHead art="team" :title="`This invite has ${invite.status === 'used' ? 'already been used' : invite.status === 'expired' ? 'expired' : 'been revoked'}`">Invite links work once and only until they expire. Ask {{ invite.created_by_name }} at {{ invite.studio_name }} to send you a new one.</AuthHead>
       <UiButton :to="me?.user ? '/' : '/login'">{{ me?.user ? 'Go to CanonTracker' : 'Log in' }}</UiButton>
     </div>
 
     <div v-else class="stack">
       <span class="kicker">Invitation</span>
-      <h1>Join {{ invite.studio_name }}</h1>
-      <p class="muted">{{ invite.created_by_name }} invited you to join {{ invite.studio_name }} on CanonTracker, where the team keeps its story canon.</p>
+      <AuthHead art="team" :title="`Join ${invite.studio_name}`">{{ invite.created_by_name }} invited you to join {{ invite.studio_name }} on CanonTracker, where the team keeps its story canon.</AuthHead>
 
       <div class="panel role-card">
         <div class="spread">
@@ -74,12 +70,12 @@ const open = () => join() // already a member: accept only switches into the stu
 
 <style scoped>
 .invite .stack { gap: var(--s-4); }
-.invite h1 { margin: 0; }
 .invite p { margin: 0; }
 .invite .btn { width: 100%; }
 .kicker { font-size: var(--text-xs); font-weight: 600; color: var(--accent); }
 .role-card { display: grid; gap: var(--s-2); }
 .role-help { color: var(--ink); }
 .center { text-align: center; }
-.link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.link-btn:hover { text-decoration-color: currentColor; }
 </style>

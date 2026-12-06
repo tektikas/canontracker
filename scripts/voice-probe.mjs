@@ -17,6 +17,13 @@ import { join } from 'node:path'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body, admin = true) => METRICS_ADMIN && admin
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 const SAMPLE = readFileSync(new URL('../public/samples/harl-crier-take.wav', import.meta.url))
 const FIXTURE = JSON.parse(readFileSync(new URL('../server/assets/ashbell-pass/recordings.json', import.meta.url), 'utf8'))[0]
 
@@ -56,9 +63,9 @@ const chunkedUpload = (c, mb) => new Promise((resolve, reject) => {
   pump()
 })
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label} (${JSON.stringify(actual).slice(0, 90)})`) }
-async function account(name) {
+async function account(name, admin = false) {
   const c = client()
-  assert.equal((await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@voice.test`, password: 'correct horse' } })).status, 200)
+  assert.equal((await enter(c, { name, email: `${name.toLowerCase()}-${run}@voice.test`, password: 'correct horse' }, admin)).status, 200)
   return c
 }
 const audioForm = (name, data, fields = {}) => {
@@ -94,7 +101,7 @@ const LONG_FLAC = silence('long.flac', ['-c:a', 'flac'])
 const LONG_WEBM = silence('long.webm', ['-c:a', 'libopus', '-live', '1', '-f', 'webm'])
 rmSync(tmp, { recursive: true, force: true })
 
-const a = await account('Ada')
+const a = await account('Ada', true)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Voice Studio' } })).data
 await a('/api/projects', { method: 'POST', body: { name: 'Ashbell', studio_id: studio.id } })
 check('Ashbell Pass loads', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)

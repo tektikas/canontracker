@@ -40,5 +40,11 @@ export function acceptCandidate(fact: Fact, decision: 'accept' | 'correct_and_ac
     ...(identity.length && { identity: identity.map(i => ({ role: i.role, from: i.from, to: i.to, merge_audit_id: i.audit_id })) }),
     ...extra,
   })
+  // A fact from a newer version that clashes with canon still citing an older version of that document: a conflict candidate now.
+  conflictsWithOlderVersions(fact.id)
+  // A candidate a review re-run counted as contradicting canon (server/utils/rerun-review.ts): its conflicts open now, no scan needed.
+  conflictsCountedByRerun(fact.id)
+  // A candidate from Create entity (entity-proposals.ts): the first one accepted puts the proposal's type and aliases on its page.
+  fileProposedPage(fact, after)
   return after
 }

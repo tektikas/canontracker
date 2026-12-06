@@ -22,8 +22,8 @@ const on = computed(() => clip.playing.value === key.value)
   display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
   background: var(--raised); color: var(--accent); font: 500 var(--text-xs) var(--font-ui); font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
 }
-.clip:hover, .clip:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
-.clip.on { border-color: var(--accent); background: var(--accent); color: var(--raised); }
+.clip:hover, .clip:focus-visible { border-color: var(--action-edge); background: var(--accent-soft); }
+.clip.on { border-color: var(--action-edge); background: var(--action); color: var(--action-ink); }
 .clip svg { fill: currentColor; }
 @media (max-width: 720px) { .clip { min-height: 36px; padding: 0 8px; } }
 </style>

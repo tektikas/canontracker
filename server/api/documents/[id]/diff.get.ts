@@ -14,47 +14,7 @@ export default defineEventHandler((event) => {
 
   // Pair each run of removed passages with the added run right after it: those are edits, the rest are pure removals/additions.
   type Row = { op: 'same' | 'changed' | 'removed' | 'added', from?: PassageRow, to?: PassageRow, words?: ReturnType<typeof diffWords> }
-  const rows: Row[] = []
-  const ops = diffSeq(a, b, p => p.text)
-  for (let k = 0; k < ops.length;) {
-    const o = ops[k]!
-    if (o.op === 'same') {
-      rows.push({ op: 'same', from: a[o.a], to: b[o.b] })
-      k++
-      continue
-    }
-    const dels: PassageRow[] = []
-    const ins: PassageRow[] = []
-    for (; k < ops.length && ops[k]!.op !== 'same'; k++) {
-      const x = ops[k]!
-      if (x.op === 'del') dels.push(a[x.a]!)
-      else if (x.op === 'ins') ins.push(b[x.b]!)
-    }
-    // Pair each removed passage with the most similar added one (half its text or more the same), in order: an edit.
-    // What stays unpaired was removed or added outright.
-    const used = new Set<number>()
-    let next = 0
-    for (const d of dels) {
-      let best = -1
-      let bestScore = 0.4999
-      for (let j = next; j < ins.length; j++) {
-        const sc = similarity(d.text, ins[j]!.text)
-        if (sc > bestScore) [best, bestScore] = [j, sc]
-      }
-      if (best < 0) {
-        rows.push({ op: 'removed', from: d })
-        continue
-      }
-      for (; next < best; next++) {
-        rows.push({ op: 'added', to: ins[next] })
-        used.add(next)
-      }
-      used.add(best)
-      next = best + 1
-      rows.push({ op: 'changed', from: d, to: ins[best], words: diffWords(d.text, ins[best]!.text) })
-    }
-    for (let j = 0; j < ins.length; j++) if (!used.has(j)) rows.push({ op: 'added', to: ins[j] })
-  }
+  const rows: Row[] = pairPassages(a, b).map(r => (r.op === 'changed' ? { ...r, words: diffWords(r.from!.text, r.to!.text) } : r))
 
   // Canon citing the older version or any version before it, by passage of the older version. A citation of an earlier
   // version is placed where its quote stands in the older version (exactly once, matched as re-check matches); one whose quote

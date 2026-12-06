@@ -29,7 +29,7 @@ onMounted(async () => {
       <span class="small muted hint">Choose “Save as PDF” as the printer.</span>
       <UiButton variant="primary" icon="canon" :disabled="!bible" @click="print">Save as PDF</UiButton>
     </div>
-    <main class="doc" :class="{ book: !!book }">
+    <main class="doc paper-light" :class="{ book: !!book }">
       <BookView v-if="book" :book="book" />
       <BibleView v-else-if="bible" :bible="bible as Bible" />
       <UiEmptyState v-else title="This export can’t be built" icon="conflicts">{{ (error?.data as { message?: string } | undefined)?.message ?? 'Go back and check what goes in.' }}</UiEmptyState>
@@ -42,17 +42,17 @@ onMounted(async () => {
 .toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--line); background: var(--surface); }
 .back :deep(svg) { transform: scaleX(-1); }
 .hint { margin-left: auto; }
-.doc { max-width: 940px; margin: var(--s-6) auto; padding: var(--s-7) 40px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.doc { max-width: 940px; margin: var(--s-6) auto; padding: var(--s-7) 40px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-panel); }
 @media (max-width: 720px) {
   .toolbar { padding: var(--s-2) var(--s-4); }
   .hint { display: none; }
   .toolbar :deep(.btn.primary) { margin-left: auto; }
-  .doc { margin: 0; padding: var(--s-5) var(--s-4); border: 0; border-radius: 0; }
+  .doc { margin: 0; padding: var(--s-5) var(--s-4); border: 0; border-radius: 0; box-shadow: none; }
 }
 @media print {
   .no-print { display: none !important; }
   .print-page { background: none; min-height: 0; }
-  .doc { max-width: none; margin: 0; padding: 0; border: 0; background: none; }
+  .doc { max-width: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 }
 </style>
 

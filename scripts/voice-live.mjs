@@ -22,7 +22,10 @@ async function call(path, { method = 'GET', body, form } = {}) {
 }
 const mmss = ms => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 
-await call('/api/auth/signup', { method: 'POST', body: { name: 'Live', email: `voice-live-${run}@probe.test`, password: 'correct horse' } })
+// /api/model-calls (read below) is site-admin only: set METRICS_ADMIN_EMAIL to a site admin's account (its id in NUXT_SITE_ADMINS on the server) to log in as it.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+if (METRICS_ADMIN) await call('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: process.env.METRICS_ADMIN_PASSWORD ?? 'correct horse battery staple' } })
+else await call('/api/auth/signup', { method: 'POST', body: { name: 'Live', email: `voice-live-${run}@probe.test`, password: 'correct horse' } })
 const studio = (await call('/api/studios', { method: 'POST', body: { name: 'Voice Live' } })).data
 await call('/api/projects', { method: 'POST', body: { name: 'Voice live run', studio_id: studio.id } })
 const NAMES = [['Harl', 'character'], ['Captain Rourke', 'character'], ['Pell', 'character'], ['Ysolde', 'character'], ['Corin', 'character'], ['Mother Brisk', 'character'],

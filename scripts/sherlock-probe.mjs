@@ -4,7 +4,7 @@
 // Throwaway account, its own project. Follows the gold plan in server/assets/sherlock-holmes/gold.json against the recorded
 // Muse extraction (candidates.json): load (31 documents, folders, kinds, tags, medium prose), accept every verified candidate,
 // scan (exactly W1, no false alarm), add the authored facts with Add fact (N1, L1 appear; M1 waits for a merge), merge Watson's
-// wife into Mary (M1), check every conflict's two quotes are verbatim in their documents, MCP sb_check_facts, the export, Ask
+// wife into Mary (M1), check every conflict's two quotes are verbatim in their documents, MCP ct_check_facts, the export, Ask
 // "unknown" and the gold-set evaluation. Expectations come from gold.json and manifest.json.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,6 +16,13 @@ import { candidateFingerprint } from '../shared/utils/review.ts'
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body) => METRICS_ADMIN
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 const asset = f => JSON.parse(readFileSync(new URL(`../server/assets/sherlock-holmes/${f}`, import.meta.url), 'utf8'))
 const gold = asset('gold.json')
 const manifest = asset('manifest.json')
@@ -38,7 +45,7 @@ const check = (label, actual, expected) => { assert.deepEqual(actual, expected, 
 const sorted = a => [...a].sort()
 const step = n => console.log(`\n-- step ${n}`)
 const a = client()
-check('sign up', (await a('/api/auth/signup', { method: 'POST', body: { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' } })).status, 200)
+check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Baker Street Studio' } })).data
 check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'Sherlock Holmes (sample)', studio_id: studio.id } })).status, 200)
 
@@ -207,12 +214,12 @@ for (const g of [...gold.conflicts, ...gold.after_merge].filter(x => x.quotes)) 
 }
 console.log('ok  gold.json quotes are on the lines it names')
 
-// 7. MCP sb_check_facts: a proposed answer is checked against canon; a more precise answer ("left shoulder") is not a second one.
+// 7. MCP ct_check_facts: a proposed answer is checked against canon; a more precise answer ("left shoulder") is not a second one.
 step(7)
 const tok = (await a('/api/agent-tokens', { method: 'POST', body: { name: 'Probe' } })).data
 const mcp = new Client({ name: 'sherlock-probe', version: '1.0.0' })
 await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tok.secret}` } } }))
-const checkFacts = async facts => JSON.parse((await mcp.callTool({ name: 'sb_check_facts', arguments: { facts } })).content[0].text)
+const checkFacts = async facts => JSON.parse((await mcp.callTool({ name: 'ct_check_facts', arguments: { facts } })).content[0].text)
 const knee = await checkFacts([{ kind: 'character', subject: 'Watson', predicate: 'wound_location_is', object: 'knee', statement: 'Watson was shot in the knee.' }])
 check('knee: clashes with the shoulder and the leg', sorted(knee.would_raise.filter(h => h.rule === RULE).map(h => h.right.statement ?? h.left.statement)),
   sorted(["Watson's wound is on his shoulder.", "Watson's wound is in his leg."]))
@@ -300,8 +307,8 @@ const full = (await a('/api/agent-tokens', { method: 'POST', body: { name: 'Prob
 const mcp2 = new Client({ name: 'sherlock-probe-full', version: '1.0.0' })
 await mcp2.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${full.secret}` } } }))
 const mcpId = await proposeKnee('Watson was shot in the knee (agent).')
-const r12 = await mcp2.callTool({ name: 'sb_review', arguments: { action: 'edit_accept', fact_id: mcpId, corrected: { value: 'left arm' }, rationale: 'Holmes reads the left arm.' } })
-check('MCP sb_review edit_accept is refused: a person decides', [r12.isError ?? false, JSON.parse(r12.content[0].text).error?.code], [true, 'FORBIDDEN'])
+const r12 = await mcp2.callTool({ name: 'ct_review', arguments: { action: 'edit_accept', fact_id: mcpId, corrected: { value: 'left arm' }, rationale: 'Holmes reads the left arm.' } })
+check('MCP ct_review edit_accept is refused: a person decides', [r12.isError ?? false, JSON.parse(r12.content[0].text).error?.code], [true, 'FORBIDDEN'])
 await mcp2.close()
 // A person edits the answer and accepts it in Review instead.
 check('Review form: edit the second candidate knee → left arm', (await a(`/api/facts/${mcpId}/review`, { method: 'POST', body: { decision: 'correct_and_accept', corrected: { value: 'left arm' }, rationale: 'Holmes reads the left arm.' } })).status, 200)

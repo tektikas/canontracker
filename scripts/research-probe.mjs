@@ -43,7 +43,7 @@ check('overlong period refused', (await a(`/api/projects/${project.id}`, { metho
 // 2. Mock mode without a recording: an honest message, no note, nothing invented.
 const offline = await a('/api/research', { method: 'POST', body: { question: 'Could a human survive a week on Europa’s surface?' } })
 check('unrecorded question answers 200', offline.status, 200)
-check('…says research needs the live model', /live AI model/.test(offline.data.text), true)
+check('…says research needs the live model', /needs the live AI/.test(offline.data.text), true)
 check('…stores no note', (await a('/api/research')).data.length, 0)
 check('empty question refused', (await a('/api/research', { method: 'POST', body: { question: '  ' } })).status, 400)
 check('history must be a list', (await a('/api/research', { method: 'POST', body: { question: 'x', history: 'no' } })).status, 400)
@@ -59,9 +59,11 @@ const QUESTION = 'How far does Europa orbit from Jupiter, and what is the one-wa
 const ans = await a('/api/research', { method: 'POST', body: { question: QUESTION } })
 check('answer kind', ans.data.kind, 'answer')
 check('one note id', ans.data.noteIds.length, 1)
+check('the answer\'s text has no fixed English label (no "Sources:", no verdict word)', /Sources:|No sources\.|^(Established|Plausible but speculative|Unknown|Contradicts)/.test(ans.data.text), false)
 const noteId = ans.data.noteIds[0]
 let note = (await a(`/api/research/${noteId}`)).data
 check('note question', note.question, QUESTION)
+check('the answer\'s text is the note\'s answer', ans.data.text, note.answer)
 check('verdict is one of the four', ['established', 'speculative', 'contradicts', 'unknown'].includes(note.verdict), true)
 check('labelled recorded', note.recorded, 1)
 const delay = note.calculations.find(c => c.name === 'light_delay')
@@ -85,7 +87,12 @@ check('no unsafe link stored', unsafeNote.sources.map(s => s.url), [])
 check('…not even in the stored JSON', JSON.stringify(unsafeNote).includes('javascript:') || JSON.stringify(unsafeNote).includes('u:p@'), false)
 check('…claims left without a source read model knowledge', unsafeNote.claims.map(c => c.basis), ['model', 'model'])
 check('model said established; shown as speculative', unsafeNote.verdict, 'speculative')
-check('…and says why', unsafeNote.why.startsWith('Sources not verified: 2 of 2 claims have no verified source or calculation'), true)
+// The settlement is a structured field the UI words; why stays the AI's own text (in the project's language), no English
+// sentence is prepended to it, and the answer's text is the AI's answer only (verdict and counts are fields, not prose).
+check('…and says why, as a field', unsafeNote.settled, { weak: 2, claims: 2 })
+check('…why is the AI\'s own text, nothing prepended', unsafeNote.why, 'The model said so.')
+check('…the answer\'s text is the AI\'s answer only', unsafe.text, unsafeNote.answer)
+check('…verdict, settlement and counts come as fields', [unsafe.verdict, unsafe.why, unsafe.settled, unsafe.tally], ['speculative', 'The model said so.', { weak: 2, claims: 2 }, { verified: 0, unverified: 0, not_checked: 0, model_claims: 2 }])
 
 // 5. Promote → pending candidate only, citing a read-only basis document; never canon by itself.
 const pendingBefore = (await a('/api/facts?status=pending')).data.length

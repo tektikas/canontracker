@@ -6,6 +6,8 @@ declare module '#auth-utils' {
   interface UserSession {
     projectId?: string | null
     loggedInAt?: string
+    // When the cookie was last dated from now (ms; server/utils/session.ts renewSession).
+    renewedAt?: number
   }
 }
 

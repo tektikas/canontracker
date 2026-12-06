@@ -6,8 +6,8 @@
 //     node scripts/sample-record.mjs <set> [--only <file,file…>] [--concurrency 4]
 // SB_EFFORT sets the extraction's reasoning effort (NUXT_EXTRACT_REASONING_EFFORT; empty = low).
 // Like a sample load, which files the set's entities.json pages before importing, every call gets those pages as the names the
-// project already uses (the knownNames() lines: "Title = other name = …"). A live load would also list names that earlier
-// documents' candidates added; the recording lists only the preloaded pages.
+// project already uses (the knownNames() lines: "Title = other name = …"). A live load lists those plus names from accepted
+// canon (never pending candidates, c170); right after a load there is no canon, so the recording lists only the preloaded pages.
 // Writes only when every document's call succeeded (a failed one is retried once). Prints calls, candidates, drops and time.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as storyTime from '../shared/utils/story-time.ts'
@@ -26,8 +26,8 @@ const names = [...pages].sort((a, b) => a.name.toLowerCase().localeCompare(b.nam
 const calls = []
 Object.assign(globalThis, storyTime, {
   useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId, metaApiKey: key, modelMode: 'meta', extractReasoningEffort: process.env.SB_EFFORT ?? '' }),
-  useDb: () => ({ prepare: () => ({ run: (...a) => calls.push({ target: a[5], status: a[8], ms: a[9], summary: a[10], error: a[11] }) }) }),
-  pid: () => 'record', newId: p => `${p}_${calls.length}`, now: () => new Date().toISOString(),
+  useDb: () => ({ prepare: () => ({ all: () => [], get: () => undefined, run: (...a) => calls.push({ target: a[5], status: a[8], ms: a[9], summary: a[10], error: a[11] }) }) }),
+  pid: () => 'record', newId: p => `${p}_${calls.length}`, now: () => new Date().toISOString(), projectCalendar: () => ({ kind: 'days' }), // samples stay on story days
   createError: o => Object.assign(new Error(o.message), o),
   $fetch: async (url, o = {}) => {
     const res = await fetch(url, { method: o.method ?? 'GET', headers: { 'content-type': 'application/json', ...o.headers }, body: o.body && JSON.stringify(o.body), signal: AbortSignal.timeout(o.timeout ?? 60_000) })

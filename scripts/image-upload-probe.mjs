@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, scryptSync } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -166,25 +166,60 @@ async function live(base) {
   const rss = (pid) => Number(readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1]) / 1024
   const pid = /localhost|127\.0\.0\.1/.test(base) ? pidOf(new URL(base).port) : undefined
   const rssBefore = pid && rss(pid)
-  // Writes the parts with node:http and resolves with the status of the first response. The server answers 413 and
-  // closes while we may still be writing, so EPIPE/ECONNRESET is ignored only once a response has arrived; with no
-  // response the error rejects and the check fails. A function part is a generator of chunks.
+  // Writes the parts over a raw socket (HTTP/1.1 by hand, Connection: close) and resolves with the status of the response.
+  // The server answers 413 and closes while we may still be writing, so a write can fail (EPIPE/ECONNRESET) with the 413
+  // already received. A node socket marks its readable side errored on a write error and then drops what it reads (push()
+  // returns false, reading stops): node:http lost the 413 that way in 2 of 2 gate runs, on master too. So the bytes are taken
+  // where the socket hands them over (push, called for every chunk read and with null at the end), before any stream
+  // state; a write error only stops the writing (the socket is not destroyed, so reading goes on until the server's end or
+  // reset). A connection that ends without a status line, or 30 s without one, rejects, and the check fails.
+  // A function part is a generator of chunks; with transfer-encoding: chunked the body is framed as chunks.
   const send = (path, parts, headers) => new Promise((resolve, reject) => {
-    let status
-    const req = request(`${base}${path}`, { method: 'POST', headers: { cookie: a.cookie(), ...headers } }, (res) => {
-      status = res.statusCode; res.resume(); resolve(status); req.destroy()
-    })
-    req.on('error', (e) => { if (status === undefined) reject(e) })
-    const it = (function* () { for (const p of parts) typeof p === 'function' ? yield* p() : yield p })()
+    const url = new URL(base)
+    const sock = connect({ host: url.hostname, port: Number(url.port || 80) })
+    const destroy = sock.destroy
+    const isChunked = headers['transfer-encoding'] === 'chunked'
+    let got = Buffer.alloc(0), settled = false, writeError
+    const statusOf = () => { const m = /^HTTP\/1\.[01] (\d{3}) /.exec(got.toString('latin1')); return m ? Number(m[1]) : undefined }
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      destroy.call(sock)
+      const status = statusOf()
+      if (status !== undefined) return resolve(status)
+      const code = error?.code ?? writeError?.code ?? 'NO_RESPONSE'
+      reject(Object.assign(new Error(`no HTTP response (${code}${writeError ? `, write: ${writeError.code}` : ''})`), { code }))
+    }
+    const timer = setTimeout(() => finish(Object.assign(new Error('no response in 30 s'), { code: 'TIMEOUT' })), 30_000)
+    sock.push = (chunk) => {
+      if (chunk === null) { finish(); return false }
+      got = Buffer.concat([got, chunk])
+      if (statusOf() !== undefined) finish()
+      return true
+    }
+    sock.destroy = function (err) {
+      if (err?.syscall === 'write' && !settled) writeError ??= err // stop writing, keep reading
+      else finish(err)
+      return this
+    }
+    sock.on('error', () => {}) // every error goes through destroy above
+    sock.on('close', () => finish())
+    const head = [`POST ${path} HTTP/1.1`, `host: ${url.host}`, 'connection: close', `cookie: ${a.cookie()}`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`)]
+    const it = (function* () {
+      yield Buffer.from(`${head.join('\r\n')}\r\n\r\n`)
+      for (const p of parts) for (const b of typeof p === 'function' ? p() : [p]) yield isChunked ? Buffer.concat([Buffer.from(`${b.length.toString(16)}\r\n`), b, Buffer.from('\r\n')]) : b
+      if (isChunked) yield Buffer.from('0\r\n\r\n')
+    })()
     const pump = () => {
       for (;;) {
-        if (status !== undefined || req.destroyed) return
+        if (settled || writeError) return
         const { value, done } = it.next()
-        if (done) return req.end()
-        if (!req.write(value)) return req.once('drain', pump)
+        if (done) return
+        if (!sock.write(value)) return sock.once('drain', pump)
       }
     }
-    pump()
+    sock.once('connect', pump)
   })
   const bnd = `----probe${run}`
   // Streamed with no Content-Length (chunked).
@@ -351,7 +386,7 @@ async function migrate(port) {
     check('failed upgrade: database still v12, no stray portrait copies', [version(), readdirSync(portraits).sort()], [12, ['ent_leya', 'ent_mira', 'img_gen']])
     chmodSync(portraits, 0o755)
     const h = await fetch(`${base}/api/health`)
-    check('fixed: the next request upgrades without a restart; health reports the file’s version', [h.status, (await h.json()).schema, version()], [200, 16, 16])
+    check('fixed: the next request upgrades without a restart; health reports the file’s version', [h.status, (await h.json()).schema, version()], [200, 17, 17])
     const c = client(base)
     check('log in to the upgraded database', (await c('/api/auth/login', { method: 'POST', body: { email: `mig-${run}@probe.test`, password: 'correct horse' } })).status, 200)
     const leya = (await c('/api/entities/ent_leya')).data
@@ -361,7 +396,7 @@ async function migrate(port) {
     check('history row has its own copy of the bytes', (await c(`/api/images/${leya.portrait_image.id}`, { raw: true })).bytes.equals(leyaPng), true)
     const mira = (await c('/api/images?target_type=entity&target_id=ent_mira')).data.images
     check('generated portrait untouched, no duplicate row', mira.map(i => [i.id, i.source, i.applied]), [['img_gen', 'generated', true]])
-    check('schema is now 16', (await c('/api/health')).data.schema, 16)
+    check('schema is now 17', (await c('/api/health')).data.schema, 17)
     console.log('migration probe: all checks passed')
   } finally {
     try { chmodSync(join(data, 'portraits', 'prj_m'), 0o755) } catch {}

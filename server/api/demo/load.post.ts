@@ -67,7 +67,13 @@ export async function loadSample(set: SampleSet) {
     const manifest = await assets.getItem<Manifest>(`${set}:manifest.json`)
     const entities = await assets.getItem<SampleEntity[]>(`${set}:entities.json`)
     // Every sample sets its medium: its manifest's, else game (Broken Tide, Lantern Row), whatever the project was made as.
-    tx(() => sampleMedium(manifest?.medium ?? 'game'))
+    // The samples are English: their language too, whatever the project had (the reset removed everything written in it).
+    // Their story times are numbered days (D1, D2 …): the calendar goes back to story days.
+    tx(() => {
+      sampleMedium(manifest?.medium ?? 'game')
+      sampleLanguage()
+      sampleCalendar()
+    })
     const shelf = manifest ? organise(manifest, entities ?? []) : null
     const texts: [string, string][] = []
     for (const filename of files) {
@@ -106,6 +112,22 @@ export async function loadSample(set: SampleSet) {
   }
 }
 
+function sampleLanguage() {
+  const db = useDb()
+  const p = db.prepare('select language, language_source from projects where id = ?').get(pid()) as { language: string | null, language_source: string | null }
+  if (p.language === 'en' && p.language_source === 'sample') return
+  db.prepare(`update projects set language = 'en', language_source = 'sample' where id = ?`).run(pid())
+  audit('project.language_set', 'project', pid(), { language: 'en', source: 'sample', was: p.language })
+}
+function sampleCalendar() {
+  const db = useDb()
+  // Samples never get the AI's calendar suggestion (calendar-suggest.ts), and one offered before the reset goes with its text.
+  db.prepare(`update projects set calendar_suggest = 'sample', calendar_suggestion = null where id = ?`).run(pid())
+  const p = db.prepare('select calendar from projects where id = ?').get(pid()) as { calendar: string | null }
+  if (p.calendar == null) return
+  db.prepare('update projects set calendar = null where id = ?').run(pid())
+  audit('project.calendar_set', 'project', pid(), { calendar: { kind: 'days' }, was: readCalendar(p.calendar), source: 'sample' })
+}
 function sampleMedium(medium: string) {
   const db = useDb()
   const p = db.prepare('select medium from projects where id = ?').get(pid()) as { medium: string }

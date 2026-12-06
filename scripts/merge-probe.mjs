@@ -8,6 +8,13 @@ import assert from 'node:assert/strict'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body, admin = true) => METRICS_ADMIN && admin
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 
 function client() {
   let cookie = ''
@@ -26,7 +33,7 @@ const check = (label, actual, expected) => { assert.equal(actual, expected, labe
 const names = f => [f.subject, f.object]
 
 const a = client()
-assert.equal((await a('/api/auth/signup', { method: 'POST', body: { name: 'Mo', email: `mo-${run}@probe.test`, password: 'correct horse' } })).status, 200)
+assert.equal((await enter(a, { name: 'Mo', email: `mo-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Merge Studio' } })).data
 const project = (await a('/api/projects', { method: 'POST', body: { name: 'Merge Probe', studio_id: studio.id } })).data
 check('demo loads', (await a('/api/demo/load', { method: 'POST' })).status, 200)
@@ -122,7 +129,7 @@ check('rescan raises nothing about Lighthouse', reopened.length, 0)
 const lhFact = atLighthouse[0]
 await a('/api/qa', { method: 'POST', body: { question: 'Where is Arin at the lighthouse?' } })
 const answerCall = (await a('/api/model-calls')).data.find(c => c.purpose === 'answer')
-check('answer prompt version bumped', answerCall.prompt_version, 'answer-v2')
+check('answer prompt version bumped', answerCall.prompt_version, 'answer-v5')
 check('answer prompt includes the re-pointed fact', answerCall.input_refs.includes(lhFact.id), true)
 const lhLines = answerCall.input.split('\n[')[answerCall.input.split('\n[').findIndex(l => l.includes(`${lhFact.id}]`))]
 check('answer prompt keeps the statement as written', lhLines.includes(lhFact.statement), true)
@@ -131,7 +138,7 @@ check('answer prompt explains the merge', answerCall.input.includes('"Lighthouse
 const seenCalls = new Set((await a('/api/model-calls')).data.map(c => c.id))
 await a('/api/conflicts/scan', { method: 'POST' })
 const ruleCalls = (await a('/api/model-calls')).data.filter(c => !seenCalls.has(c.id) && c.purpose === 'rule_check')
-check('rule-check prompt version bumped', ruleCalls.every(c => c.prompt_version === 'rule-check-v3'), true)
+check('rule-check prompt version bumped', ruleCalls.every(c => c.prompt_version === 'rule-check-v4'), true)
 check('rule-check prompts were recorded', ruleCalls.length > 0, true)
 const ruleWithLh = ruleCalls.filter(c => c.input.includes(`[${lhFact.id}]`))
 check('every rule-check prompt with the re-pointed fact explains the merge', ruleWithLh.every(c => c.input.includes('"Lighthouse" is "Causeway"') && !/(subject|object): Lighthouse\b/.test(c.input)), true)

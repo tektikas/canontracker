@@ -1,0 +1,53 @@
+{
+  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations",
+  "page": "/preview/landing (writer-focused landing, between directions 1 and 4)",
+  "model": "codex/gpt-image-2",
+  "note": "Covers carry no lettering: titles are HTML text over the art. Optimised with ffmpeg libwebp (ImageMagick isn't installed on the build machine).",
+  "assets": {
+    "story-world": {
+      "size": "1536x1024",
+      "prompt": "Warm painted illustration, gouache and oil texture: an open hardback book on a sunlit wooden desk, its pages rising into a small living landscape: a lighthouse on a rocky island with sea spray on the left, a mountain pass with a bronze bell tower in the middle, green hills and a distant emerald city on the right. Golden afternoon light, rich saturated colour, peach and teal. No people, no text, no letters, no logos."
+    },
+    "cover-broken-tide": {
+      "size": "1024x1536",
+      "prompt": "Painted book cover art, gouache and oil, full colour: a lone stone lighthouse on a small rocky island at dusk, a long wet causeway crossing a stormy teal sea toward it, a small harbor bell on a post in the foreground. Warm amber light against a coral and teal sky. Calm empty sky in the top third. No people, no text, no letters, no logos."
+    },
+    "cover-ashbell-pass": {
+      "size": "1024x1536",
+      "prompt": "Painted book cover art, gouache and oil, full colour: a grey stone mountain town climbing a steep pass, a tall bell tower holding a great dark bronze bell, warm lamps along a winding street, grey ash drifting like snow, a narrow bridge over a misty gorge. Amber dusk and slate blue shadows. Calm sky in the top third. No people, no text, no letters, no logos."
+    },
+    "cover-sherlock-holmes": {
+      "size": "1024x1536",
+      "prompt": "Painted Victorian novel cover art, gouache and oil, full colour: a foggy gaslit London street at night, a horse-drawn hansom cab, wet cobbles reflecting warm gas lamps, a brass magnifying glass and a briar pipe on a windowsill in the foreground. Deep green and amber. Calm foggy sky in the top third. No people, no faces, no text, no letters, no numbers, no logos."
+    },
+    "cover-oz": {
+      "size": "1024x1536",
+      "prompt": "Painted storybook cover art, gouache, full colour: a winding yellow brick road through a field of red poppies toward a glittering emerald-green city on the horizon, a pair of silver shoes resting on the road. Bright warm sky. Calm sky in the top third. No people, no text, no letters, no logos."
+    },
+    "cover-alice": {
+      "size": "1024x1536",
+      "prompt": "Painted storybook cover art, gouache, full colour: a deep rabbit hole under the roots of a great tree, a gold pocket watch with two hands and plain tick marks, no numerals, a teapot and teacups tumbling into it, a small glass bottle and a tiny golden key, pink and teal flowers, soft afternoon light. Calm top third. No people, no text, no letters, no numbers, no playing cards, no logos.",
+      "note": "Regenerated in attempt 2: the first take had a blank watch face."
+    },
+    "genre-fantasy": {
+      "size": "1024x1536",
+      "prompt": "Painted epic fantasy book cover art, gouache and oil, full colour: a castle on a high cliff above a sea of clouds at sunset, the silhouette of a dragon circling far away, banners of warm red. Rich coral, gold and violet sky. Calm sky in the top third. No people, no text, no letters, no logos."
+    },
+    "genre-space": {
+      "size": "1024x1536",
+      "prompt": "Painted space opera cover art, gouache and oil, full colour: a long elegant starship passing a ringed planet, a coral and violet nebula, a small moon lit warm gold. Calm space in the top third. No people, no text, no letters, no numbers, no logos."
+    },
+    "genre-crime": {
+      "size": "1024x1536",
+      "prompt": "Painted crime series cover art, gouache and oil, full colour: a rain-soaked city street at night seen from above, warm neon reflections on wet asphalt, one lit apartment window, a yellow taxi waiting. Teal and amber. Calm dark sky in the top third. No people, no text, no letters, no numbers, no signs, no logos."
+    },
+    "genre-game": {
+      "size": "1024x1536",
+      "prompt": "Painted fantasy game world cover art, gouache and oil, full colour: a map table seen from above with a painted island map, carved wooden tokens, a small brass compass and dice, warm lantern light spilling over it, a window to a misty mountain valley. Amber and teal. Calm top third. No people, no text, no letters, no numbers, no logos."
+    },
+    "writers-desk": {
+      "size": "1536x1024",
+      "prompt": "Warm painted illustration, gouache and oil: a writer's desk by an open window at golden hour, manuscript pages, a mug of tea; outside, a coastline with a lighthouse. Peach and teal. No people, no text, no letters, no logos."
+    }
+  }
+}

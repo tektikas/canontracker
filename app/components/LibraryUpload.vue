@@ -8,11 +8,14 @@
 // A whole book in one file comes back split into chapters (server: importManuscript): one row for the book ("Dracula.txt →
 // 27 chapters in the folder Dracula", "12 of 27 read") with each chapter's status folded under it. "Keep as one document"
 // (useKeepWhole, a checkbox in the Library header and in this panel) sends keep_whole=1 instead.
+// Each batch of text files first asks their role (server/utils/document-role.ts): Canon source (the default: the AI reads it
+// and proposes candidates) or Reference (research material: searchable, read by Research, never sent to Review). The choice
+// applies to new documents; a new version keeps its document's role. Audio is always a canon source.
 const props = defineProps<{ folder?: { id: string, label: string } | null }>()
 const emit = defineEmits<{ uploaded: [] }>()
 const keepWhole = useKeepWhole()
 
-type Result = { status: string, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
+type Result = { status: string, role?: DocumentRole, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
 // A split book: its folder, counts and one result per chapter (front matter included).
 type BookResult = Result & { book?: string, chapters?: number, added?: number, versions?: number, unchanged?: number, failed?: number, dropped?: string[], parts?: Result[] }
 interface Item {
@@ -37,8 +40,27 @@ const input = ref<HTMLInputElement>()
 const pick = () => input.value?.click()
 defineExpose({ pick })
 
-async function add(files: File[]) {
+// The role dialog: held files wait here until the person picks a role (or cancels, which drops them).
+const askRole = ref(false)
+const batchRole = ref<DocumentRole>('canon')
+const held = shallowRef<File[] | null>(null)
+const heldText = computed(() => (held.value ?? []).filter(f => !AUDIO_UPLOAD.test(f.name)).length)
+const heldAudio = computed(() => (held.value ?? []).length - heldText.value)
+watch(askRole, (open) => { if (!open) held.value = null })
+function add(files: File[]) {
   if (!files.length) return
+  if (!files.some(f => !AUDIO_UPLOAD.test(f.name) && !uploadProblem(f))) return start(files, 'canon')
+  held.value = files
+  batchRole.value = 'canon'
+  askRole.value = true
+}
+function confirmRole() {
+  const files = held.value
+  held.value = null
+  askRole.value = false
+  if (files) start(files, batchRole.value)
+}
+async function start(files: File[], role: DocumentRole) {
   const fresh: Item[] = files.map((f) => {
     const problem = uploadProblem(f)
     return { key: ++seq, name: f.name, size: f.size, audio: AUDIO_UPLOAD.test(f.name), state: problem ? 'error' : 'queued', error: problem ?? undefined }
@@ -46,16 +68,16 @@ async function add(files: File[]) {
   // Newest batch on top; finished rows from earlier batches stay until cleared.
   items.value = [...fresh, ...items.value]
   const folderId = props.folder?.id ?? null
-  pending.push(...fresh.map((it, i) => [it, files[i]!, folderId] as const).filter(([it]) => it.state === 'queued'))
+  pending.push(...fresh.map((it, i) => [it, files[i]!, folderId, role] as const).filter(([it]) => it.state === 'queued'))
   if (!draining) await drain()
 }
-const pending: (readonly [Item, File, string | null])[] = []
+const pending: (readonly [Item, File, string | null, DocumentRole])[] = []
 let draining = false
 async function drain() {
   draining = true
   let any = false
   while (pending.length) {
-    const [shown, file, folderId] = pending.shift()!
+    const [shown, file, folderId, role] = pending.shift()!
     const it = items.value.find(i => i.key === shown.key)
     if (!it) continue
     it.state = 'uploading'
@@ -65,6 +87,7 @@ async function drain() {
     if (folderId) form.append('folder_id', folderId)
     form.append('background', '1')
     if (keepWhole.value) form.append('keep_whole', '1')
+    if (!it.audio) form.append('role', role)
     try {
       const r = (await $fetch<{ results: BookResult[] }>(it.audio ? '/api/recordings' : '/api/documents', { method: 'POST', body: form })).results[0]!
       it.result = r
@@ -160,6 +183,25 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
     </div>
   </Teleport>
 
+  <UiDialog v-model:open="askRole" :title="`Add ${heldText === 1 && !heldAudio ? (held?.[0]?.name ?? '1 file') : counted((held ?? []).length, 'file')}`" @submit="confirmRole">
+    <fieldset class="role-pick" data-test="upload-role">
+      <legend class="small">How should CanonTracker use {{ heldText === 1 ? 'it' : 'them' }}?</legend>
+      <label class="role-opt" :class="{ on: batchRole === 'canon' }">
+        <input v-model="batchRole" type="radio" name="upload-role" value="canon">
+        <span><b>Canon source</b><span class="small muted">The AI reads it and proposes facts for Review.</span></span>
+      </label>
+      <label class="role-opt" :class="{ on: batchRole === 'reference' }">
+        <input v-model="batchRole" type="radio" name="upload-role" value="reference">
+        <span><b>Reference</b><span class="small muted">Research material: searchable and read by Research, never sent to Review.</span></span>
+      </label>
+    </fieldset>
+    <p class="small faint">A new version keeps its document’s role. You can change it later in the Library.<template v-if="heldAudio"> Audio is always a canon source.</template></p>
+    <template #actions>
+      <UiButton variant="ghost" @click="askRole = false">Cancel</UiButton>
+      <UiButton type="submit" variant="primary" icon="upload" autofocus>Upload<UiSendKey /></UiButton>
+    </template>
+  </UiDialog>
+
   <UiPanel v-if="items.length" class="uploads" flush>
     <header class="up-head">
       <div>
@@ -189,7 +231,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
             <template v-else-if="i.state === 'uploading'">{{ i.audio ? 'Transcribing the audio…' : 'Uploading…' }}</template>
             <span v-else-if="i.state === 'error'" class="bad-text">{{ i.error }}</span>
             <template v-else-if="i.result?.status === 'split'">
-              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b>
+              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b><template v-if="i.result.parts?.some(p => p.role === 'reference')"> · as reference, not sent to Review</template>
               <template v-if="(i.result.parts?.length ?? 0) > (i.result.chapters ?? 0)"> (and the front matter)</template>
               <template v-if="i.result.versions"> · {{ counted(i.result.versions, 'new version') }}</template>
               <template v-if="i.result.unchanged"> · {{ i.result.unchanged }} unchanged</template>
@@ -205,7 +247,8 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
               <template v-if="i.result.same_name_in"> · a separate document: the {{ i.name }} {{ i.result.same_name_in.folder ? `in ${i.result.same_name_in.folder}` : 'in the Library root' }} is unchanged</template>
               <template v-if="i.result.duration_ms != null"> · {{ clockMs(i.result.duration_ms) }} transcribed</template>
               · {{ counted(i.result.passages ?? 0, i.result.duration_ms != null ? 'timed passage' : 'passage') }}
-              <template v-if="!i.result.extraction">· {{ counted(i.result.candidates ?? 0, 'candidate') }}{{ i.result.candidates ? ' sent to Review' : '' }}<template v-if="i.result.skipped"> ({{ i.result.skipped }} already in the project)</template></template>
+              <template v-if="i.result.role === 'reference'">· Reference: searchable, not sent to Review</template>
+              <template v-else-if="!i.result.extraction">· {{ counted(i.result.candidates ?? 0, 'candidate') }}{{ i.result.candidates ? ' sent to Review' : '' }}<template v-if="i.result.skipped"> ({{ i.result.skipped }} already in the project)</template></template>
               <template v-if="i.result.word_notes"> · {{ counted(i.result.word_notes, 'Word comment') }} added as {{ i.result.word_notes === 1 ? 'a note' : 'notes' }}</template>
               <template v-if="i.result.evidence_moved"> · {{ counted(i.result.evidence_moved, 'pending candidate') }} now {{ i.result.evidence_moved === 1 ? 'cites' : 'cite' }} v{{ i.result.version }}</template>
               <template v-if="i.result.stale_facts">
@@ -234,12 +277,12 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
 
 <style scoped>
 .drop-overlay { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: var(--s-4); background: color-mix(in srgb, var(--canvas) 72%, transparent); pointer-events: none; }
-.drop-card { display: grid; justify-items: center; gap: var(--s-2); max-width: 420px; padding: var(--s-6) var(--s-5); border: 2px dashed var(--accent); border-radius: var(--r-lg); background: var(--raised); color: var(--muted); text-align: center; box-shadow: var(--elev-overlay); }
+.drop-card { display: grid; justify-items: center; gap: var(--s-2); max-width: 420px; padding: var(--s-6) var(--s-5); border: 2px dashed var(--action-edge); border-radius: var(--r-lg); background: var(--raised); color: var(--muted); text-align: center; box-shadow: var(--elev-overlay); }
 .drop-card svg { color: var(--accent); }
 .drop-card b { color: var(--ink); font-size: var(--text-md); }
 .up-head { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); }
 .up-head:last-child { border-bottom: 0; }
-.up-head h2 { margin: 0; font-size: var(--text-md); }
+.up-head h2 { margin: 0; font: 600 1.0625rem/1.3 var(--font-heading); }
 .up-head p { margin: 2px 0 0; }
 .up-note { margin: 0; padding: 10px var(--s-5); border-bottom: 1px solid var(--line); }
 .up-note:last-child { border-bottom: 0; }
@@ -255,12 +298,18 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
 .up-result { margin: 0; color: var(--muted); }
 .bad-text { color: var(--bad); }
 .warn-text { color: var(--warn); }
+.role-pick { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; }
+.role-pick legend { margin-bottom: var(--s-2); color: var(--muted); }
+.role-opt { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--ink); cursor: pointer; }
+.role-opt.on { border-color: var(--action-edge); background: var(--accent-soft); }
+.role-opt input { width: 16px; height: 16px; margin-top: 3px; flex: none; accent-color: var(--action-edge); }
+.role-opt > span { display: grid; gap: 2px; }
 .keep { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
 .parts summary { cursor: pointer; color: var(--muted); }
 .parts ol { margin: 6px 0 0; padding-left: var(--s-5); display: grid; gap: 4px; max-height: 240px; overflow-y: auto; }
 .parts li { display: flex; flex-wrap: wrap; gap: 0 var(--s-2); align-items: baseline; }
 .bar { height: 4px; border-radius: 2px; background: var(--sunken); overflow: hidden; }
-.bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+.bar span { display: block; height: 100%; width: 0; background: var(--action); }
 .bar.uploading span { width: 40%; animation: slide 1.1s var(--ease) infinite; }
 .bar.done span { width: 100%; background: var(--good); }
 .bar.error span { width: 100%; background: var(--bad); }

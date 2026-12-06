@@ -74,6 +74,7 @@ function pick(id: string | null) {
 .drawer-thread { flex: 1; }
 .starter { display: grid; gap: var(--s-2); padding: var(--s-4) 0; }
 .starter p { margin: 0; }
+.starter p:first-child { font-family: var(--font-heading); font-size: var(--text-md); }
 .drawer-enter-active, .drawer-leave-active { transition: transform var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease); }
 .drawer-enter-from, .drawer-leave-to { transform: translateX(24px); opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .drawer-enter-active, .drawer-leave-active { transition: none; } }

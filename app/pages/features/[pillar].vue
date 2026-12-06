@@ -28,12 +28,12 @@ const others = computed(() => PILLARS.filter(x => x.slug !== route.params.pillar
 </template>
 
 <style scoped>
-.sections { max-width: var(--mk-max); margin: 0 auto; padding: 64px var(--mk-pad); display: grid; gap: 96px; border-top: 1px solid var(--line); }
-.more { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-7) var(--mk-pad) 0; border-top: 1px solid var(--line); }
-.more h2 { font-size: var(--text-lg); margin-bottom: var(--s-4); }
+.sections { max-width: var(--mk-max); margin: 0 auto; padding: var(--mk-section) var(--mk-pad); display: grid; gap: clamp(64px, 8vw, 112px); background: var(--mk-rule); }
+.more { max-width: var(--mk-max); margin: 0 auto; padding: var(--mk-section) var(--mk-pad) 0; background: var(--mk-rule); }
+.more h2 { font-size: var(--mk-h3); font-weight: 700; margin-bottom: var(--s-4); }
 .more ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s-3); }
-.more a { display: grid; gap: 4px; height: 100%; padding: var(--s-4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); color: var(--ink); text-decoration: none; }
-.more a:hover { border-color: var(--accent); }
+.more a { display: grid; gap: 4px; align-content: start; height: 100%; padding: var(--s-4); background: var(--raised); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); text-decoration: none; }
+.more a:hover { border-color: var(--action-edge); box-shadow: var(--elev-panel); }
 .more a span { color: var(--muted); font-size: var(--text-sm); line-height: 1.45; }
 @media (max-width: 1100px) { .more ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 720px) {

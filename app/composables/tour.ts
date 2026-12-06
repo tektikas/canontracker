@@ -24,7 +24,22 @@ export function useTour() {
     const v = saved()
     if (v != null && step.value == null) step.value = v
   }
-  return { step, set, saved, resume, start: () => set(0), stop: () => set(null) }
+  // The tour opens by itself at most once per person and project; ending it (Skip tour, Esc, Finish) counts too.
+  // Taking it again on purpose (Home's "Take the tour") ignores this.
+  const seenKey = () => `sb-tour-seen:${me.value?.user?.id}:${me.value?.current?.project.id}`
+  const seen = () => {
+    try {
+      return localStorage.getItem(seenKey()) != null
+    } catch {
+      return false
+    }
+  }
+  const markSeen = () => {
+    try {
+      localStorage.setItem(seenKey(), '1')
+    } catch {}
+  }
+  return { step, set, saved, resume, seen, markSeen, start: () => set(0), stop: () => { markSeen(); set(null) } }
 }
 
 // What the person just did, so the tour can move on by itself: Review sets it after a decision (`did: 'rejected'` with the

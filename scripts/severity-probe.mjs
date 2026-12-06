@@ -2,7 +2,7 @@
 // Builds a schema-13 database (the shape on master, read from git) with conflicts of every rule, starts the built server
 // on it in a temp folder, and checks the in-place v13→14 upgrade: every conflict gets its rule's severity, nothing is lost.
 // Then v14 → 15 (evidence.checked_version, c32) and 15 → 16 (documents lose unique (project_id, sha256), so a reverted draft can be
-// a new version) from a v14 database: rows and severities kept.
+// a new version) and 16 → 17 (the retired AI key columns dropped) from a v14 database: rows and severities kept.
 // An upgrade failure is injected with a trigger on conflicts: the DB must stay v13 and the next request must retry.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -30,7 +30,7 @@ try {
   const schema = old.slice(old.indexOf('const SCHEMA = `') + 16, old.indexOf('`\n\nlet db'))
   assert.ok(new RegExp(`SCHEMA_VERSION = ${from}\\b`).test(old) && !schema.includes('severity'), 'v13 schema found')
   const file = join(data, 'storybible.db')
-  const db = new DatabaseSync(file)
+  const db = new DatabaseSync(file, { timeout: 5000 })
   db.exec(schema)
   db.exec(`pragma user_version = ${from}`)
   const at = '2026-10-30T10:00:00.000Z'
@@ -74,11 +74,11 @@ try {
   check('failed upgrade: health 500, and again on the next request', [(await fetch(`${base}/api/health`)).status, (await fetch(`${base}/api/health`)).status], [500, 500])
   check('failed upgrade: DB still v13, no severity column (rolled back)', [version(), cols().includes('severity')], [13, false]) // for a v12 start, step 13 had already committed
 
-  const fix = new DatabaseSync(file)
+  const fix = new DatabaseSync(file, { timeout: 5000 })
   fix.exec('drop trigger boom')
   fix.close()
   const h = await fetch(`${base}/api/health`)
-  check('fixed: next request upgrades without restart; health reports 16', [h.status, (await h.json()).schema, version()], [200, 16, 16])
+  check('fixed: next request upgrades without restart; health reports 17', [h.status, (await h.json()).schema, version()], [200, 17, 17])
   check('evidence gains checked_version (v15)', peek(d => d.prepare('pragma table_info(evidence)').all().some(c => c.name === 'checked_version')), true)
   const after = peek(d => d.prepare('select * from conflicts order by id').all())
   // decided_token is added in place (c68), always null here; everything else must be unchanged.
@@ -87,7 +87,7 @@ try {
   check('project has severity_defaults, empty', peek(d => d.prepare('select severity_defaults from projects').all().map(r => ({ ...r }))), [{ severity_defaults: '{}' }])
   check('user and project rows kept', peek(d => [d.prepare('select count(*) n from users').get().n, d.prepare('select count(*) n from projects').get().n]), [1, 1])
   await fetch(`${base}/api/health`)
-  check('later boots leave it at 16', version(), 16)
+  check('later boots leave it at 17', version(), 17)
 } finally {
   server?.kill()
   await new Promise(r => setTimeout(r, 300))
@@ -101,8 +101,8 @@ if (mode === 'migrate') {
   console.log('severity migration probe: all checks passed')
 } else await explicit()
 
-// v14 → v15 (c32): evidence gains checked_version, in place; v15 → v16: documents rebuilt without unique (project_id, sha256).
-// Every row and the rest of the schema are kept.
+// v14 → v15 (c32): evidence gains checked_version, in place; v15 → v16: documents rebuilt without unique (project_id, sha256);
+// v16 → v17: the retired AI key columns dropped (none here). Every row and the rest of the schema are kept.
 async function upgrade14() {
   console.log('-- upgrade from v14')
   const dir = mkdtempSync(join(tmpdir(), 'sb-sev-'))
@@ -112,7 +112,7 @@ async function upgrade14() {
   try {
     const old = execFileSync('git', ['show', 'fd7369b:server/utils/db.ts'], { cwd: root, encoding: 'utf8' })
     assert.ok(/SCHEMA_VERSION = 14\b/.test(old), 'v14 schema found')
-    const db = new DatabaseSync(file)
+    const db = new DatabaseSync(file, { timeout: 5000 })
     db.exec(old.slice(old.indexOf('const SCHEMA = `') + 16, old.indexOf('`\n\nlet db')))
     db.exec('pragma user_version = 14; pragma foreign_keys = off')
     db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values ('ev_m', 'f_m', 'doc_m', 'psg_m', 'The lamp burns all night.', 1, 'prj_m')`).run()
@@ -130,7 +130,7 @@ async function upgrade14() {
     const h = await (await fetch(`http://localhost:${port}/api/health`)).json()
     const d = new DatabaseSync(file, { readOnly: true })
     try {
-      check('v14 upgrades in place to 16', [h.schema, d.prepare('pragma user_version').get().user_version], [16, 16])
+      check('v14 upgrades in place to 17', [h.schema, d.prepare('pragma user_version').get().user_version], [17, 17])
       check('documents: row kept, no unique hash, passages still reference documents', [d.prepare('select id, sha256, content from documents').get().id,
         /unique/i.test(d.prepare(`select sql from sqlite_master where name = 'documents'`).get().sql),
         /references documents\(id\)/.test(d.prepare(`select sql from sqlite_master where name = 'passages'`).get().sql)], ['doc_m', false, true])
@@ -171,7 +171,7 @@ async function explicit() {
     await api('/api/projects', 'POST', { name: 'Broken Tide', studio_id: studio.id })
     const pid = (await api('/api/me')).data.current.project.id
     const file = join(dir, '.data/storybible.db')
-    const db = new DatabaseSync(file)
+    const db = new DatabaseSync(file, { timeout: 5000 })
     const at = '2026-10-30T10:00:00.000Z'
     const fact = (id, predicate, object, from, to, extra = {}) => db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence, origin, created_at, project_id)
       values (?, 'event', 'Leya', ?, ?, ?, 'x', ?, ?, 'label', 'exact', 'canon', 1, 'manual', ?, ?)`).run(id, predicate, object, extra.value ?? null, from, to, at, pid)
@@ -183,7 +183,7 @@ async function explicit() {
     db.close()
     const scan = async (defaults) => {
       if (defaults !== undefined) assert.equal((await api(`/api/projects/${pid}`, 'PATCH', { severity_defaults: defaults })).status, 200)
-      const d = new DatabaseSync(file); d.prepare('delete from conflicts').run(); d.close()
+      const d = new DatabaseSync(file, { timeout: 5000 }); d.prepare('delete from conflicts').run(); d.close()
       assert.equal((await api('/api/conflicts/scan', 'POST')).status, 200)
       const rows = (await api('/api/conflicts')).data
       return rows.filter(c => c.rule === 'TRAVEL_TIME_TOO_SHORT').map(c => c.severity)
@@ -192,7 +192,7 @@ async function explicit() {
     check('explicit Hard (same as built-in): always hard', await scan({ TRAVEL_TIME_TOO_SHORT: 'hard' }), ['hard'])
     check('explicit Soft: soft', await scan({ TRAVEL_TIME_TOO_SHORT: 'soft' }), ['soft'])
     // Overrides merge, so clear the earlier travel override first: with only another rule set, travel must keep its built-in default.
-    { const d = new DatabaseSync(file); d.prepare(`update projects set severity_defaults = '{}' where id = ?`).run(pid); d.close() }
+    { const d = new DatabaseSync(file, { timeout: 5000 }); d.prepare(`update projects set severity_defaults = '{}' where id = ?`).run(pid); d.close() }
     check('setting only another rule leaves the travel default (soft) alone', await scan({ EXACT_TIME_LOCATION_OVERLAP: 'soft' }), ['soft'])
     console.log('severity explicit-default probe: all checks passed')
   } finally {

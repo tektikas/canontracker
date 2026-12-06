@@ -149,7 +149,7 @@ export async function runEval() {
     results.push({ key: 'impact_recall', label: `${gold.impact.id} impact recall`, target: allOf(gold.impact.expected_scenes.length), measured: 'not run', num: null, den: null, pass: null, note: 'Rule fact not imported yet.' })
   }
 
-  const calls = db.prepare(`select count(*) n, sum(status = 'failed') failed from model_calls where project_id = ?`).get(pid()) as { n: number, failed: number | null }
+  const calls = db.prepare(`select count(*) n, sum(status = 'failed') failed from model_calls where project_id = ? and detached_at is null`).get(pid()) as { n: number, failed: number | null }
   results.push({ key: 'model_calls', label: 'Model calls recorded (failed)', target: 'info', measured: `${calls.n} (${calls.failed ?? 0} failed)`, num: calls.n, den: null, pass: null })
 
   const run = { id: newId('eval'), dataset: gold.dataset, model_id: dataModelIds(), results, created_at: now() }

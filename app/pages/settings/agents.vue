@@ -57,7 +57,7 @@ async function copy(text: string, key: string) {
   }
 }
 
-const client = ref<'musecode' | 'muse' | 'claude' | 'cursor' | 'other'>('musecode')
+const client = ref<'musecode' | 'muse' | 'claude' | 'cursor' | 'other'>('claude')
 const secret = computed(() => created.value?.secret ?? '<your-token>')
 const museScript = (token: string) => `// Muse Spark + CanonTracker tools. Node 20+, no dependencies.
 // Muse Spark calls function tools on the Meta Model API; this script relays each call to CanonTracker's /mcp endpoint.
@@ -109,47 +109,47 @@ const when = (iso: string | null) => (iso ? dateTime(iso) : '')
 // Grouped as a narrative lead would hand out the work. Read and propose work with any token; edits need full access. No group decides canon.
 const TOOLS: [string, [string, string][]][] = [
   ['Read canon', [
-    ['sb_get_entity', 'Brief on a character, place or item: canon facts with quotes, relationships, timeline, where it appears. Wiki text is marked “not canon”'],
-    ['sb_get_context_pack', 'Approved facts about an entity or topic, with quotes and source ids'],
-    ['sb_search_facts', 'Keyword search over canon'],
-    ['sb_get_fact', 'One fact with every evidence quote'],
-    ['sb_get_timeline', 'Canon in story order, by time window or entity (D-3650, D0, day-only)'],
-    ['sb_ask', 'A question answered from canon, or “unknown”'],
+    ['ct_get_entity', 'Brief on a character, place or item: canon facts with quotes, relationships, timeline, where it appears. Wiki text is marked “not canon”'],
+    ['ct_get_context_pack', 'Approved facts about an entity or topic, with quotes and source ids'],
+    ['ct_search_facts', 'Keyword search over canon'],
+    ['ct_get_fact', 'One fact with every evidence quote'],
+    ['ct_get_timeline', 'Canon in story order, by time window or entity (D-3650, D0, day-only)'],
+    ['ct_ask', 'A question answered from canon, or “unknown”'],
   ]],
   ['Read sources', [
-    ['sb_list_documents', 'Documents by folder, kind or tag, with versions and re-check counts'],
-    ['sb_read_document', 'Source text by line range or passage, any version, in pages'],
-    ['sb_list_entities', 'Wiki pages by type'],
+    ['ct_list_documents', 'Documents by folder, kind or tag, with versions and re-check counts'],
+    ['ct_read_document', 'Source text by line range or passage, any version, in pages'],
+    ['ct_list_entities', 'Wiki pages by type'],
   ]],
   ['Check', [
-    ['sb_check_facts', 'Continuity check: the conflicts new facts would raise against canon. Stores nothing'],
-    ['sb_list_conflicts', 'Possible conflicts to judge'],
-    ['sb_get_impact', 'What a fact or change would touch, up to 2 hops'],
-    ['sb_list_recheck', 'Canon citations to re-check after a new version'],
-    ['sb_list_tasks', 'Open re-review tasks from applied changes'],
+    ['ct_check_facts', 'Continuity check: the conflicts new facts would raise against canon. Stores nothing'],
+    ['ct_list_conflicts', 'Possible conflicts to judge'],
+    ['ct_get_impact', 'What a fact or change would touch, up to 2 hops'],
+    ['ct_list_recheck', 'Canon citations to re-check after a new version'],
+    ['ct_list_tasks', 'Open re-review tasks from applied changes'],
   ]],
   ['Read the rest of the project', [
-    ['sb_search', 'Search canon, pages, documents and notes'],
-    ['sb_review list', 'The review queue, with the AI critic’s advice'],
-    ['sb_document history / diff', 'Versions and what changed between them'],
-    ['sb_note, sb_library, sb_images, sb_draft', 'Notes, folders and tags, images, your drafts (list and read)'],
-    ['sb_conversation, sb_research', 'Team conversations in Ask and research notes'],
-    ['sb_export, sb_share list', 'The story bible as Markdown or JSON; share links'],
-    ['sb_audit, sb_metrics, sb_agent_runs', 'Audit trail, project numbers and measurements, AI activity'],
-    ['sb_project, sb_team', 'Project settings, entity types, members (read only)'],
+    ['ct_search', 'Search canon, pages, documents and notes'],
+    ['ct_review list', 'The review queue, with the AI critic’s advice'],
+    ['ct_document history / diff', 'Versions and what changed between them'],
+    ['ct_note, ct_library, ct_images, ct_draft', 'Notes, folders and tags, images, your drafts (list and read)'],
+    ['ct_conversation, ct_research', 'Team conversations in Ask and research notes'],
+    ['ct_export, ct_share list', 'The story bible as Markdown or JSON; share links'],
+    ['ct_audit, ct_metrics', 'Audit trail, project numbers'],
+    ['ct_project, ct_team', 'Project settings, entity types, members (read only)'],
   ]],
   ['Propose and run checks (editors and up)', [
-    ['sb_propose_candidate, sb_review add', 'Adds a pending candidate quoting a source; waits for a person in Review'],
-    ['sb_change propose / analyze', 'Proposes a canon change and shows its impact; canon is untouched'],
-    ['sb_document extract, sb_conflict scan', 'Runs extraction or the conflict rules; results wait for a person'],
-    ['sb_continuity, sb_research, sb_review critic', 'AI checks and research; advice and notes, never canon'],
-    ['sb_conversation start / post', 'Ask in a team conversation, like any member'],
+    ['ct_propose_candidate, ct_review add', 'Adds a pending candidate quoting a source; waits for a person in Review'],
+    ['ct_change propose / analyze', 'Proposes a canon change and shows its impact; canon is untouched'],
+    ['ct_document extract, ct_conflict scan', 'Runs extraction or the conflict rules; results wait for a person'],
+    ['ct_continuity, ct_research, ct_review critic', 'AI checks and research; advice and notes, never canon'],
+    ['ct_conversation start / post', 'Ask in a team conversation, like any member'],
   ]],
   ['Edit (full access only)', [
-    ['sb_document import / write, sb_draft', 'Import files (text or Word), save new versions'],
-    ['sb_entity, sb_note, sb_library, sb_images', 'Wiki pages, notes, folders and tags, images (never canon)'],
-    ['sb_task, sb_share', 'Re-review tasks, share links'],
-    ['sb_project update', 'Project settings (admins and owners only)'],
+    ['ct_document import / write, ct_draft', 'Import files (text or Word), save new versions'],
+    ['ct_entity, ct_note, ct_library, ct_images', 'Wiki pages, notes, folders and tags, images (never canon)'],
+    ['ct_task, ct_share', 'Re-review tasks, share links'],
+    ['ct_project update', 'Project settings (admins and owners only)'],
   ]],
 ]
 const ASKS = [
@@ -268,8 +268,8 @@ const ASKS = [
 .level { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--canvas); cursor: pointer; }
 .level > span { display: grid; gap: 2px; }
 .level input { margin-top: 3px; accent-color: var(--accent); }
-.level.on { border-color: var(--accent); background: var(--accent-soft); }
-.level:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.level.on { border-color: var(--action-edge); background: var(--accent-soft); }
+.level:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .created { display: grid; gap: var(--s-2); margin-top: var(--s-4); padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--good) 35%, var(--line)); border-radius: var(--r-md); background: var(--good-soft); }
 .created p { margin: 0; }
 .link-row { display: flex; gap: var(--s-2); }
@@ -291,7 +291,7 @@ const ASKS = [
 .tools { display: grid; grid-template-columns: 18rem 1fr; gap: var(--s-2) var(--s-4); margin: 0 0 var(--s-4); }
 .tools dt { color: var(--ink); overflow-wrap: anywhere; }
 .tools dd { margin: 0; color: var(--muted); font-size: var(--text-sm); }
-.tools-group { margin: var(--s-3) 0 var(--s-2); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.tools-group { margin: var(--s-3) 0 var(--s-2); color: var(--muted); font-weight: 600; }
 .asks { margin: 0 0 var(--s-3); padding-left: var(--s-5); display: grid; gap: var(--s-1); color: var(--ink); }
 @media (max-width: 720px) {
   .link-row { flex-direction: column; }

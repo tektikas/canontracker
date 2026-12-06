@@ -9,6 +9,7 @@ const busy = ref(false)
 const forgot = ref(false)
 const redirect = computed(() => safeRedirect(route.query.redirect))
 const inviting = computed(() => redirect.value.startsWith('/invite/'))
+const signup = useSignup()
 
 async function submit() {
   error.value = ''
@@ -31,8 +32,7 @@ async function submit() {
 
 <template>
   <div class="auth-card">
-    <h1>Log in</h1>
-    <p class="muted lead">{{ inviting ? 'Log in to accept your invite.' : 'Welcome back. Pick up where your team left off.' }}</p>
+    <AuthHead art="canon" title="Log in">{{ inviting ? 'Log in to accept your invite.' : 'Welcome back. Pick up where your team left off.' }}</AuthHead>
 
     <form class="panel stack form" novalidate @submit.prevent="submit">
       <UiField label="Email">
@@ -48,7 +48,9 @@ async function submit() {
     </form>
 
     <p class="small muted switch">
-      New to CanonTracker? <NuxtLink :to="{ path: '/signup', query: inviting ? { invite: redirect.split('/').pop() } : {} }">Create an account</NuxtLink>
+      New to CanonTracker?
+      <NuxtLink v-if="inviting || signup.open" :to="{ path: '/signup', query: inviting ? { invite: redirect.split('/').pop() } : {} }">Create an account</NuxtLink>
+      <NuxtLink v-else to="/waitlist">Join the waitlist</NuxtLink>
     </p>
     <div v-if="!inviting && !me?.user" class="try">
       <p class="small muted">No account needed:</p>
@@ -58,11 +60,10 @@ async function submit() {
 </template>
 
 <style scoped>
-.auth-card h1 { margin-bottom: var(--s-1); }
-.lead { margin-bottom: var(--s-5); }
 .form { gap: var(--s-4); padding: var(--s-5); }
 .form .btn { width: 100%; }
-.link-btn { justify-self: center; border: 0; background: none; padding: 4px; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn { justify-self: center; border: 0; background: none; padding: 4px; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.link-btn:hover { text-decoration-color: currentColor; }
 .forgot { margin: 0; text-align: center; }
 .switch { text-align: center; margin-top: var(--s-4); }
 .try { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); margin-top: var(--s-3); }

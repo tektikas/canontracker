@@ -38,6 +38,6 @@ function click(e: MouseEvent) {
 
 <style scoped>
 .mention { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; border-radius: 2px; }
-.mention:hover { color: var(--accent); text-decoration-style: solid; }
+.mention:hover { text-decoration-color: var(--action-edge); text-decoration-style: solid; }
 .mention:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 </style>

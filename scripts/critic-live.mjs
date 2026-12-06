@@ -20,7 +20,10 @@ async function call(base, path, body) {
   return data
 }
 const run = Date.now().toString(36)
-await call(mockBase, '/api/auth/signup', { name: 'Critic', email: `critic-${run}@probe.test`, password: 'correct horse' })
+// /api/model-calls (read below) is site-admin only: set METRICS_ADMIN_EMAIL to a site admin's account (its id in NUXT_SITE_ADMINS on both servers) to log in as it.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+if (METRICS_ADMIN) await call(mockBase, '/api/auth/login', { email: METRICS_ADMIN, password: process.env.METRICS_ADMIN_PASSWORD ?? 'correct horse battery staple' })
+else await call(mockBase, '/api/auth/signup', { name: 'Critic', email: `critic-${run}@probe.test`, password: 'correct horse' })
 const studio = await call(mockBase, '/api/studios', { name: 'Critic Studio' })
 await call(mockBase, '/api/projects', { name: `Critic ${set}`, studio_id: studio.id })
 await call(mockBase, '/api/demo/load', { set })

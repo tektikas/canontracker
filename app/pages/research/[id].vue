@@ -34,6 +34,8 @@ const sentences = computed(() => [...new Set([
   ...n.value.answer.split(/(?<=[.!?])\s+/), ...n.value.claims.map(c => c.text), ...n.value.sources.map(s => s.quote),
 ].map(s => s.trim()).filter(s => s.length >= 8))])
 const promoteOpen = ref(false)
+// The server reads typed times in the calendar of the timeline the candidate lands on (the basis document's; main for a new one).
+const calendar = useStoryCalendar(() => n.value?.document_timeline_id)
 const form = reactive({ as: 'fact' as 'fact' | 'rule', kind: 'claim', subject: '', predicate: '', object: '', statement: '', quote: '', time_from: '', time_to: '', precision: 'approximate' })
 const promoteError = ref('')
 const promoted = ref<{ id: string } | null>(null)
@@ -48,11 +50,12 @@ async function promote() {
   busy.value = 'promote'
   promoteError.value = ''
   try {
-    promoted.value = await $fetch(`/api/research/${id.value}/promote`, { method: 'POST', body: { ...form } })
+    // calendar_version: the calendar the person typed the times in; one changed meanwhile is refused (409), the form keeps the text.
+    promoted.value = await $fetch(`/api/research/${id.value}/promote`, { method: 'POST', body: { ...form, calendar_version: calendar.version() } })
     await refresh()
     refreshNuxtData('stats')
   } catch (e) {
-    promoteError.value = errorMessage(e)
+    promoteError.value = (await calendar.changed(e)) ?? errorMessage(e)
   } finally {
     busy.value = ''
   }
@@ -100,7 +103,8 @@ async function savePin(value: { document_id: string, quote: string } | null) {
 
     <UiPanel class="answer">
       <p class="lead">{{ n.answer }}</p>
-      <p v-if="n.why" class="small muted"><b>Why {{ VERDICTS[n.verdict].label.toLowerCase() }}:</b> {{ n.why }}</p>
+      <p v-if="n.settled" class="small muted"><b>Not shown as established:</b> {{ settledText(n.settled) }}</p>
+      <p v-if="n.why" class="small muted"><b>{{ n.settled ? 'The AI’s reason for “established”' : `Why ${VERDICTS[n.verdict].label.toLowerCase()}` }}:</b> {{ n.why }}</p>
       <div v-if="canEdit" class="row actions">
         <UiButton variant="primary" icon="review" @click="openPromote">Promote to a candidate</UiButton>
         <UiButton icon="note" @click="openPin">{{ n.pin_passage_id ? 'Move pin' : 'Pin to a passage' }}</UiButton>
@@ -138,13 +142,15 @@ async function savePin(value: { document_id: string, quote: string } | null) {
       </ol>
     </UiPanel>
 
-    <UiPanel v-if="n.sources.length" title="Sources" description="Each web page was fetched and its quote looked up word for word. PDFs and other non-text files are listed but not text-checked.">
+    <UiPanel v-if="n.sources.length" title="Sources" description="Each web page was fetched and its quote looked up word for word. PDFs and other non-text files are listed but not text-checked. A quote from the project’s reference documents is looked up in that document.">
       <ol class="sources">
         <li v-for="s in n.sources" :id="`src-${s.n}`" :key="s.n">
           <div class="spread">
-            <a v-if="sourceHref(s.url)" :href="sourceHref(s.url)" target="_blank" rel="noopener noreferrer nofollow" class="src-title">[{{ s.n }}] {{ s.title || host(s.url) }} <span class="faint small">{{ host(s.url) }}</span></a>
+            <NuxtLink v-if="s.kind === 'reference' && s.document_id" :to="`/documents/${s.document_id}${s.passage_id ? `#${s.passage_id}` : ''}`" class="src-title">[{{ s.n }}] {{ s.title || 'Reference document' }} <span class="faint small">Project reference<template v-if="s.line">, line {{ s.line }}</template></span></NuxtLink>
+            <span v-else-if="s.kind === 'reference'" class="src-title">[{{ s.n }}] {{ s.title || 'Reference document' }} <span class="faint small">Project reference</span></span>
+            <a v-else-if="sourceHref(s.url)" :href="sourceHref(s.url)" target="_blank" rel="noopener noreferrer nofollow" class="src-title">[{{ s.n }}] {{ s.title || host(s.url) }} <span class="faint small">{{ host(s.url) }}</span></a>
             <span v-else class="src-title">[{{ s.n }}] {{ s.title || 'Unsafe link removed' }}</span>
-            <UiBadge :tone="STATUS[s.status].tone">{{ STATUS[s.status].label }}</UiBadge>
+            <UiBadge :tone="STATUS[s.status].tone">{{ s.kind === 'reference' && s.status === 'verified' ? 'Quote found in the document' : STATUS[s.status].label }}</UiBadge>
           </div>
           <blockquote v-if="s.quote" class="src-quote" :class="s.status">{{ s.quote }}</blockquote>
           <p v-if="s.reason" class="small muted">{{ s.reason }}</p>
@@ -210,8 +216,8 @@ async function savePin(value: { document_id: string, quote: string } | null) {
         </div>
         <UiField label="Statement" hint="One sentence, as it should read in canon"><textarea v-model="form.statement" rows="2" maxlength="500" /></UiField>
         <div v-if="form.as === 'fact' && form.kind === 'event'" class="grid-form">
-          <UiField label="Story time from" hint="e.g. D3 22:00"><input v-model="form.time_from" type="text" maxlength="40"></UiField>
-          <UiField label="Story time to" hint="e.g. D4 02:00"><input v-model="form.time_to" type="text" maxlength="40"></UiField>
+          <UiField label="Story time from" :hint="`e.g. ${calendar.example()}`"><input v-model="form.time_from" type="text" maxlength="80"></UiField>
+          <UiField label="Story time to" hint="Optional"><input v-model="form.time_to" type="text" maxlength="80"></UiField>
           <UiField label="Precision">
             <select v-model="form.precision"><option value="approximate">Approximate</option><option value="exact">Exact</option></select>
           </UiField>
@@ -259,14 +265,16 @@ async function savePin(value: { document_id: string, quote: string } | null) {
 .back:hover { color: var(--ink); }
 .head { display: grid; gap: var(--s-2); }
 .head h1 { margin: 0; font-size: var(--text-xl); line-height: 1.3; overflow-wrap: anywhere; }
-.kicker { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--research); text-transform: uppercase; letter-spacing: 0.04em; }
+@media (min-width: 721px) { .head h1 { font-size: var(--text-2xl); } }
+.kicker { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--research); }
 .meta { gap: var(--s-2); flex-wrap: wrap; }
 .answer { border-left: 3px solid var(--research); display: grid; gap: var(--s-3); }
 .answer p { margin: 0; }
-.lead { font-size: var(--text-md); line-height: 1.6; }
+.lead { font-size: var(--text-md); line-height: 1.65; }
 .actions { gap: var(--s-2); flex-wrap: wrap; }
 .pinned { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; margin-left: var(--s-2); }
+.linkish { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline var(--action-edge); text-decoration-thickness: 2px; text-underline-offset: 3px; margin-left: var(--s-2); min-height: 28px; }
+.linkish:hover { text-decoration-color: var(--ink); }
 .cands ul { list-style: none; margin: var(--s-1) 0 0; padding: 0; display: grid; gap: var(--s-1); }
 .cands li { display: flex; gap: var(--s-2); align-items: baseline; }
 .claims, .sources { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s-3); }
@@ -281,12 +289,12 @@ async function savePin(value: { document_id: string, quote: string } | null) {
 .sources li:last-child { border-bottom: 0; padding-bottom: 0; }
 .src-title { font-weight: 600; overflow-wrap: anywhere; }
 .spread { gap: var(--s-2); }
-.src-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--good); background: var(--sunken); border-radius: 0 var(--r-md) var(--r-md) 0; font-size: var(--text-sm); }
+.src-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--good); background: var(--quote-bg); border-radius: 0 var(--r-md) var(--r-md) 0; font-family: var(--font-story); font-style: italic; font-size: var(--text-base); line-height: 1.55; }
 .src-quote.unverified { border-left-color: var(--bad); text-decoration: underline wavy color-mix(in srgb, var(--bad) 55%, transparent); text-underline-offset: 4px; }
 .src-quote.not_checked { border-left-color: var(--warn); }
 .calcs { display: grid; gap: var(--s-3); }
 .calc { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s-3); }
-.calc summary { cursor: pointer; text-transform: capitalize; display: flex; gap: var(--s-2); align-items: center; }
+.calc summary { cursor: pointer; text-transform: capitalize; display: flex; gap: var(--s-2); align-items: center; min-height: 28px; }
 .calc p { margin: var(--s-2) 0 0; overflow-wrap: anywhere; }
 .result { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-2) var(--s-4); margin: var(--s-3) 0 0; }
 .result dt { font-size: var(--text-xs); color: var(--faint); font-weight: 600; text-transform: capitalize; }

@@ -41,13 +41,9 @@ async function save() {
 
     <UiPanel title="Plan">
       <div class="plan">
-        <div class="plan-head"><b>Free during the beta</b> <UiBadge tone="accent">Current plan</UiBadge></div>
-        <ul class="plan-list">
-          <li>Unlimited projects, sources, facts and team members</li>
-          <li>Conflict checks, change impact and the audit trail</li>
-          <li>Agent tokens for your own tools</li>
-        </ul>
-        <p class="small muted">No payment details are collected. We’ll tell you well before pricing starts.</p>
+        <div class="plan-head"><b>{{ PLAN_LABEL[me?.current?.billing.plan ?? 'free'] }}</b> <UiBadge tone="accent">Current plan</UiBadge></div>
+        <p class="small muted">Prices, seats and billing are on the Plan tab.</p>
+        <div><UiButton to="/settings/plan" icon="arrow">See plans</UiButton></div>
       </div>
     </UiPanel>
 
@@ -63,8 +59,7 @@ async function save() {
 .good-text { display: inline-flex; align-items: center; gap: 4px; color: var(--good); font-weight: 500; }
 input:disabled { background: var(--sunken); color: var(--muted); cursor: not-allowed; }
 .plan { display: grid; gap: var(--s-3); }
-.plan-head { display: flex; gap: var(--s-2); align-items: center; font-size: var(--text-lg, 1.1rem); }
-.plan-list { margin: 0; padding-left: var(--s-5); display: grid; gap: var(--s-1); }
+.plan-head { display: flex; gap: var(--s-2); align-items: center; font: 600 var(--text-lg) var(--font-heading); }
 .plan p { margin: 0; }
 .danger-zone { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
 .danger-zone p { margin: 0 0 var(--s-3); max-width: 60ch; }

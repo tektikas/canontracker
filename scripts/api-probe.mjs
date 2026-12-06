@@ -122,7 +122,9 @@ assert.equal((await signup(`${ipBase}.41`)).status, 400)
 ok('sign-up: 100 per IP in 10 min, then 429')
 
 // Viewer: every content write is 403, except Ask (/api/qa, posting in conversations), voice input (speech to text, nothing stored) and leaving the studio.
-const ACCOUNT = ['/api/auth/', '/api/invites', '/api/studios', '/api/account', '/api/projects', '/api/agent-tokens', '/api/public/']
+const ACCOUNT = ['/api/auth/', '/api/invites', '/api/studios', '/api/account', '/api/projects', '/api/agent-tokens', '/api/public/', '/api/admin/', '/api/ops/']
+// Site settings answer 404 to anyone who is not a site admin, signed in or not (admin-settings-probe checks the admin side).
+const ADMIN_ROUTES = routes.filter(r => r.path.startsWith('/api/admin/'))
 const ASKING = new Set(['POST /api/qa', 'POST /api/conversations', 'POST /api/conversations/x_nope/messages', 'POST /api/voice/transcribe'])
 const viewerWrites = routes.filter(r => r.method !== 'GET' && !ACCOUNT.some(p => r.path.startsWith(p)) && !ASKING.has(`${r.method} ${r.path}`) && !(r.method === 'DELETE' && r.path === `/api/team/${boId}`))
 const leaks = []
@@ -138,7 +140,18 @@ ok('viewer writes are 403', `${viewerWrites.length} write routes; Ask, conversat
 
 // Signed out: every content route is 401.
 const anon = web()
-const content = routes.filter(r => !ACCOUNT.some(p => r.path.startsWith(p)) && !['/api/me', '/api/health'].includes(r.path))
+// /api/ops/ is the operator's read-only surface (server/utils/ops.ts, its own bearer token, scripts/ops-probe.mjs): this server
+// has no token configured, so every ops route answers 404 to everyone.
+const opsRoutes = routes.filter(r => r.path.startsWith('/api/ops/'))
+const opsOpen = []
+for (const r of opsRoutes) {
+  const res = await anon(r.path, { method: r.method })
+  if (res.status !== 404) opsOpen.push(`${r.method} ${r.path} -> ${res.status}`)
+}
+assert.deepEqual([opsOpen, opsRoutes.length > 0], [[], true])
+ok('ops routes without a configured token: 404', `${opsRoutes.length} routes`)
+// /api/observability-check is outside the guard on purpose: it throws a 500 for error tracking (404 on production only).
+const content = routes.filter(r => !ACCOUNT.some(p => r.path.startsWith(p)) && !['/api/me', '/api/health', '/api/observability-check'].includes(r.path))
 const open = []
 for (const r of content) {
   const res = await anon(r.path, { method: r.method, body: r.method === 'GET' ? undefined : {} })
@@ -146,6 +159,14 @@ for (const r of content) {
 }
 assert.deepEqual(open, [])
 ok('signed out: content routes 401', `${content.length} routes`)
+assert.equal((await anon('/api/observability-check')).status, 500, 'the error tracking check route throws through Nitro')
+const adminSeen = []
+for (const r of ADMIN_ROUTES) for (const [who, call] of [['signed out', anon], ['viewer', bo]]) {
+  const res = await call(r.path, { method: r.method, body: r.method === 'GET' ? undefined : {} })
+  if (res.status !== 404) adminSeen.push(`${who}: ${r.method} ${r.path} -> ${res.status}`)
+}
+assert.deepEqual([adminSeen, ADMIN_ROUTES.length > 0], [[], true])
+ok('site settings: 404 signed out and for a studio member', `${ADMIN_ROUTES.length} routes`)
 
 // Another studio: Cy's own project is open; Ada's ids are 404 for her, reads and writes alike.
 const cy = await account('Cy')
@@ -166,7 +187,9 @@ ok("another studio's ids are 404", `${foreign.length} reads and writes`)
 
 // Routes whose side effects would end the walk: they get the bad bodies on a throwaway id or not at all. POST /api/auth/guest
 // signs the caller in as a new guest (it takes no body; scripts/guest-probe.mjs covers it).
-const SKIP = new Set(['POST /api/demo/load', 'POST /api/auth/guest', `DELETE /api/team/${boId}`, `POST /api/projects/${project.id}/switch`, `POST /api/invites/${invite2.token}/accept`])
+const SKIP = new Set(['POST /api/demo/load', 'POST /api/auth/guest', `DELETE /api/team/${boId}`, `POST /api/projects/${project.id}/switch`, `POST /api/invites/${invite2.token}/accept`,
+  // throws a 500 by design (error tracking's check route; asserted above)
+  'GET /api/observability-check'])
 const WRONG = { name: {}, title: {}, body: {}, quote: {}, rationale: {}, decision: 'accept', question: {}, proposed_statement: {}, target_fact_id: {},
   aliases: 5, summary: 7, notes: [], fields: 'x', kind: {}, studio_id: {}, folder_id: {}, parent_id: {}, add_tags: 'x', remove_tags: 5, document_ids: 'x',
   style: ['ink'], corrected: null, into: {}, role: {}, color: {}, icon: {}, status: {}, comment: {}, assignee_id: {}, due_date: {}, items: 'x', fact_ids: 'x',

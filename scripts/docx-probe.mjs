@@ -6,7 +6,7 @@
 // old .doc, wrong MIME and damaged files are refused with 415/422 and nothing is stored; so are invalid or undeclared XML
 // entities, a DOCTYPE, duplicate zip entries, a local header that disagrees with the central directory (for any entry, read or
 // not), a wrong checksum, more than 1,000 comment ranges open at once and more than 4 MB of converted text. Comment ranges
-// cost linear time: 10,000 ranges import in under 200 ms, 1,000 comments (also across bold marks) in under 3 s.
+// cost linear time: 10,000 ranges import in under 200 ms, 1,000 comments (also across bold marks) in under 60 times the 10,000-range case measured in the same run.
 // The original is written before the import commits: with the project's originals folder read-only, the upload fails, stores
 // nothing, and the retry imports (needs the server's cwd to reach .data/originals).
 import assert from 'node:assert/strict'
@@ -255,15 +255,20 @@ const timed = async (name, bytes) => {
 const [noComments, ms1] = await timed('ranges.docx', withDoc(`<w:document ${NS}><w:body><w:p>${starts(10_000)}${runs}</w:p></w:body></w:document>`))
 console.log(`    10,000 ranges, no comments part: ${ms1} ms`)
 check('10,000 ranges without a comments part import in < 200 ms, no notes', [noComments.status, noComments.word_notes ?? 0, ms1 < 200], ['imported', 0, true])
+// A wall-clock limit flaked on a loaded 4-CPU box (3.2-4.7 s against 3 s; alone ~1 s). The limit is relative to the 10,000-range
+// case timed just above, which takes ~60-120 ms alone and slows down with the box: 60x it (floor 100 ms: ~6 s) still fails a quadratic
+// regression (1,000 comments x 10,000 runs would take minutes), but not machine load: the open-comments case ran 22x and the
+// bold-marks case 40x the baseline under a full `pnpm check`.
+const limit = 60 * Math.max(ms1, 100)
 const [manyOpen, ms2] = await timed('open1000.docx', withDoc(`<w:document ${NS}><w:body><w:p>${starts(1000)}${r('y ').repeat(10_000)}</w:p></w:body></w:document>`, [commentsOf(1000)]))
-console.log(`    1,000 open comments over 10,000 runs: ${ms2} ms`)
-check('1,000 open comments over 10,000 runs import in < 3 s, one note each', [manyOpen.status, manyOpen.word_notes, ms2 < 3000], ['imported', 1000, true])
+console.log(`    1,000 open comments over 10,000 runs: ${ms2} ms (limit ${limit} ms)`)
+check('1,000 open comments over 10,000 runs import in < 60x the 10,000-range time, one note each', [manyOpen.status, manyOpen.word_notes, ms2 < limit], ['imported', 1000, true])
 // Commented words split by bold marks are pinned by the folding match, which stops at its first hit (a repetitive passage
 // has a hit per word): 1,000 comments over a 140 KB paragraph of alternating bold words.
 const [folded, ms3] = await timed('folded.docx', withDoc(`<w:document ${NS}><w:body><w:p>${starts(1000)}${(r('y', '<w:b/>') + r(' z ')).repeat(20_000)}</w:p></w:body></w:document>`, [commentsOf(1000)]))
 console.log(`    1,000 comments across bold marks: ${ms3} ms`)
 const foldedNote = (await a(`/api/documents/${folded.document_id}`)).data.notes[0]
-check('…import in < 3 s, pinned to the words with their marks', [folded.status, folded.word_notes, ms3 < 3000, foldedNote?.quote.startsWith('**y** z **y** z')], ['imported', 1000, true, true])
+check('…import in < 60x the 10,000-range time, pinned to the words with their marks', [folded.status, folded.word_notes, ms3 < limit, foldedNote?.quote.startsWith('**y** z **y** z')], ['imported', 1000, true, true])
 await refused('more than 4 MB of converted text refused', 'long.docx', withDoc(one('a'.repeat(4_100_000))), 422)
 const ok = await up('entities.docx', withDoc(one('Salt &amp; rope &#x2014; Mira&#8217;s &lt;lamp&gt; &quot;lit&quot;')))
 check('valid built-in and numeric references still import', [ok.status, (await a(`/api/documents/${ok.document_id}`)).data.content], ['imported', 'Salt & rope — Mira’s <lamp> "lit"\n'])

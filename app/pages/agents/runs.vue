@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Agent activity ("receipts"): every AI run in the project with its model, prompt version and effort, each step it took (tool,
 // arguments, result, time, tokens), and what people did with it afterwards. ?run=<id> opens one run with its full step inputs;
-// "How was this made?" links land here. Like Metrics, this is the developer view: it names the model.
+// "How was this made?" links land here. Like Metrics, this is the developer view: it names the model, and it is for site admins only
+// (c155): anyone else who types /agents/runs goes Home before the page (and its 403 request) exists.
+definePageMeta({ middleware: () => { if (!useMe().value?.user?.site_admin) return navigateTo('/') } })
 useHead({ title: 'Agent activity · CanonTracker' })
 const route = useRoute()
 const one = computed(() => (typeof route.query.run === 'string' ? route.query.run : ''))
@@ -12,7 +14,7 @@ watch(purpose, () => { runPage.limit.value = runPage.step })
 
 const AGENTS = [['', 'All agents'], ['extract', 'Extractor'], ['critic', 'Critic'], ['research', 'Research'], ['continuity', 'Continuity'], ['answer', 'Ask'], ['rule_check', 'Rule check'], ['image', 'Images'], ['transcribe', 'Transcribe']] as const
 const FACT_WORDS: Record<string, string> = { canon: 'accepted', superseded: 'accepted, later superseded', rejected: 'rejected', pending: 'waiting in Review' }
-const CONFLICT_WORDS: Record<string, string> = { open: 'open', confirmed: 'confirmed', false_positive: 'false alarm', uncertain: 'uncertain', resolved_by_merge: 'resolved by a merge' }
+const CONFLICT_WORDS: Record<string, string> = { open: 'open', confirmed: 'confirmed', false_positive: 'false alarm', uncertain: 'uncertain', resolved_by_merge: 'resolved by a merge', resolved_by_timeline: 'resolved by a timeline move' }
 type Run = NonNullable<typeof runs.value>[number]
 function outcome(r: Run) {
   const o = r.outcome
@@ -23,6 +25,19 @@ function outcome(r: Run) {
   return parts.length ? `${r.purpose === 'rule_check' ? 'Conflicts' : 'Candidates'}: ${parts.join(' · ')}` : none
 }
 const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`
+// Cost in dollars (site admins only, like the page). A model without a price is "unknown", never $0.
+type Cost = NonNullable<Run['cost']>
+const usd = (n: number) => (n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`)
+function costLabel(c: Cost) {
+  if (c.replay) return '$0 (recorded)'
+  if (c.usd == null) return null
+  const known = usd(c.usd)
+  return c.unpriced ? (c.usd ? `${known} + unknown` : 'cost unknown') : `${c.estimated ? '~' : ''}${known}`
+}
+function costNote(c: Cost) {
+  return [c.unpriced && `No price set for ${c.unpriced_models.join(', ')}: its cost is unknown.`,
+    c.estimated && 'The AI provider sent no usage for part of this run: tokens are estimated.'].filter(Boolean).join(' ') || undefined
+}
 const what = (s: Run['steps'][number]) => (s.tool === null ? 'AI' : s.tool === 'web_search' ? 'AI + web search' : s.tool)
 const link = (r: Run) => (r.purpose === 'research' ? { to: `/research/${r.target_id}`, label: 'Open the research note' }
   : r.target_type === 'document' ? { to: `/documents/${r.target_id}`, label: 'Open the document' } : null)
@@ -62,7 +77,7 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
       <details class="run" :class="{ failed: r.status === 'failed' }" :open="!!one" @toggle="($event.target as HTMLDetailsElement).open && loadReport(r)">
         <summary>
           <span class="run-main">
-            <UiBadge tone="accent">{{ r.agent }}</UiBadge>
+            <UiBadge>{{ r.agent }}</UiBadge>
             <span class="small muted nowrap" :title="dateTime(r.started_at)">{{ timeAgo(r.started_at) }}</span>
             <UiBadge v-if="r.status === 'failed'" tone="bad" dot>Failed</UiBadge>
             <span v-if="r.about" class="about">{{ r.about }}</span>
@@ -71,6 +86,7 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
             <span class="outcome" :class="{ bad: r.status === 'failed' }">{{ r.status === 'failed' ? r.error : outcome(r) }}</span> ·
             {{ r.model_steps }} AI step{{ r.model_steps === 1 ? '' : 's' }}<template v-if="r.tool_calls"> · {{ r.tool_calls }} tool call{{ r.tool_calls === 1 ? '' : 's' }}</template>
             · {{ secs(r.latency_ms) }}<template v-if="r.tokens"> · {{ r.tokens.toLocaleString('en') }} tokens</template>
+            <template v-if="r.cost && costLabel(r.cost)"> · <span :class="{ warn: r.cost.unpriced }" :title="costNote(r.cost)">{{ costLabel(r.cost) }}</span></template>
           </span>
         </summary>
 
@@ -81,18 +97,19 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
             <div><dt>Effort</dt><dd>{{ r.effort ?? 'default' }}</dd></div>
             <div><dt>For</dt><dd><span class="mono">{{ r.target_type }} {{ r.target_id }}</span> <NuxtLink v-if="link(r)" :to="link(r)!.to">{{ link(r)!.label }}</NuxtLink></dd></div>
             <div><dt>Afterwards</dt><dd>{{ outcome(r) }}</dd></div>
+            <div v-if="r.cost && costLabel(r.cost)"><dt>Cost</dt><dd>{{ costLabel(r.cost) }}<span v-if="costNote(r.cost)" class="small muted"> · {{ costNote(r.cost) }}</span></dd></div>
           </dl>
 
           <div class="table-wrap">
             <table class="steps">
-              <thead><tr><th scope="col">Step</th><th scope="col">What</th><th scope="col">Input</th><th scope="col">Result</th><th scope="col" class="nowrap">Time · tokens</th></tr></thead>
+              <thead><tr><th scope="col">Step</th><th scope="col">What</th><th scope="col">Input</th><th scope="col">Result</th><th scope="col" class="nowrap">Time · tokens{{ r.cost ? ' · cost' : '' }}</th></tr></thead>
               <tbody>
                 <tr v-for="s in r.steps" :key="s.id" :class="{ failed: s.status === 'failed' }">
                   <td class="mono" data-l="Step">{{ s.step == null ? 1 : s.step + 1 }}</td>
                   <td data-l="What"><span :class="{ mono: s.tool && s.tool !== 'web_search' }">{{ what(s) }}</span></td>
                   <td data-l="Input" class="io"><span v-if="s.input" class="mono small">{{ s.input }}</span><span v-else-if="s.inputs" class="small muted">{{ s.inputs }} source{{ s.inputs === 1 ? '' : 's' }}</span></td>
                   <td data-l="Result" class="io small">{{ s.error ?? s.result }}</td>
-                  <td data-l="Time" class="mono small nowrap">{{ secs(s.latency_ms) }}<template v-if="s.tokens"> · {{ s.tokens.toLocaleString('en') }}</template></td>
+                  <td data-l="Time" class="mono small nowrap">{{ secs(s.latency_ms) }}<template v-if="s.tokens"> · {{ s.tokens.toLocaleString('en') }}</template><template v-if="s.cost && !s.cost.replay && (s.cost.usd || s.cost.unpriced)"> · {{ costLabel(s.cost) }}</template></td>
                 </tr>
               </tbody>
             </table>
@@ -119,14 +136,21 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
 .run > summary { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-4); cursor: pointer; list-style: none; }
 .run > summary::-webkit-details-marker { display: none; }
 .run-main { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; min-width: 0; }
+/* The expand chevron (same mark as summary.expand elsewhere): points right when closed, down when the run is open. */
+.run-main::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 2px 1px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform var(--dur-1) var(--ease); }
+.run[open] > summary .run-main::before { transform: rotate(45deg); margin-bottom: 4px; }
+.run > summary:hover .run-main::before { border-color: var(--ink); }
+.run > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-lg); }
+@media (prefers-reduced-motion: reduce) { .run-main::before { transition: none; } }
 .outcome { overflow-wrap: anywhere; color: var(--muted); }
 .outcome.bad { color: var(--bad); }
+.warn { color: var(--warn); }
 .about { font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
 .run-meta { font-variant-numeric: tabular-nums; }
 .run-body { display: grid; gap: var(--s-4); padding: 0 var(--s-4) var(--s-4); border-top: 1px solid var(--line); padding-top: var(--s-3); min-width: 0; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-2) var(--s-4); margin: 0; }
 .facts div { display: grid; gap: 2px; min-width: 0; }
-.facts dt { color: var(--faint); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.02em; font-weight: 600; }
+.facts dt { color: var(--faint); font-size: var(--text-xs); font-weight: 600; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .steps { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .steps th, .steps td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }

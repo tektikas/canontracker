@@ -6,9 +6,8 @@
 //   source) never gets an opinion, even when asked for directly.
 // - Asking the Critic writes opinions and a model_calls row only: no fact, status or audit decision changes. Viewers get 403.
 // - An opinion on an older form of a candidate (its source renamed since) is shown as not current and is no "keep".
-// - "Accept all the AI critic keeps" (accept-verified with critic: true) is fingerprint-bound: a fingerprint without the
-//   opinion, or a newer opinion since the sheet opened, refuses the lot (409, nothing accepted); a candidate the Critic doesn't
-//   keep is skipped (critic_not_keep); the accepted ones carry the opinion id in their audit events.
+// - c171: the critic's keep is no quality signal: accept-verified with critic: true is refused 400 CRITIC_NOT_A_FILTER and
+//   accepts nothing; a person's own list is accepted with no critic route or opinion id in its audit events.
 // - A keep read before canon about its names changed (an equivalent fact accepted into canon) no longer counts as a keep.
 // - Edit & accept can correct story time (validated by the story-time parser); a bad time is refused and nothing changes.
 import assert from 'node:assert/strict'
@@ -17,6 +16,13 @@ import { goldCheck } from './critic-gold.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body, admin = true) => METRICS_ADMIN && admin
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label} (${JSON.stringify(actual).slice(0, 80)})`) }
 
 // Offline: what survives cleaning.
@@ -81,9 +87,9 @@ function client() {
     return { status: res.status, data }
   }
 }
-async function account(name, project) {
+async function account(name, project, admin = false) {
   const c = client()
-  assert.equal((await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' } })).status, 200)
+  assert.equal((await enter(c, { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' }, admin)).status, 200)
   if (project) {
     const studio = (await c('/api/studios', { method: 'POST', body: { name: `${name} Studio` } })).data
     await c('/api/projects', { method: 'POST', body: { name: project, studio_id: studio.id } })
@@ -91,7 +97,7 @@ async function account(name, project) {
   return c
 }
 const verified = f => f.evidence.some(e => e.verified)
-const a = await account('Cleo', 'Critic Probe')
+const a = await account('Cleo', 'Critic Probe', true)
 const pending = async () => (await a('/api/facts?status=pending')).data
 // Everything a person decides on: the facts as stored, in every status.
 const factState = async () => (await Promise.all(['pending', 'canon', 'rejected', 'superseded'].map(s => a(`/api/facts?status=${s}`))))
@@ -108,7 +114,7 @@ const btGate = goldCheck('broken-tide', list)
 check(`Broken Tide recordings pass the quality gate (${btGate.planted} planted facts)`, btGate.problems, [])
 check('every verified candidate has a recorded opinion', list.filter(verified).every(f => f.critic), true)
 const calls = (await a('/api/model-calls')).data.filter(c => c.purpose === 'critic')
-check('critic calls are in model_calls with the prompt version', calls.length > 0 && calls.every(c => c.prompt_version === 'critic-v2' && c.status === 'ok'), true)
+check('critic calls are in model_calls with the prompt version', calls.length > 0 && calls.every(c => c.prompt_version === 'critic-v4' && c.status === 'ok'), true)
 
 // Asking changes no fact.
 const factsBefore = await factState()
@@ -150,11 +156,10 @@ const reasked = await a('/api/facts/critic', { method: 'POST', body: { ids: old.
 check('asking again gives current opinions', reasked.data.opinions, old.filter(verified).length)
 list = await pending()
 
-const bulk = (facts, critic = true, fp = f => candidateFingerprint(f, critic)) => a('/api/facts/accept-verified', { method: 'POST', body: { items: facts.map(f => ({ id: f.id, fingerprint: fp(f) })), ...(critic && { critic: true }) } })
+const bulk = (facts, extra = {}) => a('/api/facts/accept-verified', { method: 'POST', body: { items: facts.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })), ...extra } })
 // Freshness against canon: a keep, then an equivalent fact goes into canon by hand (same words, same source) while the
 // candidate itself does not change. The keep stays current (same candidate) but no longer counts: canon about its names changed.
 const dupOf = keepsNow().find(f => f.object)
-const stale = { ...dupOf }
 const dupEv = dupOf.evidence.find(e => e.verified)
 const authored = await a('/api/facts', { method: 'POST', body: { to: 'canon', document_id: dupEv.document_id, passage_id: dupEv.passage_id, quote: dupEv.quote, statement: dupOf.statement, subject: dupOf.subject, predicate: dupOf.predicate, object: dupOf.object } })
 check('an equivalent fact accepted into canon', [authored.status, authored.data.status], [200, 'canon'])
@@ -164,36 +169,31 @@ check('… the old keep is still about this candidate but canon changed', [dupNo
 check('… and no longer counts as a keep', keepsNow().some(f => f.id === dupOf.id), false)
 const other = list.find(f => f.id !== dupOf.id && f.subject === dupOf.subject && f.object && ![dupOf.subject, dupOf.object].includes(f.object) && f.critic?.verdict === 'keep' && f.critic.current)
 if (other) check('… a keep about the same subject and someone else still counts', other.critic.canon_changed, false)
-const staleSheet = await bulk([stale])
-check('a sheet opened before canon changed: 409, named', [staleSheet.status, staleSheet.data.data?.changed], [409, [dupOf.id]])
-check('the fresh sheet: skipped, not a keep any more', (await bulk([dupNow])).data.skipped, [{ id: dupOf.id, reason: 'critic_not_keep' }])
 check('asking again reads today\'s canon', (await a('/api/facts/critic', { method: 'POST', body: { ids: [dupOf.id] } })).data.opinions, 1)
 list = await pending()
 check('… a current opinion against today\'s canon', list.find(f => f.id === dupOf.id).critic.canon_changed, false)
 
-// Bulk "Accept all the AI critic keeps".
+// c171: the critic's "keep" is no quality signal. "Accept all the AI critic keeps" is gone: critic: true is refused before
+// anything is read (400 CRITIC_NOT_A_FILTER, a plain message), whatever the list holds; a bulk accept is the person's own list.
 const shown = keepsNow()
 const canonBefore = (await a('/api/stats')).data.canon
-check('critic mode with fingerprints that leave out the opinion: 409', (await bulk(shown, true, f => candidateFingerprint(f))).status, 409)
-// The sheet is open; meanwhile someone asks the Critic again about one of them (a new opinion row).
-await a('/api/facts/critic', { method: 'POST', body: { ids: [shown[1].id] } })
-const refused = await bulk(shown)
-check('a newer opinion since the sheet opened: 409, named', [refused.status, refused.data.data?.changed], [409, [shown[1].id]])
-check('… nothing accepted', (await a('/api/stats')).data.canon, canonBefore)
-list = await pending()
 const sisterNow = list.find(f => f.id === sister.id)
-const sheet = [...keepsNow(), sisterNow]
-const done = await bulk(sheet)
-check('accept the keeps: all keeps accepted', [done.status, done.data.accepted.sort()], [200, keepsNow().map(f => f.id).sort()])
-check('the Critic\'s reject is skipped, not accepted', done.data.skipped, [{ id: sister.id, reason: 'critic_not_keep' }])
+const refusedCritic = await bulk([...shown, sisterNow], { critic: true })
+check('bulk accept with critic: true: 400 CRITIC_NOT_A_FILTER', [refusedCritic.status, refusedCritic.data.statusMessage], [400, 'CRITIC_NOT_A_FILTER'])
+check('… with a plain message', /advice, not a filter/.test(refusedCritic.data.message ?? ''), true)
+check('… nothing accepted', (await a('/api/stats')).data.canon, canonBefore)
+check('critic: "yes" is refused too', (await bulk(shown, { critic: 'yes' })).status, 400)
+// The person's own list (here: the keeps, without the "sisters" candidate the critic flags) is accepted as any list is.
+const done = await bulk(shown, { critic: false })
+check('the person\'s list is accepted (critic: false is the plain bulk accept)', [done.status, done.data.accepted.sort(), done.data.skipped], [200, shown.map(f => f.id).sort(), []])
 check('the "sisters" candidate is still pending (a person decides)', (await pending()).some(f => f.id === sister.id), true)
-check('canon grew by the keeps only', (await a('/api/stats')).data.canon, canonBefore + keepsNow().length)
+check('canon grew by that list only', (await a('/api/stats')).data.canon, canonBefore + shown.length)
 const events = (await a('/api/audit')).data
 const summary = events.find(e => e.event_type === 'candidate.bulk_accepted')
-check('summary event says via critic_keeps', [summary.detail.via, summary.detail.accepted.length], ['critic_keeps', keepsNow().length])
+check('summary event: no critic route, the list as accepted', [summary.detail.via ?? null, summary.detail.accepted.length], [null, shown.length])
 const accEvents = events.filter(e => e.event_type === 'candidate.accepted' && e.detail.bulk === summary.detail.batch)
-check('each accepted candidate names the opinion it was kept by', accEvents.length === keepsNow().length && accEvents.every(e => e.detail.critic_opinion_id === keepsNow().find(f => f.id === e.target_id).critic.id), true)
-check('sending the same list again accepts nothing new', (await bulk(keepsNow())).data.accepted, [])
+check('accepted candidates carry no critic opinion id', accEvents.length === shown.length && accEvents.every(e => !('critic_opinion_id' in e.detail)), true)
+check('sending the same list again accepts nothing new', (await bulk(shown)).data.accepted, [])
 
 // Edit & accept corrects story time: validated by the story-time parser; sent only to change it.
 list = await pending()

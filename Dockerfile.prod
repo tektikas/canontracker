@@ -11,7 +11,13 @@ RUN corepack enable && corepack install
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store pnpm fetch
 COPY . .
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile --offline
-RUN pnpm build
+# Error tracking: the release is the commit's first 8 characters (deploy.yml; .git is not in the build context). The source map
+# upload token is a build secret, never a layer; SENTRY_UPLOAD changes the cache key, since a secret mount doesn't.
+ARG SENTRY_RELEASE=""
+ARG SENTRY_UPLOAD=0
+# Build stage only: the build outgrew Node's default heap (Forgejo run 1655, 5 Dec 2026). The runtime stage below is unaffected.
+ENV NODE_OPTIONS=--max-old-space-size=4096
+RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN echo "sentry release=${SENTRY_RELEASE:-none} upload=${SENTRY_UPLOAD}" && pnpm build
 
 # ---- runtime ----
 FROM node:24-alpine

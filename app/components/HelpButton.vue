@@ -15,5 +15,5 @@ const slug = computed(() => helpSlugFor(route.name))
 <style scoped>
 .help-btn { color: var(--muted); text-decoration: none; }
 .help-btn:hover { color: var(--ink); }
-.help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.help-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

@@ -6,7 +6,7 @@ defineProps<{ title: string, icon?: IconName }>()
 </script>
 
 <template>
-  <div class="empty">
+  <div class="empty empty-state">
     <span v-if="icon" class="empty-icon"><UiIcon :name="icon" :size="20" /></span>
     <h3>{{ title }}</h3>
     <p v-if="$slots.default"><slot /></p>

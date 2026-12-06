@@ -1,4 +1,4 @@
-// Self-check for the stemmer canon Ask matches with (stem, server/utils/qa.ts; /api/qa, conversations and MCP sb_ask all use
+// Self-check for the stemmer canon Ask matches with (stem, server/utils/qa.ts; /api/qa, conversations and MCP ct_ask all use
 // askCanon). Run: node scripts/stem-check.ts
 // Word forms must meet; words that only look alike must not (a false match answers "News?" from "The new gate opens.").
 import assert from 'node:assert/strict'

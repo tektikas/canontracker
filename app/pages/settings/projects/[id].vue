@@ -34,6 +34,43 @@ const saveName = () => patch({ name: name.value }, 'name')
 // Before any entity page exists it also swaps the project's untouched default types, so reload them.
 const setMedium = async (e: Event) => { if (await patch({ medium: (e.target as HTMLSelectElement).value }, 'medium') && isCurrent.value) await refreshEntityTypes() }
 
+// Language: everything the AI writes for the project is in it (names and quotes stay as the sources write them). Set from the
+// first source added; a known language or a name typed under Other.
+const OTHER = '__other'
+const langChoice = ref(project.value.language == null ? '' : isLanguageCode(project.value.language) ? project.value.language : OTHER)
+const otherLang = ref(project.value.language != null && !isLanguageCode(project.value.language) ? project.value.language : '')
+const LANG_SOURCE: Record<string, string> = { detected: 'Detected from the project’s first source.', person: 'Chosen in these settings.', sample: 'The samples are in English.' }
+const langActions = ref<{ refresh: () => Promise<void> } | null>(null)
+async function afterLanguage() {
+  await langActions.value?.refresh()
+}
+// Editors and up (its own route; the rest of General is admin+).
+const langError = ref('')
+async function putLanguage(language: string) {
+  busy.value = 'language'
+  langError.value = ''
+  try {
+    await $fetch(`/api/projects/${id.value}/language`, { method: 'PUT', body: { language } })
+    await Promise.all([refresh(), loadMe()])
+    await afterLanguage()
+  } catch (e) {
+    langError.value = errorMessage(e)
+  } finally {
+    busy.value = ''
+  }
+}
+async function setLanguage(e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  langChoice.value = v
+  if (v === OTHER) return
+  await putLanguage(v)
+}
+const saveOtherLanguage = () => putLanguage(otherLang.value)
+const canEditProject = computed(() => data.value!.role !== 'viewer')
+// Story calendar (StoryCalendarSetting): the page, the signed-in state (every story time on screen) and the timelines list
+// (its branch_text is in the calendar it was fetched with) read the new one.
+const afterCalendar = () => Promise.all([refresh(), loadMe(), refreshTimelines()])
+
 // Art style is added to every image prompt in the project, so portraits and covers look like one game.
 const art = ref(project.value.art_style)
 const artState = ref<'' | 'saving' | 'saved'>('')
@@ -156,6 +193,37 @@ const ago = (iso: string | null) => {
       </div>
     </UiPanel>
 
+    <UiPanel id="language" title="Language" :description="`Everything the AI writes for this project is in ${project.language_name}: candidates, critic notes, conflict notes, answers, continuity and research. Names and quotes stay as your sources write them.`">
+      <div class="form">
+        <div class="field">
+          <label for="plang">Project language</label>
+          <template v-if="canEditProject">
+            <select id="plang" :value="langChoice" :disabled="busy === 'language'" @change="setLanguage">
+              <option v-if="project.language == null" value="" disabled>Not set yet (English)</option>
+              <option v-for="(l, key) in LANGUAGES" :key="key" :value="key">{{ l }}</option>
+              <option :value="OTHER">Other…</option>
+            </select>
+            <form v-if="langChoice === OTHER" class="row" novalidate @submit.prevent="saveOtherLanguage">
+              <input v-model="otherLang" type="text" maxlength="40" aria-label="Language name" placeholder="e.g. Portuguese">
+              <UiButton type="submit" variant="primary" :disabled="!otherLang.trim() || otherLang.trim() === project.language" :loading="busy === 'language'">Save</UiButton>
+            </form>
+          </template>
+          <b v-else id="plang">{{ project.language_name }}</b>
+          <span v-if="langError" class="field-error" role="alert">{{ langError }}</span>
+          <span class="small faint">{{ project.language_source ? LANG_SOURCE[project.language_source] : 'Picked up from the first source you add. The AI writes in English until then.' }}</span>
+        </div>
+        <ProjectLanguageActions v-if="isCurrent" ref="langActions" :editor="canEditProject" :project-id="id" />
+        <div v-else class="row">
+          <span class="small faint">Open this project to re-phrase its candidates or translate its canon.</span>
+          <UiButton size="sm" :loading="busy === 'open-lang'" @click="busy = 'open-lang'; openProject(id, `/settings/projects/${id}#language`)">Open project</UiButton>
+        </div>
+      </div>
+    </UiPanel>
+
+    <UiPanel id="calendar" title="Story calendar" :description="canEditProject ? 'How story times read and are typed everywhere: Review, Add fact, Canon, Conflicts, the timeline, exports and answers.' : 'How story times read everywhere. Editors and up can change it.'">
+      <StoryCalendarSetting :project-id="id" :calendar="project.calendar" :calendar-version="project.calendar_version" :suggestion="project.calendar_suggestion" :editor="canEditProject" @saved="afterCalendar" />
+    </UiPanel>
+
     <UiPanel id="research-profile" title="Research profile" :description="manage ? 'Sent with every Research question in this project, so answers fit your world.' : 'Sent with every Research question. Only owners and admins can change it.'">
       <form class="form" novalidate @submit.prevent="saveProfile">
         <UiField label="Field">
@@ -200,6 +268,18 @@ const ago = (iso: string | null) => {
       </div>
     </UiPanel>
 
+    <!-- Timelines: branches of the story (server/utils/timelines.ts), edited on the open project like entity types. -->
+    <TimelinesEditor v-if="isCurrent" :project="project.name" />
+    <UiPanel v-else id="timelines" title="Timelines" description="Branches of the story that split off at a branch point.">
+      <div class="row">
+        <span class="small faint">Open this project to edit its timelines.</span>
+        <UiButton size="sm" :loading="busy === 'timelines'" @click="busy = 'timelines'; openProject(id, `/settings/projects/${id}#timelines`)">Open and edit timelines</UiButton>
+      </div>
+    </UiPanel>
+
+    <!-- Studio owners: close the open candidates and have the AI read every source again (server/utils/rerun-review.ts). -->
+    <RerunReview v-if="data.role === 'owner'" :project-id="id" :language="project.language_name" />
+
     <UiPanel v-if="manage" title="Danger zone" description="Load a sample into this project. This replaces everything in it.">
       <ul class="samples">
         <li v-for="s in SAMPLES" :key="s.set">
@@ -218,8 +298,8 @@ const ago = (iso: string | null) => {
 .title { margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--s-3); margin: 0; padding: var(--s-3) 0; border-block: 1px solid var(--line); }
 .counts dt { font-size: var(--text-xs); color: var(--faint); font-weight: 600; }
-.counts dd { margin: 0; font-size: var(--text-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
-.counts dd.small { font-size: var(--text-sm); }
+.counts dd { margin: 0; font: 600 var(--text-lg) var(--font-heading); font-variant-numeric: tabular-nums; }
+.counts dd.small { font: 500 var(--text-sm) var(--font-ui); }
 .counts dd.accent { color: var(--accent); }
 .form { display: grid; gap: var(--s-4); max-width: 520px; }
 .field { display: grid; gap: 6px; font-size: var(--text-sm); }

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+// Story times in each fact's timeline's calendar (useStoryCalendar: the project's unless a branch has its own).
+// The axis note reads in the filtered timeline's calendar (the project's without a filter).
+const calendar = useStoryCalendar(() => tlF.value || undefined)
 const { data: canon, refresh: refreshCanon } = await useFetch('/api/facts', { query: { status: 'canon' } })
 const { data: superseded } = await useFetch('/api/facts', { query: { status: 'superseded' } })
 const route = useRoute()
@@ -28,7 +31,35 @@ const matches = (f: { statement: string, subject: string, object: string | null 
   const q = filter.value.trim().toLowerCase()
   return !q || `${f.statement} ${f.subject} ${f.object ?? ''}`.toLowerCase().includes(q)
 }
-const timelineFacts = computed(() => (canon.value ?? []).filter(matches))
+// Timelines (server/utils/timelines.ts): a filter shows what one timeline sees (the server decides; its shared history is marked).
+await useTimelines()
+const { branched, timelines } = useTimelineNames()
+const tlF = ref(typeof route.query.timeline === 'string' ? route.query.timeline : '')
+const seenIds = ref<Set<string> | null>(null)
+async function loadSeen() {
+  seenIds.value = tlF.value ? new Set((await $fetch('/api/facts', { query: { status: 'canon', timeline: tlF.value } })).map(f => f.id)) : null
+}
+watch(tlF, loadSeen)
+onMounted(() => { if (tlF.value) loadSeen() })
+const seen = (f: { id: string }) => !seenIds.value || seenIds.value.has(f.id)
+const isShared = (f: { timeline_id: string }) => !!tlF.value && f.timeline_id !== tlF.value
+const timelineFacts = computed(() => (canon.value ?? []).filter(f => matches(f) && seen(f)))
+// Moving an accepted fact to another timeline changes what conflicts with what: a person does it here (agents can't).
+const moving = ref('')
+const moveFailed = ref('')
+async function moveFact(id: string, to: string) {
+  moving.value = id
+  moveFailed.value = ''
+  try {
+    const r = await $fetch(`/api/facts/${id}/timeline`, { method: 'POST', body: { timeline_id: to || null } })
+    done.value = r.conflicts_closed ? `Moved. ${counted(r.conflicts_closed, 'conflict')} closed: the two facts no longer see each other.` : 'Moved.'
+    await Promise.all([refreshCanon(), refreshTimelines(), loadSeen()])
+  } catch (e) {
+    moveFailed.value = errorMessage(e)
+  } finally {
+    moving.value = ''
+  }
+}
 
 // Facts list: one line per fact (expand for its evidence), filtered, grouped and paged so a big canon never scrolls forever.
 type Fact = NonNullable<typeof canon.value>[number]
@@ -44,14 +75,14 @@ const docsOf = (f: Fact) => [...new Set(f.evidence.map((e: Ev) => e.document_tit
 const docOf = (f: Fact) => (docF.value && docsOf(f).includes(docF.value) ? docF.value : docsOf(f)[0] ?? 'No source')
 const otherDocs = (f: Fact) => docsOf(f).filter(d => d !== docOf(f))
 const docs = computed(() => [...new Set((canon.value ?? []).flatMap(f => f.evidence.map((e: Ev) => e.document_title)))].sort())
-const filtering = computed(() => !!(filter.value || kindF.value || docF.value || originF.value))
+const filtering = computed(() => !!(filter.value || kindF.value || docF.value || originF.value || tlF.value))
 function clearFilters() {
-  filter.value = kindF.value = docF.value = originF.value = ''
+  filter.value = kindF.value = docF.value = originF.value = tlF.value = ''
 }
 const filtered = computed(() => (recheckOnly.value ? outdated.value : canon.value ?? []).filter(f => matches(f)
   && (!kindF.value || f.kind === kindF.value)
   && (!docF.value || f.evidence.some((e: Ev) => e.document_title === docF.value))
-  && (!originF.value || (originF.value === 'sample') === (f.origin === 'sample'))))
+  && (!originF.value || (originF.value === 'sample') === (f.origin === 'sample')) && seen(f)))
 const keyOf = (f: Fact) => (groupBy.value === 'kind' ? f.kind : groupBy.value === 'entity' ? f.subject : docOf(f))
 const kindName = (k: string) => `${k[0]!.toUpperCase()}${k.slice(1)}s`
 const labelOf = (k: string) => (groupBy.value === 'kind' ? kindName(k) : k)
@@ -63,7 +94,7 @@ const totals = computed(() => sorted.value.reduce((m, f) => m.set(keyOf(f), (m.g
 const PAGE = 50
 const page = ref(1)
 const pages = computed(() => Math.max(1, Math.ceil(sorted.value.length / PAGE)))
-watch([filter, kindF, docF, originF, groupBy, recheckOnly], () => { page.value = 1 })
+watch([filter, kindF, docF, originF, tlF, seenIds, groupBy, recheckOnly], () => { page.value = 1 })
 // The page's facts in runs of one group each; a group cut by a page break shows its header again on the next page.
 const pageGroups = computed(() => {
   const out: { key: string, facts: Fact[] }[] = []
@@ -147,6 +178,7 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
 
   <div v-if="(tab === 'facts' || tab === 'timeline') && canon?.length" class="filter">
     <input v-model="filter" type="search" placeholder="Search by character, place, word…" aria-label="Search canon">
+    <TimelineFilter v-model="tlF" />
     <template v-if="tab === 'facts'">
       <select v-model="kindF" aria-label="Fact kind">
         <option value="">All kinds</option>
@@ -221,17 +253,28 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
                 <UiBadge v-if="f.recheck === 'outdated'" tone="bad" dot>Evidence outdated</UiBadge>
                 <UiBadge v-else-if="f.recheck === 'unchanged'" tone="warn">Source updated</UiBadge>
                 <UiBadge v-if="f.origin === 'sample'" tone="pencil" title="Sample canon (preloaded): its quote is verified, but no person reviewed or decided it.">Sample</UiBadge>
+                <TimelineChip v-if="f.timeline_id !== 'main' || tlF" :id="f.timeline_id" :shared="isShared(f)" />
                 <span v-if="groupBy !== 'document'" class="src faint small">{{ docOf(f) }}</span>
                 <span v-if="otherDocs(f).length" class="more-src faint small" :title="`Also cites ${otherDocs(f).join(', ')}`">+{{ counted(otherDocs(f).length, 'more source') }}</span>
               </span>
             </button>
             <div v-if="open.has(f.id)" class="more">
               <div class="row">
-                <UiBadge v-if="f.time_label" :tone="f.precision === 'approximate' ? 'warn' : 'neutral'">{{ f.time_label }}</UiBadge>
+                <UiBadge v-if="f.time_label" :tone="f.precision === 'approximate' ? 'warn' : 'neutral'">{{ calendar.factLabel(f) }}</UiBadge>
                 <UiBadge v-if="f.version > 1">v{{ f.version }}</UiBadge>
                 <UiBadge v-if="f.origin === 'sample'" tone="pencil">Sample canon (preloaded)</UiBadge>
               </div>
               <FactSummary :fact="f" sources details />
+              <div v-if="branched" class="tl-move small">
+                <TimelineChip :id="f.timeline_id" :shared="isShared(f)" />
+                <label v-if="editor">Move to
+                  <select :value="f.timeline_set ? f.timeline_id : ''" :disabled="moving === f.id" :aria-label="`Timeline of ${f.statement}`" @change="moveFact(f.id, ($event.target as HTMLSelectElement).value)">
+                    <option value="">Its document’s timeline</option>
+                    <option v-for="t in timelines" :key="t.id" :value="t.id">{{ t.name }}</option>
+                  </select>
+                </label>
+                <span v-if="moveFailed && moving === ''" class="field-error" role="alert">{{ moveFailed }}</span>
+              </div>
               <template v-if="f.recheck === 'outdated'">
                 <ul class="outdated-evs" :aria-label="`Outdated evidence of this fact`">
                   <li v-for="ev in outdatedEvs(f)" :key="ev.id">
@@ -261,8 +304,8 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
     <EntityGraph :facts="canon!" :selected="entity" />
   </UiPanel>
 
-  <UiPanel v-else-if="tab === 'timeline'" title="Story timeline" description="One lane per character, by story time (Day 1 starts at 00:00; earlier days are D0, D-1, …) or in reading order.">
-    <StoryTimeline :facts="timelineFacts" :all-facts="canon!" />
+  <UiPanel v-else-if="tab === 'timeline'" title="Story timeline" :description="branched ? `One lane per timeline, each branch drawn from its branch point, or one lane per character. By story time (${calendar.axisNote()}) or in reading order.` : `One lane per character, by story time (${calendar.axisNote()}) or in reading order.`">
+    <StoryTimeline :facts="timelineFacts" :all-facts="canon!" :timelines="branched ? timelines : undefined" :focus="tlF || undefined" />
   </UiPanel>
 
   <section v-else class="stack">
@@ -280,13 +323,15 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
 </template>
 
 <style scoped>
+.tl-move { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.tl-move label { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); }
 .filter { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-4); }
 .filter input { flex: 1 1 240px; max-width: 420px; }
-.recheck-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); color: var(--ink); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; }
+.recheck-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised); color: var(--ink); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; }
 .recheck-toggle:hover { background: var(--sunken); }
 .recheck-toggle.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
 .recheck-toggle.on { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
-.recheck-toggle.on:not(.bad) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.recheck-toggle.on:not(.bad) { background: var(--action); border-color: var(--action-edge); color: var(--action-ink); }
 .recheck-head { display: grid; gap: var(--s-3); margin-bottom: var(--s-5); }
 .recheck-head > * { margin: 0; }
 .unchanged { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: flex-start; }
@@ -303,15 +348,16 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
 .group-by { display: inline-flex; flex-direction: row; align-items: center; gap: var(--s-2); color: var(--muted); font-weight: 500; }
 .group-by select { width: auto; }
 .group { margin-bottom: var(--s-5); }
-.group h2 { display: flex; align-items: baseline; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-.facts { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); overflow: hidden; }
+.group h2 { display: flex; align-items: baseline; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: var(--text-md); font-weight: 600; color: var(--ink); }
+.group h2 .faint { font: 500 var(--text-sm) var(--font-ui); }
+.facts { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev-panel); overflow: hidden; }
 .fact + .fact { border-top: 1px solid var(--line); }
 .line { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 44px; padding: 6px var(--s-4) 6px var(--s-3); border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .line:hover { background: var(--surface); }
-.line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.line:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .chev { flex: none; color: var(--faint); transform: rotate(-90deg); transition: transform var(--dur-1) var(--ease); }
 .open .chev { transform: none; }
-.text { flex: 1 1 auto; min-width: 0; font-family: var(--font-story); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.text { flex: 1 1 auto; min-width: 0; font-family: var(--font-story); font-size: var(--text-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .open .text { white-space: normal; }
 .flags { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .more-src { white-space: nowrap; }
@@ -321,7 +367,8 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
 .target { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft); scroll-margin-top: 72px; }
 .target .line:hover { background: none; }
 .pager { display: flex; align-items: center; justify-content: center; gap: var(--s-3); }
-.link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
+.link:hover { text-decoration-color: currentColor; }
 .lineage { margin: 0; padding-left: var(--s-3); border-left: 3px solid var(--line-strong); }
 .story { font-family: var(--font-story); color: var(--ink); }
 @media (max-width: 720px) {

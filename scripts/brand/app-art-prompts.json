@@ -1,0 +1,67 @@
+{
+  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations (scripts/brand/generate-art.mjs with ART_PROMPTS=scripts/brand/app-art-prompts.json)",
+  "page": "public/art/*.webp (LandingArt.vue: marketing heroes, features, use cases, help, CTA), repainted in the landing's warm painted style (c99)",
+  "model": "codex/gpt-image-2",
+  "background": "transparent",
+  "note": "Same file names and sizes as the graphite set they replace (spots 400px, story-world 960px), transparent so they sit on paper and on the dark theme. Optimised with ffmpeg libwebp (no ImageMagick on the build machine). Alt texts in the pages describe the subjects below. Not repainted (only the old signed-out home uses them, or nothing): pitch-stairs, pitch-timeline, pitch-wound, impact, voice. novelists is still the graphite file: its prompt timed out at the gateway on every attempt on 28 Nov 2026; rerun generate-art.mjs with ART_PROMPTS for it.",
+  "assets": {
+    "story-world": {
+      "size": "1024x1024",
+      "prompt": "Warm painted illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden afternoon light. One compact centred vignette, square, wide empty margins, every object fully visible. Transparent background: only the subject, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a small invented world like a tabletop model: a lighthouse on a rocky islet with sea spray, a winding road climbing to a mountain pass with a little bronze bell tower, green hills. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "import": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a shallow wooden tray receiving three kinds of source at once: a few loose script pages, a single index card and a small handheld voice recorder. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "review": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: two index cards side by side; the left card only lightly sketched in pale pencil with a dashed outline, the right card crisp cream paper with a bold marigold-yellow check mark in its corner; a yellow wooden pencil rests across the bottom. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "canon": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: an open hardback ledger with a fountain pen lying across its pages, a marigold ribbon bookmark, a few index cards tucked between the pages. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "conflicts": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: two small scene cards side by side, each with a tiny painted landscape, one a harbour and one a mountain pass, and the same small brass pocket watch with plain tick marks between them; a red editor's pencil has drawn a wavy red line linking the two cards. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "wiki": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a small wooden card-index drawer, slightly pulled open, full of upright cream index cards with blank coloured tabs at different heights; one card is lifted out and shows a tiny painted lighthouse; a brass drawer pull. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "export": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: three finished deliverables fanned out: a small teal clothbound book, a tablet showing a blank cream page, and a neat stack of printed pages tied with a marigold ribbon. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "team": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a ceramic desk cup holding four different writing tools: a yellow pencil, a fountain pen, a fine-liner and a stylus; beside it a small ring of three brass keys, one with a marigold tag. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "agents": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache texture, full colour, peach, teal and marigold, golden light. One centred object vignette, square, every object fully visible. Transparent background, no shadow. Subject: a brass desk lamp over an open ledger, a loose pencil-sketched index card beside it. No people, no text, no letters, no logos.",
+      "note": "Shortened after the longer prompt timed out at the gateway three times."
+    },
+    "security": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a closed leather ledger fastened with a brass clasp and a small brass padlock, sealed with a deep red wax seal, its brass key lying beside it. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "novelists": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache texture, full colour, peach, teal and marigold, golden light. One centred object vignette, square, every object fully visible. Transparent background, no shadow. Subject: a stack of manuscript pages tied with twine, coloured paper chapter tabs, one marigold, a fountain pen on top. No people, no text, no letters, no logos.",
+      "note": "Shortened after the longer prompt timed out at the gateway three times."
+    },
+    "games": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a painted quest map on a sheet of parchment, a dotted path winding through a mountain pass to a small bell tower, three carved wooden game tokens along the path, one marigold, a pair of dice and a small brass compass on the corner. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "screen": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a screenplay bound with two brass brads, a small film reel, a wooden clapperboard with a blank slate, and a row of three episode index cards pinned to a cork strip, the middle pin marigold. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    },
+    "worldbuilding": {
+      "size": "1024x1024",
+      "prompt": "Warm painted spot illustration, gouache and oil texture, full colour, rich saturated peach, teal, marigold and coral, golden light. One compact centred object vignette, square, wide empty margins, every object fully visible, readable at 140 pixels wide. Transparent background: only the objects, no table, no floor, no backdrop, no cast shadow, no frame. Subject: a small desk globe of an invented world with original teal seas and green and ochre coastlines on a brass stand, a folded painted map and a pair of brass dividers in front of it; one marigold pin on the globe. No people, no faces, no text, no letters, no numbers, no logos, no brands."
+    }
+  }
+}

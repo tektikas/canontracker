@@ -28,8 +28,8 @@ export default defineEventHandler(async (event) => {
   const newFactId = newId('fact')
   tx(() => {
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
-      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id)
-      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id from facts where id = ?`)
+      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id, timeline_id)
+      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id, timeline_id from facts where id = ?`)
       .run(newFactId, change.proposed_statement, `change:${id}`, now(), now(), rationale, by, agentToken(), old.id)
     // The prior source stays attached so the lineage is visible; it no longer states the new wording.
     db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id)

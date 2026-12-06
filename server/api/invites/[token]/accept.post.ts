@@ -6,6 +6,7 @@ export default defineEventHandler(async (event) => {
   if (!roleIn(invite.studio_id, user.id)) {
     if (invite.status !== 'valid')
       throw createError({ statusCode: 410, statusMessage: 'INVITE_' + invite.status.toUpperCase(), message: `This invite link was ${invite.status === 'used' ? 'already used' : invite.status}. Ask ${invite.created_by_name} for a new one.` })
+    assertSeatForJoin(invite.studio_id)
     tx(() => {
       db.prepare('insert into memberships values (?, ?, ?, ?)').run(invite.studio_id, user.id, invite.role, now())
       db.prepare('update invites set accepted_by = ?, accepted_at = ? where id = ?').run(user.id, now(), invite.id)

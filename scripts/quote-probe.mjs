@@ -117,7 +117,7 @@ const tok = (await a('/api/agent-tokens', { method: 'POST', body: { name: 'Quote
 const client = new Client({ name: 'quote-probe', version: '1.0.0' })
 await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${tok.secret}` } } }))
 const propose = async (quote, statement) => {
-  const r = await client.callTool({ name: 'sb_propose_candidate', arguments: { document: doc.id, quote, statement, kind: 'claim', subject: 'Days', predicate: 'at_sea' } })
+  const r = await client.callTool({ name: 'ct_propose_candidate', arguments: { document: doc.id, quote, statement, kind: 'claim', subject: 'Days', predicate: 'at_sea' } })
   return { isError: !!r.isError, data: JSON.parse(r.content[0].text) }
 }
 const good = await propose('Days 3-5 pass at sea', `The crew is at sea days 3 to 5 (${run}).`)

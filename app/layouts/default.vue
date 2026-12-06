@@ -2,6 +2,17 @@
 import type { IconName } from '~/components/ui/Icon.vue'
 
 const me = useMe()
+// The person's colour palette (Settings → Profile → Colours) on <html>, rendered on the server so the first paint has it. Only
+// this layout (the signed-in app) sets it: the public site, share links and print keep the default (app/assets/palettes.css).
+// The browser's theme-color follows the palette's page colour (the saved theme's is set by syncThemeColor, app/composables/theme.ts).
+useHead(() => ({
+  htmlAttrs: { 'data-palette': me.value?.user?.palette },
+  meta: [
+    { name: 'theme-color', content: paletteCanvas(me.value?.user?.palette, 'light'), media: '(prefers-color-scheme: light)' },
+    { name: 'theme-color', content: paletteCanvas(me.value?.user?.palette, 'dark'), media: '(prefers-color-scheme: dark)' },
+  ],
+}))
+const signup = useSignup()
 const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
 const { data: entities } = await useEntityList()
 await useEntityTypes()
@@ -27,6 +38,38 @@ onMounted(() => {
   desktopMq.addEventListener('change', closeOnDesktop)
 })
 onBeforeUnmount(() => desktopMq?.removeEventListener('change', closeOnDesktop))
+// Desktop: the sidebar is in the page's flow, never a scroll box of its own. Taller than the window, it scrolls with the page until
+// its bottom shows, then sticks (main.css reads --sidebar-over, how far it reaches past the window).
+const sidebar = ref<HTMLElement>()
+let sidebarRo: ResizeObserver | undefined
+const measureSidebar = () => {
+  const el = sidebar.value
+  if (el) el.style.setProperty('--sidebar-over', `${Math.max(0, Math.ceil(el.offsetHeight - window.innerHeight))}px`)
+}
+onMounted(() => {
+  sidebarRo = new ResizeObserver(measureSidebar)
+  if (sidebar.value) sidebarRo.observe(sidebar.value)
+  window.addEventListener('resize', measureSidebar)
+})
+onBeforeUnmount(() => { sidebarRo?.disconnect(); window.removeEventListener('resize', measureSidebar) })
+// Keyboard: the browser brings a focused link into view as if the sidebar scrolled with the page, but a stuck sidebar only moves
+// while the page is within --sidebar-over of its top. After the browser's own scroll, a focused control still outside the window
+// (Shift+Tab up a stuck sidebar left Review 9 px above it, c173r) is brought fully into view by scrolling the page just enough.
+const FOCUS_ROOM = 8
+const keepFocusInView = (e: FocusEvent) => {
+  const el = e.target as HTMLElement | null
+  const sb = sidebar.value
+  if (!el || !sb || !desktopMq?.matches) return
+  requestAnimationFrame(() => {
+    const over = Math.max(0, sb.offsetHeight - window.innerHeight)
+    if (!over) return
+    const r = el.getBoundingClientRect()
+    const shift = -sb.getBoundingClientRect().top // how far the sidebar sits above the window's top: min(scrollY, over)
+    const top = r.top + shift // the control's place in the sidebar
+    if (r.top < FOCUS_ROOM) window.scrollTo({ top: Math.max(0, top - FOCUS_ROOM), behavior: 'instant' })
+    else if (r.bottom > window.innerHeight - FOCUS_ROOM) window.scrollTo({ top: Math.min(over, top + r.height - window.innerHeight + FOCUS_ROOM), behavior: 'instant' })
+  })
+}
 
 // "2 hard · 3 soft" for the open conflicts; shared wording with Home and the Conflicts header.
 const severityCounts = (s?: { open_hard: number, open_soft: number } | null) => s && (s.open_hard || s.open_soft)
@@ -52,8 +95,8 @@ const groups = computed<{ label?: string, links: NavLink[] }[]>(() => [
     links: [
       { to: '/ask', label: 'Ask', icon: 'ask' },
       { to: '/research', label: 'Research', icon: 'research' },
-      { to: '/metrics', label: 'Metrics', icon: 'metrics' },
-      { to: '/agents/runs', label: 'Agent activity', icon: 'history' },
+      ...(me.value?.user?.site_admin ? [{ to: '/metrics', label: 'Metrics', icon: 'metrics' as const }] : []),
+      ...(me.value?.user?.site_admin ? [{ to: '/agents/runs', label: 'Agent activity', icon: 'history' as const }] : []),
       { to: '/audit', label: 'Audit log', icon: 'audit' },
       { to: '/export', label: 'Export & share', icon: 'link' },
     ],
@@ -97,6 +140,11 @@ function chatKey(e: KeyboardEvent) {
   toggleChat()
 }
 useHelpKey()
+// "What's new": once per signed-in person on the first page of the shell (the dialog marks it seen when closed); the account
+// menu and the palette reopen the recent releases.
+const { checkUnseen, openRecent } = useWhatsNew()
+const showNews = (close?: () => void) => { close?.(); navOpen.value = false; void openRecent() }
+watch(() => me.value?.user?.id, (id) => { if (import.meta.client && id) void checkUnseen(id) }, { immediate: true })
 watch(onAsk, (on) => { if (on) chat.value.open = false })
 onMounted(() => window.addEventListener('keydown', chatKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
@@ -117,7 +165,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
 
     <div class="scrim" @click="navOpen = false" />
 
-    <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+    <aside id="sidebar" ref="sidebar" class="sidebar" aria-label="Sidebar" @focusin="keepFocusInView">
       <div class="sidebar-head">
         <NuxtLink to="/" class="brand"><BrandMark />CanonTracker</NuxtLink>
         <button ref="navClose" class="icon-btn" type="button" aria-label="Close navigation" @click="navOpen = false">
@@ -166,6 +214,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
       </nav>
 
       <div class="sidebar-foot">
+        <AiMeter v-if="current" />
         <div class="foot-row">
         <UiMenu v-if="me?.user" label="Account" class="account">
           <template #trigger>
@@ -176,12 +225,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
             </span>
             <UiIcon name="chevrons" :size="16" class="switch-icon" />
           </template>
+          <template #default="{ close }">
           <div class="menu-label">{{ me.user.email }}</div>
           <NuxtLink to="/settings" class="menu-item"><UiIcon name="settings" :size="16" />Studio settings</NuxtLink>
+          <NuxtLink v-if="me.user.site_admin" to="/admin/settings" class="menu-item"><UiIcon name="lock" :size="16" />Site settings</NuxtLink>
           <NuxtLink to="/settings/team" class="menu-item"><UiIcon name="team" :size="16" />{{ canManage(me) ? 'Invite teammates' : 'Team' }}</NuxtLink>
           <a href="/help" target="_blank" rel="noopener" class="menu-item"><UiIcon name="help" :size="16" />Help</a>
+          <button type="button" class="menu-item" @click="showNews(close)"><UiIcon name="sparkles" :size="16" />What’s new</button>
           <hr class="menu-sep">
           <button type="button" class="menu-item" @click="logOut"><UiIcon name="logout" :size="16" />Log out</button>
+          </template>
         </UiMenu>
         <ThemeToggle />
         </div>
@@ -196,8 +249,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
       </p>
       <p v-if="me?.user?.guest" class="notice info viewer-note guest-note">
         <UiIcon name="demo" :size="16" />
-        <span>You’re exploring a demo account. It isn’t saved to an email; <NuxtLink to="/signup">sign up</NuxtLink> to keep your own work.</span>
+        <span v-if="signup.open">You’re exploring a demo account. It isn’t saved to an email; <NuxtLink to="/signup">sign up</NuxtLink> to keep your own work.</span>
+        <span v-else>You’re exploring a demo account. It isn’t saved to an email; <NuxtLink to="/waitlist">join the waitlist</NuxtLink> to hear when you can open your own.</span>
       </p>
+      <EmailBanner />
+      <BillingBanner />
       <slot />
     </main>
 
@@ -222,6 +278,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
     </button>
     <ChatDrawer />
     <CommandPalette />
+    <WhatsNew />
     <MentionCard />
     <GuidedTour />
   </div>
@@ -241,24 +298,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
 .sidebar-foot { margin-top: auto; display: grid; gap: var(--s-2); }
 .foot-row { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .foot-row .account { flex: 1; min-width: 0; }
-.avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: var(--text-xs); font-weight: 700; }
+.avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-strong); font-size: var(--text-xs); font-weight: 700; }
 .search-btn { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); color: var(--muted); font: inherit; cursor: pointer; }
 .search-btn:hover { border-color: var(--line-strong); color: var(--ink); }
 .search-label { flex: 1; text-align: left; }
 .viewer-note { margin-bottom: var(--s-5); }
 .viewer-note svg { flex: none; margin-top: 2px; }
-.topbar-name { overflow: hidden; text-overflow: ellipsis; }
+.topbar-name { overflow: hidden; text-overflow: ellipsis; font-size: var(--text-md); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chat-fab {
   position: fixed; right: var(--s-5); bottom: var(--s-5); z-index: 20; display: inline-flex; align-items: center; gap: var(--s-2);
-  min-height: 44px; padding: 0 var(--s-4) 0 var(--s-3); border: 1px solid var(--accent-strong); border-radius: 999px;
-  background: var(--accent); color: var(--accent-ink); font: 600 var(--text-base) var(--font-ui); box-shadow: var(--elev-overlay); cursor: pointer;
+  min-height: 44px; padding: 0 var(--s-4) 0 var(--s-3); border: 1px solid var(--action-edge); border-radius: var(--r-pill);
+  background: var(--action); color: var(--action-ink); font: 700 var(--text-base) var(--font-ui); box-shadow: var(--elev-overlay); cursor: pointer;
 }
-.chat-fab:hover { background: var(--accent-strong); }
+.chat-fab:hover { background: var(--action-hover); }
 @media (max-width: 720px) { .chat-fab { display: none; } }
 .shell { position: relative; }
 /* Desktop: the ? sits in the page's top-right corner; below 900px it moves into the top bar. */
 .shell-help { position: absolute; top: var(--s-1); right: var(--s-2); }
 @media (max-width: 900px) { .shell-help { display: none; } }
 .nav-sub { margin: -2px 0 4px calc(var(--s-3) + 28px); font-size: var(--text-xs); color: var(--faint); }
+/* A shorter window (main.css tightens the nav the same way): smaller studio, search, brand and account blocks. */
+@media (min-width: 901px) and (max-height: 900px) {
+  .switcher :deep(.menu-trigger) { padding-block: 4px; }
+  .search-btn { min-height: 30px; padding-block: 4px; }
+  .sidebar-head .brand { padding-block: 2px; }
+  .nav-sub { margin-bottom: 2px; line-height: 1.3; }
+  .account :deep(.menu-trigger) { padding-block: 4px; }
+}
 </style>

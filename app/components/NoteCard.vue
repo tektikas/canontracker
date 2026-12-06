@@ -54,10 +54,10 @@ const line = computed(() => `line ${props.note.start_line}${props.note.end_line 
 .note.done .note-body { color: var(--muted); }
 .note:focus-visible, .note.flash { border-color: var(--accent); }
 .note-top { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; justify-content: space-between; }
-.note-quote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line-strong); font-family: var(--font-story); font-style: italic; font-size: var(--text-sm); color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.note-quote { margin: 0; padding-left: 10px; border-left: 2px solid var(--action-edge); font-family: var(--font-story); font-style: italic; font-size: var(--text-sm); color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .note-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note-src { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); text-decoration: none; }
-.note-src:hover { color: var(--accent); }
+.note-src:hover { text-decoration: underline; text-decoration-color: var(--action-edge); }
 .note-actions { margin-top: 2px; }
 .warn-text { margin: 0; color: var(--warn); }
 </style>

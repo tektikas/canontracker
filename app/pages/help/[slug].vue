@@ -102,29 +102,31 @@ function follow(e: MouseEvent) {
 </template>
 
 <style scoped>
-.help { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-6) var(--mk-pad) 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--s-7); align-items: start; }
+.help { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-5) var(--mk-pad) 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--s-7); align-items: start; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.side { position: sticky; top: 80px; max-height: calc(100vh - 100px); overflow-y: auto; }
+/* The topic rows have a 10px inset (HelpTopics); the list reaches 10px into the gutter so their words still line up with the
+   page's text edge (the logo above) while the current row's tint has room around them. */
+.side { position: sticky; top: 88px; max-height: calc(100vh - 108px); overflow-y: auto; margin-left: -10px; }
 .side-menu { display: none; }
 .doc { min-width: 0; max-width: 820px; }
-.crumb { display: inline-block; margin-bottom: var(--s-3); color: var(--muted); font-weight: 500; }
-h1 { font-size: clamp(1.9rem, 1.4rem + 1.6vw, 2.6rem); line-height: 1.1; letter-spacing: -0.03em; margin-bottom: var(--s-3); }
-.lead { font-size: 1.125rem; line-height: 1.6; color: var(--muted); margin: 0 0 var(--s-3); max-width: 64ch; }
+.crumb { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: var(--s-1); color: var(--muted); font-weight: 600; }
+h1 { font-size: clamp(2rem, 1.4rem + 2vw, 2.9rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.02em; margin-bottom: var(--s-3); text-wrap: balance; }
+.lead { font-size: 1.15em; line-height: 1.55; color: var(--muted); margin: 0 0 var(--s-3); max-width: 64ch; }
 .where { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0 0 var(--s-5); color: var(--muted); }
 .where > span:first-child { font-weight: 600; color: var(--ink); }
 .shot { margin-bottom: var(--s-5); }
 section { margin-top: var(--s-6); }
-section h2 { font-size: var(--text-lg); letter-spacing: -0.01em; margin: 0 0 var(--s-3); }
+section h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 var(--s-3); }
 section p, section li, .roles dd { line-height: 1.6; max-width: 70ch; }
 .doc :deep(b.ui) { font-weight: 600; color: var(--ink); }
 .doc :deep(code) { font-family: var(--font-code); font-size: 0.9em; padding: 1px 5px; border-radius: var(--r-sm); background: var(--sunken); }
-.doc :deep(a) { color: var(--accent); }
+.doc :deep(a) { color: var(--ink); text-decoration-color: var(--action-edge); }
 .see { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s-2); }
 .see b { display: block; }
 .see span { color: var(--muted); }
 .steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s-2); }
-.steps li::marker { color: var(--accent); font-weight: 600; }
+.steps li::marker { color: var(--accent); font-weight: 700; }
 ul { padding-left: 1.2em; display: grid; gap: var(--s-1); }
 .roles { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-5); margin: 0 0 var(--s-3); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); }
 .roles dt { font-weight: 600; }
@@ -135,19 +137,19 @@ ul { padding-left: 1.2em; display: grid; gap: var(--s-1); }
 .keys td { padding: 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .keys td:first-child { width: 140px; padding-right: var(--s-4); }
 .related ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
-.related a { display: grid; gap: 2px; height: 100%; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); text-decoration: none; }
-.related a:hover { border-color: var(--accent); }
-.related a span { color: var(--muted); font-size: var(--text-sm); line-height: 1.45; }
+.related a { display: grid; gap: 2px; height: 100%; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); text-decoration: none; }
+.related a:hover { border-color: var(--action-edge); }
+.related a span { color: var(--muted); font-size: var(--text-base); line-height: 1.45; }
 
 @media (max-width: 900px) {
   .help { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); padding-top: var(--s-4); }
-  .side { position: static; max-height: none; overflow: visible; }
+  .side { position: static; max-height: none; overflow: visible; margin-left: 0; }
   .side-desk { display: none; }
   .side-menu { display: block; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); }
   .side-menu summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 var(--s-4); font-weight: 500; cursor: pointer; list-style: none; }
   .side-menu summary::-webkit-details-marker { display: none; }
   .side-menu[open] summary :deep(svg) { transform: rotate(180deg); }
-  .side-menu > nav { padding: var(--s-2) var(--s-4) var(--s-4); }
+  .side-menu > nav { padding: var(--s-2) calc(var(--s-4) - 10px) var(--s-4); }
   .related ul { grid-template-columns: minmax(0, 1fr); }
   .roles { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .roles dd + dt { margin-top: var(--s-2); }

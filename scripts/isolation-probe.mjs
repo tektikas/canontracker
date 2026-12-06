@@ -9,6 +9,13 @@ import { DatabaseSync } from 'node:sqlite'
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dataDir = process.argv[3]
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body, admin = true) => METRICS_ADMIN && admin
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 
 function client() {
   let cookie = ''
@@ -26,15 +33,15 @@ function client() {
   call.absorb = (headers) => { const set = headers.map(c => c.split(';')[0]); if (set.length) cookie = set.join('; ') }
   return call
 }
-async function account(name) {
+async function account(name, admin = false) {
   const c = client()
-  const r = await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' } })
+  const r = await enter(c, { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' }, admin)
   assert.equal(r.status, 200, `signup ${name}: ${JSON.stringify(r.data)}`)
   return c
 }
 const check = (label, actual, expected) => { assert.equal(actual, expected, label); console.log(`ok  ${label} (${actual})`) }
 
-const a = await account('Ada')
+const a = await account('Ada', true)
 const studioA = (await a('/api/studios', { method: 'POST', body: { name: 'Tidewright' } })).data
 await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studioA.id } })
 check('A loads demo into own project', (await a('/api/demo/load', { method: 'POST' })).status, 200)

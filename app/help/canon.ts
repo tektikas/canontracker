@@ -7,21 +7,22 @@ export default [
     title: 'Review',
     summary: 'Decide on the facts the AI proposed: accept them into canon, correct them first, or reject them with a reason.',
     where: 'Sidebar → **Review**',
-    shot: { name: 'review', alt: 'The Review queue in The Ashbell Pass sample: a blocked candidate whose quote is not in the source, the source document beside it, and the queue below.' },
+    shot: { name: 'review', alt: 'The Review queue in The Ashbell Pass sample: a blocked candidate whose quote is not in the source, the source passage under it, and the queue beside it.' },
     see: [
       { label: 'Progress', text: 'How many candidates have a decision and how many are left.' },
-      { label: 'Candidate', text: 'The proposed fact: its statement, who or what it names, its story time, the quote it rests on and where that quote comes from. A badge shows the AI’s confidence, or **Agent proposal** when an agent sent it over MCP.' },
-      { label: 'AI critic', text: 'A second AI reading of the candidate against its passage: keep, reject or needs edit, with one line on why. It is advice only.' },
-      { label: 'Source', text: 'The document the quote comes from, open at the passage, with the quoted words marked. **Open document** opens it in the reader.' },
-      { label: 'Queue', text: 'Every candidate still waiting. Filter and sort it by the AI critic’s opinion, and accept verified candidates in bulk.' },
-      { label: 'Rejected', text: 'Rejected candidates with who rejected them and why. They are kept for the audit trail and never become canon.' },
+      { label: 'Candidate', text: 'The proposed fact: its statement, who or what it names, its story time, the quote it rests on and where that quote comes from. A badge shows the AI’s confidence, or **Agent proposal** when an agent sent it over MCP. A candidate sent from a document’s **Create entity** says so, with a link to that document.' },
+      { label: 'AI note', text: 'A second AI reading of the candidate against its passage: **No issue found**, **Says reject** or **Says needs edit**, with one line on why. It is advice, not a check: “No issue found” doesn’t mean the fact is right, so read the quote yourself.' },
+      { label: 'Source', text: 'The passage the quote comes from with a few around it, the quoted words marked. A long passage is cut around the quoted words. **Show more context** reads a little further on both sides, each time a few paragraphs more; **Show less** (in the source’s header, which stays in view) folds it back, and **Open document** opens the whole text in the reader.' },
+      { label: 'Queue', text: 'Every candidate still waiting, with a count (“3 of 14 waiting” when filters narrow it) and **Clear filters**. **Filters** unfolds the choices: **Document**, **Folder**, in a project with branches **Timeline**, and **AI note** (what the AI note says, or none yet); it opens by itself while a filter is on. **Show AI flags first** sorts the list. **Ask for AI notes** reads the verified candidates that have no current note. Only notes that flag something show a badge in the list. Candidates one **Create entity** sent sit together under the page name they are about. Editors get **Bulk accept…**; viewers see “View only”.' },
+      { label: 'Language notice', text: 'A notice when some candidates aren’t in the project’s language, with **Show them**; editors also get **Re-phrase in** and a link to **Language settings**. See [Projects](/help/projects).' },
+      { label: 'Rejected', text: 'Rejected candidates, each with who rejected it and why. Candidates a new version of their source rejected for you say **Rejected automatically**, and those a review re-run closed give that as the reason. Editors get **Reopen** on each. They are kept for the audit trail and never become canon.' },
     ],
     tasks: [
       {
         title: 'Accept a candidate',
         steps: [
           'Read the statement and compare the quote with the marked passage in the source.',
-          'Check the **AI critic** opinion if there is one; it is advice, the decision is yours.',
+          'Check the **AI note** if there is one; it is advice, the decision is yours.',
           'Select **Accept** (or press `A`) to add the fact to canon with your name on it.',
           'The next candidate opens; use `J` and `K` to move through the queue.',
         ],
@@ -30,7 +31,7 @@ export default [
         title: 'Correct a candidate, then accept it',
         steps: [
           'Select **Edit & accept** (or press `E`).',
-          'Fix the **Statement**, **Subject**, **Predicate** or **Object**, and the story time in **From** and **Until**, for example `D2 14:30`.',
+          'Fix the **Statement**, **Subject**, **Predicate** or **Object**, and the story time in **From** and **Until**, for example `D2 14:30`, or a date such as `13 March 2031 14:30` when the project has a story calendar.',
           'Tick **Roughly** when the source gives only an approximate time.',
           'Add a **Note** if you want the reason in the audit log, then select **Save & accept**.',
         ],
@@ -46,9 +47,26 @@ export default [
       {
         title: 'Accept many at once',
         steps: [
-          'In **Queue**, select the bulk accept button for all verified candidates, or the one for the candidates the AI critic keeps.',
-          'Read the list in the dialog: every quote in it appears word for word in its source.',
-          'Close the dialog and decide one on its own if you are unsure of it; otherwise confirm.',
+          'In **Queue**, select **Bulk accept…**. It offers the candidates with verified quotes; the count is what you will accept. AI notes never narrow it.',
+          'The set comes from the **Document**, **Folder** and **Timeline** you picked (the menu says “From: …”). The **AI note** filter and **Show AI flags first** don’t narrow it.',
+          'Read the list in the dialog: it says how many candidates become canon under your name, and every quote in it appears word for word in its source. Untick any you want to decide on their own.',
+          'Select **Cancel** to leave everything waiting, or the accept button, which repeats the number, to confirm. Candidates that changed since you opened the list are taken out and nothing is accepted until you read the list again.',
+        ],
+      },
+      {
+        title: 'Reopen a rejected candidate',
+        steps: [
+          'Open **Rejected** under the queue.',
+          'Read why it was rejected. For one a new version of its source rejected, the line says whether the passage changed or is gone, and links to that version.',
+          'Select **Reopen**; the candidate goes back to the queue, still pending. Nothing becomes canon until you accept it.',
+        ],
+      },
+      {
+        title: 'Put candidates in the project’s language',
+        steps: [
+          'When the notice above the queue says some candidates aren’t in the project’s language, select **Re-phrase in** and the language (it is the button’s label).',
+          'The AI rewrites only the wording of those candidates, up to 200 a run; names, quotes, times and sources stay as they are. A rewording that loses or respells a name is dropped and that candidate stays as it was.',
+          'The candidates stay in the queue, still waiting for you. Their AI notes read as earlier, because the wording changed; use **Ask again** for a new one.',
         ],
       },
     ],
@@ -58,12 +76,46 @@ export default [
         text: 'A candidate whose quote is not in the source word for word is marked **Blocked** and can’t be accepted, by hand or in bulk. Reject it. If the fact is true, select the real sentence in the source and use **Add fact**.',
       },
       {
-        title: 'The AI critic',
+        title: 'Keeps your place',
         points: [
-          'It reads each verified candidate with its passage and the canon about the same names, and says keep, reject or needs edit, with a reason such as **Figurative** or **Duplicate**.',
+          'Review is one page and the page is the only thing that scrolls: nothing scrolls inside a box of its own. On a wide screen the candidate and its source run down the left and the queue down the right, and the candidate stays on screen while you scroll the queue, as long as it fits in the window (with a form open it scrolls with the page). On a phone or tablet it is one column: the candidate, then its source, then the queue.',
+          '**Accept**, **Edit & accept** and **Reject…** stay at the bottom of the window while any of the candidate is on screen, so they are always in reach, even on a long card.',
+          'Pick a candidate in the queue and the page scrolls to the top of its card. If the card is out of sight, `A`, `E` and `R` only bring it back into view first, so you always see the quote you decide on. After **Accept**, **Edit & accept** or **Reject…** the next candidate opens; the page scrolls to its top only if that top was off the window, and stays put otherwise. A short confirmation (**Accepted into canon**, **Rejected**) appears above the buttons and goes away on its own. While a dialog such as the **Bulk accept…** confirmation is open, the page behind it stays still.',
+          'The queue shows 30 candidates at a time; **Show 30 more** adds the next 30 and says how many are left. The candidate you have open is always listed.',
+          'Time and note are behind a toggle on a phone, so the form stays short.',
+        ],
+      },
+      {
+        title: 'When a source gets a new version',
+        points: [
+          'Waiting candidates are sorted out for you when a new version of their source is saved. If the quote is still in the new version, the candidate moves to it and stays in the queue; edits around the quote don’t matter.',
+          'If the passage was edited so the quote is gone, the candidate is rejected with the reason “Changed in the newer version”; if the passage is gone, “Not in the newer version”. Both name the version and link to it under **Rejected**.',
+          'A candidate that is also backed by a verified quote in another document stays in the queue.',
+          'This is never an accept: nothing becomes canon, and canon facts are not moved. A person re-checks those; see [Versions and re-check](/help/versions-and-recheck).',
+          'If you disagree, select **Reopen**. If the new version states the same fact in words it really holds, the AI proposes it again as a fresh candidate.',
+        ],
+      },
+      {
+        title: 'After a review re-run',
+        text: 'When a studio owner runs **Re-run review** (see [Projects](/help/projects)), every waiting candidate is closed first with the reason “Closed by a review re-run started by …” and the date, so it shows under **Rejected** with **Reopen**. The AI then reads the latest version of every source again and proposes new candidates. Anything that repeats canon isn’t shown again, and a fact a person rejected stays rejected. A new candidate that contradicts canon waits here like any other; when you accept it, its conflict opens at once.',
+      },
+      {
+        title: 'AI notes',
+        points: [
+          'The AI critic reads each verified candidate with its passage and the canon about the same names, and writes an **AI note**: **No issue found**, **Says reject** or **Says needs edit**, with a reason such as **Figurative** or **Duplicate**.',
+          '“No issue found” is not an approval: the AI finds no issue with almost every candidate, including some that are wrong or not worth keeping. Use the flags as hints and decide each candidate on its quote.',
           'A needs-edit opinion comes with a suggested correction; **Use in Edit & accept** copies it into the edit form for you to check.',
-          'If the candidate or the canon about its names changed since, the opinion says so; select **Ask again** for a fresh one, or **Ask the AI critic** when there is none.',
+          'If the candidate or the canon about its names changed since, the opinion says so; select **Ask again** for a fresh one, or **Ask for an AI note** when there is none.',
           'It never changes a fact. Only your decision does.',
+        ],
+      },
+      {
+        title: 'Candidates in another language',
+        points: [
+          'When the AI is live and some candidates are worded in a language other than the project’s, a notice at the top says how many, for example “3 candidates aren’t in Turkish, the project’s language.”',
+          'Select **Show them** to see exactly those candidates, and nothing else, in the queue; **Clear filters** brings the rest back. The list is the one the notice counts and the one **Re-phrase in** sends, so you can read them before you re-phrase.',
+          'A sentence in the project’s language with names, loanwords or a title in another language is not flagged, and a statement too short to tell is never counted.',
+          'Editors can select **Re-phrase in** and the language in the notice; only the wording changes, and each candidate stays pending for your decision. Viewers see the notice and the list but not the button.',
         ],
       },
       {
@@ -77,11 +129,11 @@ export default [
       },
     ],
     roles: [
-      { role: 'Viewer', can: 'Read the queue, the candidates, the AI critic opinions and the rejected list.' },
-      { role: 'Editor, admin, owner', can: 'Accept, edit and accept, reject, bulk accept and ask the AI critic.' },
+      { role: 'Viewer', can: 'Read the queue, the candidates, the AI notes and the rejected list, and list the candidates in another language with **Show them**.' },
+      { role: 'Editor, admin, owner', can: 'Accept, edit and accept, reject, reopen a rejected candidate, bulk accept, re-phrase candidates and ask for AI notes. Agents never decide: **Reopen** is refused over MCP like accepting.' },
     ],
-    related: ['candidates-and-canon', 'evidence', 'canon', 'reader', 'merges', 'shortcuts'],
-    keywords: ['accept', 'reject', 'critic', 'candidate', 'queue', 'blocked', 'quote', 'bulk', 'agent proposal', 'pencil'],
+    related: ['candidates-and-canon', 'evidence', 'canon', 'reader', 'versions-and-recheck', 'projects', 'timelines', 'merges', 'shortcuts'],
+    keywords: ['accept', 'reject', 'reopen', 'critic', 'candidate', 'queue', 'blocked', 'quote', 'bulk', 'agent proposal', 'pencil', 'new version', 'rejected automatically', 're-run review', 'language', 're-phrase', 'phone'],
   },
   {
     slug: 'canon',
@@ -92,10 +144,10 @@ export default [
     shot: { name: 'canon', alt: 'The Canon facts list in The Ashbell Pass sample, grouped by kind, with search and filters above it.' },
     see: [
       { label: 'Tabs', text: '**Facts**, **Graph**, **Timeline** and **Superseded**.' },
-      { label: 'Filters', text: 'Search by name, place or word; filter by kind and document; **Needs re-check** shows only facts whose evidence went out of date.' },
+      { label: 'Filters', text: 'Search by name, place or word; filter by kind and document; **Needs re-check** shows only facts whose evidence went out of date. In a project with branches, **All timelines** narrows the list to what one timeline sees; each fact shows its timeline, and an editor can use **Move to** on its line to put it on another one (a person’s decision, never an agent’s). See [Timelines](/help/timelines).' },
       { label: 'Facts list', text: 'One line per fact, grouped by kind, entity or document (**Group by**). Open a line to see its story time, its verified quotes and its sources.' },
       { label: 'Graph', text: 'Who and what is linked to whom in canon, coloured by entity type, with a search box to find an entity and zoom buttons.' },
-      { label: 'Timeline', text: 'The **Story timeline**, one lane per character (the 12 with most facts until **Show all**). **Story time** places timed facts by story time: Day 1 starts at 00:00; earlier days are D0, D-1 and so on. **Reading order** runs along your documents in manuscript order (folder, then title) and puts each fact at the first chapter that cites it: where it is told, not when it happens. A novel that never says “Day 3” still gets a timeline. Story time opens first when enough facts have a time; switch with the two buttons.' },
+      { label: 'Timeline', text: 'The **Story timeline**, one lane per character (the 12 with most facts until **Show all**). **Story time** places timed facts by story time, labelled in the project’s story calendar (Project settings): numbered days, where Day 1 starts at 00:00 and earlier days are D0, D-1 and so on, or dates when the project has real dates or its own calendar. **Reading order** runs along your documents in manuscript order (folder, then title) and puts each fact at the first chapter that cites it: where it is told, not when it happens. A novel that never says “Day 3” still gets a timeline. Story time opens first when enough facts have a time; switch with the two buttons. In a project with branches, **By timeline** draws one lane per timeline (the shared history greyed on each branch) and **By character** goes back to one lane per character.' },
       { label: 'Superseded', text: 'Earlier versions of facts that an accepted change replaced, with the version that replaced them. They are kept, never deleted.' },
     ],
     tasks: [
@@ -175,7 +227,7 @@ export default [
       {
         title: 'Change the entity types',
         steps: [
-          'Select **Edit types** to open the project’s entity types.',
+          'Select **Entity types** to open the project’s entity types.',
           'Rename, recolour or add types there; pages keep their type.',
         ],
       },
@@ -186,6 +238,7 @@ export default [
         points: [
           'Every name in accepted canon gets a page, marked **From canon**. Its type is a guess; change it on the page if it is wrong.',
           'Pages you add by hand cover anything canon doesn’t name yet.',
+          'A document’s **Create entity** has the AI propose one page and its facts from that document (see [Reader](/help/reader)). The facts go to Review as candidates; the page is filed, with the type and aliases you kept, when someone accepts the first of them. If the name is already a page, the facts can go to that page instead.',
           'Summaries, aliases, fields, notes and portraits are editorial. They never become canon and are never used for conflicts or impact.',
         ],
       },
@@ -278,7 +331,7 @@ export default [
     shot: { name: 'conflicts', alt: 'Conflict candidates in The Ashbell Pass sample: a hard, rule-based relationship conflict with Source A and Source B side by side.' },
     see: [
       { label: 'Tabs', text: '**To judge** (open conflicts) and **Decided**.' },
-      { label: 'Severity bar', text: 'Open hard and soft counts, a filter by severity and **Hard first** to sort.' },
+      { label: 'Severity bar', text: 'Open hard and soft counts, a filter by severity and **Hard first** to sort. In a project with branches, **All timelines** shows only the conflicts one timeline sees.' },
       { label: 'Conflict card', text: 'Severity, status, whether it is **Rule-based** or **AI-suggested**, the confidence, the rule it broke and one line on the clash.' },
       { label: 'Source A and Source B', text: 'The two canon facts that clash, each with its verified quote and source.' },
       { label: 'Decision', text: 'A required rationale and three decisions: **Confirm conflict**, **False alarm** or **Uncertain**.' },
@@ -320,14 +373,14 @@ export default [
       },
       {
         title: 'Deciding never edits canon',
-        text: 'A conflict is a possible problem for you to judge, not a change. To fix a fact, propose a change on the Changes page. A conflict that only existed because two pages were one closes as **Resolved by merge** when they are merged.',
+        text: 'A conflict is a possible problem for you to judge, not a change. To fix a fact, propose a change on the Changes page. A conflict that only existed because two pages were one closes as **Resolved by merge** when they are merged. When a fact moves to another timeline and the two facts can no longer see each other, it closes as **Resolved by timeline**; if they come back into view of each other it opens again. See [Timelines](/help/timelines).',
       },
     ],
     roles: [
       { role: 'Viewer', can: 'Read conflicts and decisions.' },
       { role: 'Editor, admin, owner', can: 'Scan canon, judge conflicts and change their severity.' },
     ],
-    related: ['conflict-rules', 'canon', 'changes', 'merges'],
+    related: ['conflict-rules', 'canon', 'changes', 'timelines', 'merges'],
     keywords: ['scan', 'continuity', 'clash', 'overlap', 'travel time', 'world rule', 'false alarm', 'severity'],
   },
   {

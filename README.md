@@ -10,7 +10,7 @@ Meta AI Developer Hackathon · Startup track. **Demo video:** [youtu.be/tb1EZ1d2
 2. Follow the tour's five steps in **Broken Tide**: reject a figurative "sister" the AI took literally, see a made-up quote that can't get into canon, accept what holds up, catch a conflict, and see which scenes a rule change would affect before it ships.
 3. Switch project (top left) to **The Ashbell Pass**, a game with 28 documents, or **Sherlock Holmes**, 31 chapters and stories by Doyle.
 4. Try the AI on your own text: drop a `.md`, `.txt` or `.docx` on the Library, or ask a question in **Ask**. On the live site these run on Muse Spark.
-5. Open **Agent activity** to see every AI run: model, prompt version, steps and what people did with the result.
+5. Site admins can open **Agent activity** to see every AI run: model, prompt version, steps and what people did with the result.
 
 The samples open with most canon in place, labelled "Sample canon (preloaded)"; their AI output was recorded from real Muse runs and replays, so the demo opens at once. Anything you upload is read live. Every canon fact still cites a passage, and nothing becomes canon without a person.
 
@@ -26,8 +26,8 @@ The samples open with most canon in place, labelled "Sample canon (preloaded)"; 
 - Ask (team conversations grounded in canon), Research (web sources and calculators, never canon) and Continuity checks of a draft.
 - Voice: recordings become timed transcripts, script vs recording flags lines that contradict canon, and dictation in Write and Ask.
 - Export the story bible as Markdown, print PDF or EPUB, the manuscript as a book, and read-only share links.
-- A 37-tool MCP server for agents with propose and full tokens; canon decisions stay human-only.
-- An append-only audit log, Agent activity for every AI run, and Metrics against gold sets.
+- A 36-tool MCP server for agents with propose and full tokens; canon decisions stay human-only.
+- An append-only audit log, and, for site admins, Agent activity for every AI run and Metrics against gold sets.
 - Six samples, including three public-domain classics, and a one-click **Try the demo** guest account.
 - One serial quality gate, `pnpm check`: typecheck, build, self-checks and HTTP probes against isolated production servers.
 
@@ -42,17 +42,17 @@ Built by **Umurcan (Umur) Görür**, solo, at [TekTık](https://tektik.ai). The 
 - **Muse Spark 1.3** extracts candidates, gives critic opinions, answers from canon and suggests world-rule violations. Bounded Responses agents combine web search with deterministic calculators for Research and call the app's own MCP read/check tools for Continuity.
 - **Muse Voice Transcribe 1.0** turns recordings into timestamped transcripts and fills dictation in Write and Ask. Entity names are recognition hints; script comparison uses deterministic rules to check changed lines against canon.
 - **Muse Image 1.0** creates editorial portraits and document covers; images never become canon evidence.
-- **Muse Code** connects directly over MCP. CanonTracker's 37 MCP tools share the web app's permissions, validation and audit. Muse Spark API clients use the bridge script generated in Settings → Agents & API.
+- **Muse Code** connects directly over MCP. CanonTracker's 36 MCP tools share the web app's permissions, validation and audit. Muse Spark API clients use the bridge script generated in Settings → Agents & API.
 
-CanonTracker's own AI cannot accept canon, and neither can a connected agent: agents read canon, check facts and propose; a person decides in CanonTracker. Quotes are checked against stored passages; no evidence means `unknown`. Calls and tool steps are inspectable in Agent activity and Metrics. [Meta API notes](docs/meta-api-notes.md) document dated live observations, redacted responses, API constraints and reproducible contract tests.
+CanonTracker's own AI cannot accept canon, and neither can a connected agent: agents read canon, check facts and propose; a person decides in CanonTracker. Quotes are checked against stored passages; no evidence means `unknown`. Calls and tool steps are inspectable by site admins in Agent activity and Metrics. [Meta API notes](docs/meta-api-notes.md) document dated live observations, redacted responses, API constraints and reproducible contract tests.
 
 ## Run it (about 5 minutes, no API key)
 
 Use **Node 24** and **pnpm 12.16.1** (`mise install` reads `mise.toml`, or install these versions yourself). Install **ffmpeg and ffprobe** for audio conversion, including the voice sample.
 
 ```sh
-git clone https://github.com/tektikas/canontracker storybible
-cd storybible
+git clone https://github.com/tektikas/canontracker.git
+cd canontracker
 pnpm install
 # Create .env from the example, filling the session password without printing it.
 node -e "const fs = require('node:fs'); const crypto = require('node:crypto'); try { fs.writeFileSync('.env', fs.readFileSync('.env.example', 'utf8').replace('NUXT_SESSION_PASSWORD=', 'NUXT_SESSION_PASSWORD=' + crypto.randomBytes(24).toString('hex')), { flag: 'wx' }); } catch (error) { if (error.code !== 'EEXIST') throw error; console.error('.env already exists; keeping it unchanged.'); process.exit(1); }"
@@ -94,10 +94,10 @@ The model adapter is `server/utils/model.ts`; multi-step Responses calls run in 
 | Ask / Canon | Answers a question from accepted canon only, with citations; no evidence means `unknown`. | Muse Spark 1.3 | Chat completions | CanonTracker server |
 | Transcriber | Turns audio into text: recordings (voice-actor takes, table reads, interviews, voice notes) become read-only transcripts with a time on every passage (citations play "at 02:14"), and dictation fills the writer and Ask. Sends the project's entity names as recognition keywords. Script vs recording then flags changed or ad-libbed lines that contradict canon (deterministic rules, no model). | Muse Voice Transcribe 1.0 | Speech to text (`/asr/transcribe`, multipart WAV, ENDPOINTING turns, `keywords`) | CanonTracker server (audio converted with ffmpeg) |
 | Illustrator | Generates entity portraits and document covers (editorial, never canon). | Muse Image 1.0 | Images (`/images/generations`) | CanonTracker server |
-| MCP bridge | Relays Muse Spark function calls to the app's 37 MCP tools. Token level and the person's live role determine allowed actions; no token can make a canon decision, and edits with a full token are attributed to that person and marked via agent. Settings → Agents & API generates the bridge script. | Muse Spark 1.3 | Chat completions with function calling | User's machine (script); `/mcp` on the server |
+| MCP bridge | Relays Muse Spark function calls to the app's 36 MCP tools. Token level and the person's live role determine allowed actions; no token can make a canon decision, and edits with a full token are attributed to that person and marked via agent. Settings → Agents & API generates the bridge script. | Muse Spark 1.3 | Chat completions with function calling | User's machine (script); `/mcp` on the server |
 | Research | Answers real-world questions with a verdict, quotes checked on fetched pages and deterministic calculators (physics, sky, calendars, period travel, time since death). A bounded agent; results are research notes, promoted to canon only through review. | Muse Spark 1.3 | Responses API (`/responses`), built-in `web_search` and function calling | CanonTracker server |
-| Critic | Gives a second opinion on each verified candidate in Review: keep / reject / needs edit, a reason (figurative, not stated in the passage, ambiguous time or place, duplicate of a canon fact, wrong subject) and one line why, plus a corrected fact for "needs edit". It reads the candidate, its source passage and nearby canon; it never sees a blocked candidate, never writes a quote and never changes a fact. Review filters and sorts by it and offers "Accept N the AI critic keeps" (still one human confirmation). | Muse Spark 1.3 | Chat completions (JSON output) | CanonTracker server, in batches after extraction and on demand |
-| Continuity | Checks a draft, selected passage or Ask text against canon using the app's own MCP read/check tools. Reports sentences, cited facts, rule-engine hits and suggested fixes that are never applied. The server grounds every finding; Agent activity shows each step. | Muse Spark 1.3 | Responses API (`/responses`) with function calling | CanonTracker server |
+| Critic | Gives a second opinion on each verified candidate in Review: keep / reject / needs edit, a reason (figurative, not stated in the passage, ambiguous time or place, duplicate of a canon fact, wrong subject) and one line why, plus a corrected fact for "needs edit". It reads the candidate, its source passage and nearby canon; it never sees a blocked candidate, never writes a quote and never changes a fact. Review shows it as an AI note, advice only: “No issue found” is not an approval, flags can be filtered and sorted first, and Bulk accept takes the candidates with verified quotes, never the critic’s keeps. | Muse Spark 1.3 | Chat completions (JSON output) | CanonTracker server, in batches after extraction and on demand |
+| Continuity | Checks a draft, selected passage or Ask text against canon using the app's own MCP read/check tools. Reports sentences, cited facts, rule-engine hits and suggested fixes that are never applied. The server grounds every finding; Agent activity (site admins) shows each step. | Muse Spark 1.3 | Responses API (`/responses`) with function calling | CanonTracker server |
 
 ## Screenshots
 
@@ -134,7 +134,7 @@ Authenticated `POST /api/demo/load` takes `{ "set": "broken-tide" }`, `lantern-r
 
 1. Sign in, open **Settings > Agents & API** and create a token (shown once, bound to one project). Pick its level: **propose** (reads, checks and proposes; nothing it does becomes canon) or **full** (also editorial edits as you within your role, shown as "via agent"). Neither level decides canon: a person accepts, rejects, applies changes, judges conflicts and merges in the app.
 2. Point an MCP client at `http://localhost:3000/mcp` (Streamable HTTP) and send `Authorization: Bearer sb_...` with every request.
-3. 37 tools: 16 canon and document tools (search facts, context pack, entities, timeline, `sb_ask`, `sb_check_facts`, conflicts, impact, ...) and 21 area tools for reading, proposing and editorial work (review queue, entities, change proposals, conflict scan, documents, notes, library, research, continuity, export, ...). Canon decisions, team changes, tokens, sample loads and audio uploads stay in the app. Empty results mean `unknown` or "no impact found".
+3. 36 tools: 16 canon and document tools (search facts, context pack, entities, timeline, `ct_ask`, `ct_check_facts`, conflicts, impact, ...) and 20 area tools for reading, proposing and editorial work (review queue, entities, change proposals, conflict scan, documents, notes, library, research, continuity, export, ...). Canon decisions, team changes, tokens, sample loads and audio uploads stay in the app. Empty results mean `unknown` or "no impact found".
 
 **Muse Code** connects directly; add this to `~/.config/muse/settings.json`, supply `STORYBIBLE_TOKEN` in your environment and run `/mcp`:
 
@@ -171,8 +171,8 @@ Browser QA is separate, using `playwright-cli` at desktop and mobile sizes. Reco
 
 ## More
 
-[ROADMAP.md](ROADMAP.md) lists what is not built yet. The pitch deck (market, business model, go-to-market, team) is [docs/pitch-deck.pdf](docs/pitch-deck.pdf), also on the site at `/pitch`; every number on it has a numbered source in its appendix. [docs/meta-api-notes.md](docs/meta-api-notes.md) is what we ran into building on the Meta Model API, with the recorded responses that show it and our suggestions. [docs/FEATURES.md](docs/FEATURES.md) is the complete feature list, and [docs/checks.md](docs/checks.md) explains the quality gate.
+[ROADMAP.md](ROADMAP.md) lists what is not built yet. The pitch deck (market, business model, go-to-market, team) is [docs/pitch-deck.pdf](docs/pitch-deck.pdf) (the hackathon deck); every number on it has a numbered source in its appendix. [docs/meta-api-notes.md](docs/meta-api-notes.md) is what we ran into building on the Meta Model API, with the recorded responses that show it and our suggestions. [docs/FEATURES.md](docs/FEATURES.md) is the complete feature list, and [docs/checks.md](docs/checks.md) explains the quality gate.
 
 ## License
 
-CanonTracker is open source under the [GNU Affero General Public License v3.0 or later](LICENSE). You may self-host, change and share it; if you run a modified version as a network service, you must offer its users the source of that version.
+CanonTracker is open source under the [GNU Affero General Public License v3.0 or later](LICENSE). You may self-host, change and share it; if you run a modified version as a network service, you must offer its users the source of that version. This repository is updated with every release.

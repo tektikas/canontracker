@@ -45,14 +45,14 @@ const pick = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).va
       <span class="small faint right">{{ task.assignee_name ? `Assigned to ${task.assignee_name}${task.assignee_former ? ' (former member)' : ''}` : 'Unassigned' }}</span>
     </div>
     <NuxtLink :to="`/documents/${task.document_id}${task.passage_id ? `#${task.passage_id}` : ''}`" class="scene">
-      <UiIcon name="file" :size="14" />{{ task.document_title }} <span class="faint small">v{{ task.document_version }}{{ line }}</span>
+      <UiIcon name="file" :size="14" /><span class="doc">{{ task.document_title }}</span> <span class="faint small">v{{ task.document_version }}{{ line }}</span>
     </NuxtLink>
     <p class="small muted from">
       From change <NuxtLink to="/changes">“{{ task.change_statement }}”</NuxtLink>
     </p>
     <p v-if="closed" class="small muted closed-note">Not needed — change reverted. Kept for the record.</p>
     <p class="small why">{{ task.rationale }}</p>
-    <blockquote v-if="task.quote" class="quote">{{ task.quote }}</blockquote>
+    <blockquote v-if="task.quote" class="quote"><span class="hl">{{ task.quote }}</span></blockquote>
     <details class="path">
       <summary class="small muted">Path, {{ task.hop_count }} {{ task.hop_count === 1 ? 'hop' : 'hops' }}</summary>
       <ol class="small">
@@ -91,16 +91,20 @@ const pick = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).va
 
 <style scoped>
 .task { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); min-width: 0; }
-.task.open { box-shadow: inset 3px 0 0 var(--warn); }
-.task.in_progress { box-shadow: inset 3px 0 0 var(--accent); }
+.task.open { border-left: 3px solid var(--warn); }
+.task.in_progress { border-left: 3px solid var(--accent); }
 .task.done, .task.wont_fix, .task.not_needed { background: var(--surface); }
 .top { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
 .right { margin-left: auto; }
-.scene { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink); text-decoration: none; }
-.scene:hover { color: var(--accent); }
+.scene { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.scene svg { flex: none; color: var(--faint); }
+.scene .doc { font-family: var(--font-heading); font-size: var(--text-md); text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.scene:hover .doc { text-decoration-color: currentColor; }
 .from, .why, .closed-note, .comment { margin: 0; overflow-wrap: anywhere; }
 .comment { white-space: pre-wrap; }
-.quote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line-strong); font-family: var(--font-story); font-style: italic; font-size: var(--text-sm); color: var(--muted); }
+/* The cited line: the global quote (marigold rule) at a card's size, highlighted like found text. */
+.quote { padding: 6px 12px; font-size: var(--text-sm); }
+.quote .hl { background: color-mix(in srgb, var(--highlight) 50%, transparent); border-radius: 2px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .path summary { cursor: pointer; }
 .path ol { margin: var(--s-1) 0 0; padding-left: var(--s-5); display: grid; gap: 2px; overflow-wrap: anywhere; }
 .controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-3); }

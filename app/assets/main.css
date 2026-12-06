@@ -1,52 +1,77 @@
-/* CanonTracker design system: graphite and signal orange. See app/DESIGN.md. */
+/* CanonTracker design system: paper, ink and marigold, from the writer landing (/preview/landing). See app/DESIGN.md. */
 
 /* ---------- Tokens ---------- */
-:root {
-  /* Surfaces: neutral graphite with white panels */
-  --canvas: #f2f3f5;   /* the desk (page) */
-  --surface: #e8e9ec;  /* the desk, a shade deeper: sidebar, table heads, sunk panels */
-  --raised: #ffffff;   /* paper: panels, inputs, dialogs */
-  --sunken: #dfe1e5;
-  --quote-bg: #f6f7f8;
-  /* Text: graphite ink */
-  --ink: #16171a;
-  --muted: #4a4d55;
-  --faint: #5d6068; /* >= 4.5:1 on every surface, incl. --sunken */
+/* .paper-light re-applies the light set inside a dark page (custom properties set on the element win over the inherited dark ones):
+   a picture of paper that must stay paper in both themes, e.g. the print preview's page on /export/print. */
+:root, .paper-light {
+  /* Surfaces: warm paper, a sheet on top, a warmer second surface */
+  --canvas: #fff8ef;   /* paper (page) */
+  --surface: #fbefdf;  /* second surface: sidebar, table heads, sunk panels */
+  --raised: #fffdf9;   /* sheet: panels, inputs, dialogs */
+  --sunken: #f5e6d3;   /* hover, neutral badge, disabled fill */
+  --quote-bg: #fdf3e5;
+  /* Text: plum-black ink */
+  --ink: #261c30;
+  --muted: #594d66;
+  --faint: #6b5f75; /* >= 4.5:1 on every surface, incl. --sunken */
   /* Lines */
-  --line: #d9dbe0;
-  --line-strong: #b9bcc4;
-  /* Orange: canon and primary actions; signal orange is reserved for the brand mark. */
-  --accent: #c2410c;
-  --accent-strong: #9a3412;
-  --accent-ink: #ffffff;
-  --accent-soft: #fde9df;
-  /* Pencil: proposed, not yet canon. Neutral graphite. */
-  --pencil: #5a5f6b;
-  --pencil-soft: #e4e6ea;
+  --line: #ead8c1;
+  --line-strong: #d3bb9c;
+  --field-edge: #a08566; /* input, select and textarea borders only: >= 3:1 on --raised (WCAG 1.4.11) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23594d66' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E"); /* the select's arrow: --muted's value (a data URI can't read a variable), 6.4:1 on --raised */
+  /* Marigold. --action is the one primary action's fill (ink text on it). --accent is the same meaning (canon, accepted, the
+     current place) as text, icons and thin marks, so it is a deep marigold that reads on paper; dark uses marigold itself. */
+  --action: #f7b52c;
+  --action-hover: #ffd77a;
+  --action-ink: #261c30;
+  --action-edge: #d9980f;
+  --accent: #865500;
+  --accent-strong: #6e4500;
+  --accent-ink: #fffdf9;
+  --accent-soft: #fdedc8;
+  /* Pencil: proposed, not yet canon (dashed). A warm graphite; not the landing's red pencil, which is --bad. */
+  --pencil: #6a5f72;
+  --pencil-soft: #efe4d8;
   /* Status */
-  --good: #1f7a55;  /* verified evidence */
-  --good-soft: #dcefe5;
-  --warn: #8a5a00;  /* caution */
-  --warn-soft: #f6e7c6;
-  --bad: #b0173f;   /* crimson: conflicts */
-  --bad-soft: #fbe1e8;
+  --good: #2b7148;  /* verified evidence */
+  --good-soft: #e1efdc;
+  --warn: #a8460c;  /* caution: rust, kept apart from marigold */
+  --warn-soft: #fde5d3;
+  /* Approximate times on the story timeline (the fuzzy band and its legend swatch): rust like --warn in Paper; a palette may use its own */
+  --approx: #a8460c;
+  --approx-soft: #fde5d3;
+  --bad: #c4233f;   /* red pencil: conflicts, unverified quotes */
+  --bad-soft: #fce3e4;
   /* Research: outside sources, never canon (Ask's research answers) */
-  --research: #75366f;
-  --research-soft: #f2e2ef;
+  --research: #7b3a7c;
+  --research-soft: #f5e3f0;
+  /* Slate and teal: entity-type colours only (Settings → Entity types, graph nodes); they carry no meaning */
+  --slate: #36598a;
+  --slate-soft: #e3e7ef;
+  --teal: #0e6f7e;
+  --teal-soft: #dcedf0;
+  /* The brand mark's middle point (the landing's red pencil) */
+  --brand-dot: #c4233f;
+  /* Focus ring, found text, selection */
+  --focus: #261c30;
+  --highlight: #ffe39a;
   /* Behind modal sheets and the mobile drawer */
-  --scrim: rgb(17 18 20 / 0.45);
+  --scrim: rgb(38 28 48 / 0.45);
+  /* The shadow under Review's pinned candidate card on phones (the same in both themes) */
+  --shadow-pinned: rgb(0 0 0 / 0.35);
 
-  /* Type */
-  --font-ui: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-story: "Literata", "Iowan Old Style", Georgia, serif;
+  /* Type: Literata for headings and the story's words, Figtree for the tool */
+  --font-ui: "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-heading: "Literata", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-story: "Literata", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-code: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
   --text-xs: 0.75rem;   /* 12px: badges, table headers */
   --text-sm: 0.8125rem; /* 13px: secondary text */
   --text-base: 0.875rem;/* 14px: UI body */
-  --text-md: 1rem;      /* 16px: story text */
-  --text-lg: 1.1875rem; /* 19px: panel titles */
-  --text-xl: 1.5rem;    /* 24px: page titles on phones */
-  --text-2xl: 1.875rem; /* 30px: page titles */
+  --text-md: 1rem;      /* 16px: story text, panel titles */
+  --text-lg: 1.1875rem; /* 19px: dialog titles */
+  --text-xl: 1.375rem;  /* 22px: page titles on phones */
+  --text-2xl: 1.75rem;  /* 28px: page titles */
 
   /* Space (4px grid) */
   --s-1: 4px;
@@ -57,13 +82,15 @@
   --s-6: 32px;
   --s-7: 48px;
 
-  /* Radius: small things are squarer than big things */
-  --r-sm: 4px;  /* badges, tags */
-  --r-md: 6px;  /* buttons, inputs, nav items */
-  --r-lg: 10px; /* panels */
+  /* Radius: buttons are pills (they are the only pills: a pill can be pressed); everything else is a soft rectangle */
+  --r-sm: 6px;  /* badges, tags */
+  --r-md: 8px;  /* inputs, nav items, notices */
+  --r-lg: 12px; /* panels, dialogs, menus */
+  --r-pill: 999px; /* buttons */
 
-  /* Elevation: panels are flat and bordered; only overlays float */
-  --elev-overlay: 0 12px 32px rgb(17 18 20 / 0.18), 0 2px 6px rgb(17 18 20 / 0.08);
+  /* Elevation: a sheet lifts off the paper by a hair; only overlays float */
+  --elev-panel: 0 1px 2px rgb(107 61 20 / 0.06);
+  --elev-overlay: 0 18px 40px -12px rgb(74 42 16 / 0.28), 0 2px 6px rgb(74 42 16 / 0.08);
 
   /* Motion */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -81,67 +108,161 @@
   color-scheme: light;
 }
 
-/* Dark follows the system unless the person picked a theme (data-theme, set by the palette's "Toggle theme"). Screens only: print and PDF always use the light set. */
+/* Dark: the landing's dark band (#261c30) as the page, warm parchment text, marigold stays the action. It follows the system
+   unless the person picked a theme (data-theme, set by the toggle or the palette). Screens only: print and PDF use light. */
 @media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
-    --canvas: #111214;
-    --surface: #16171a;
-    --raised: #1c1e22;
-    --sunken: #0c0d0f;
-    --quote-bg: #191b1e;
-    --ink: #ebecef;
-    --muted: #b4b7bf;
-    --faint: #9a9ea8;
-    --line: #2c2f35;
-    --line-strong: #3e424a;
-    --accent: #ff7a45;
-    --accent-strong: #ffa27a;
-    --accent-ink: #16171a;
-    --accent-soft: #33221a;
-    --pencil: #a6abb5;
-    --pencil-soft: #26282c;
-    --good: #5fd19c;
-    --good-soft: #173026;
-    --warn: #e2bd5a;
-    --warn-soft: #382e19;
-    --bad: #f2557a;
-    --bad-soft: #3a1823;
-    --research: #d7a6d1;
-    --research-soft: #2f1f2d;
-    --elev-overlay: 0 12px 32px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
+    --canvas: #261c30;
+    --surface: #2c2137;
+    --raised: #33273f;
+    --sunken: #1e1626;
+    --quote-bg: #2f2439;
+    --ink: #ece2d4;
+    --muted: #c7b9aa;
+    --faint: #b5a79a;
+    --line: #42344d;
+    --line-strong: #5a4a64;
+    --field-edge: #8a7896;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23c7b9aa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E"); /* --muted's dark value, 7.3:1 on --raised */
+    --action: #f7b52c;
+    --action-hover: #ffd77a;
+    --action-ink: #261c30;
+    --action-edge: #f7b52c;
+    --accent: #f7b52c;
+    --accent-strong: #ffd27a;
+    --accent-ink: #261c30;
+    --accent-soft: #4b3818;
+    --pencil: #b8abc2;
+    --pencil-soft: #3a2e45;
+    --good: #74cf98;
+    --good-soft: #213a2e;
+    --warn: #f6a06a;
+    --warn-soft: #4a2f22;
+    --approx: #f6a06a;
+    --approx-soft: #4a2f22;
+    --bad: #ff7a90;
+    --bad-soft: #4b2233;
+    --research: #e0aee3;
+    --research-soft: #412a47;
+    --slate: #93b4e6;
+    --slate-soft: #2e3148;
+    --teal: #5fd0d6;
+    --teal-soft: #203538;
+    --brand-dot: #ff7a90;
+    --focus: #ece2d4;
+    --highlight: #6e5424;
+    --scrim: rgb(14 9 18 / 0.6);
+    --elev-panel: none;
+    --elev-overlay: 0 18px 40px -12px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
     color-scheme: dark;
   }
 }
 @media screen {
   :root[data-theme=dark] {
-    --canvas: #111214;
-    --surface: #16171a;
-    --raised: #1c1e22;
-    --sunken: #0c0d0f;
-    --quote-bg: #191b1e;
-    --ink: #ebecef;
-    --muted: #b4b7bf;
-    --faint: #9a9ea8;
-    --line: #2c2f35;
-    --line-strong: #3e424a;
-    --accent: #ff7a45;
-    --accent-strong: #ffa27a;
-    --accent-ink: #16171a;
-    --accent-soft: #33221a;
-    --pencil: #a6abb5;
-    --pencil-soft: #26282c;
-    --good: #5fd19c;
-    --good-soft: #173026;
-    --warn: #e2bd5a;
-    --warn-soft: #382e19;
-    --bad: #f2557a;
-    --bad-soft: #3a1823;
-    --research: #d7a6d1;
-    --research-soft: #2f1f2d;
-    --elev-overlay: 0 12px 32px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
+    --canvas: #261c30;
+    --surface: #2c2137;
+    --raised: #33273f;
+    --sunken: #1e1626;
+    --quote-bg: #2f2439;
+    --ink: #ece2d4;
+    --muted: #c7b9aa;
+    --faint: #b5a79a;
+    --line: #42344d;
+    --line-strong: #5a4a64;
+    --field-edge: #8a7896;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23c7b9aa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E"); /* --muted's dark value, 7.3:1 on --raised */
+    --action: #f7b52c;
+    --action-hover: #ffd77a;
+    --action-ink: #261c30;
+    --action-edge: #f7b52c;
+    --accent: #f7b52c;
+    --accent-strong: #ffd27a;
+    --accent-ink: #261c30;
+    --accent-soft: #4b3818;
+    --pencil: #b8abc2;
+    --pencil-soft: #3a2e45;
+    --good: #74cf98;
+    --good-soft: #213a2e;
+    --warn: #f6a06a;
+    --warn-soft: #4a2f22;
+    --approx: #f6a06a;
+    --approx-soft: #4a2f22;
+    --bad: #ff7a90;
+    --bad-soft: #4b2233;
+    --research: #e0aee3;
+    --research-soft: #412a47;
+    --slate: #93b4e6;
+    --slate-soft: #2e3148;
+    --teal: #5fd0d6;
+    --teal-soft: #203538;
+    --brand-dot: #ff7a90;
+    --focus: #ece2d4;
+    --highlight: #6e5424;
+    --scrim: rgb(14 9 18 / 0.6);
+    --elev-panel: none;
+    --elev-overlay: 0 18px 40px -12px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
     color-scheme: dark;
   }
 }
+
+/* ---------- Public site tokens (homepage, marketing, help, log-in pages; DESIGN.md "Public site") ----------
+   The landing's own surfaces and lifts, as tokens with a light and a designed dark set. Light keeps the values design approved
+   on the landing; dark puts the same page on deep plum: the warm band becomes a deeper plum ground, sheets lift with a black
+   shadow and a hairline rim (a warm shadow vanishes on plum), the marigold highlighter turns translucent so parchment text
+   stays readable through it, and the night band (light text in both themes) goes one step deeper than the page. */
+:root {
+  --site-max: 1280px;
+  --site-gutter: clamp(16px, 4.5vw, 64px);
+  --mk-band: #fbecd9;          /* the warm second band: slips, open source, footer */
+  --mk-night: #261c30;         /* the night band ("The AI suggests"), light text in both themes */
+  --mk-night-ink: #fbf3e8;
+  --mk-night-head: #fff8ef;
+  --mk-night-muted: #e4d8ca;
+  --mk-hi: #ffd8704d;          /* the highlighter on a quoted line */
+  --mk-edge: #c98a07;          /* the 2px underside of a marigold pill */
+  --mk-art-rim: #00000010;     /* hairline round painted art */
+  --mk-lift-art: 0 30px 60px -30px #6b3d1466, 0 0 0 1px var(--mk-art-rim);
+  --mk-lift-note: 0 18px 40px -18px #4a2a1066, 0 0 0 1px var(--line);
+  --mk-lift-sheet: 0 30px 60px -36px #6b3d1480, 0 0 0 1px var(--line);
+  --mk-lift-card: 0 30px 60px -30px #4a2a1099;
+  --mk-lift-book: inset 6px 0 8px -6px #0006, 0 18px 30px -18px #3a1e0a80, 0 2px 4px #3a1e0a26;
+  --mk-shot-frame: 0 0 0 0 transparent; /* a light screenshot on the night band: none in light, a plum mat in dark */
+  --mk-art-filter: none;       /* full-bleed paintings: dimmed a little on plum so they sit in the page, not glare out of it */
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    --mk-band: #1e1626;
+    --mk-night: #150e1b;
+    --mk-hi: #f7b52c47;
+    --mk-edge: #a8740a;
+    --mk-art-rim: #ece2d424;
+    --mk-lift-art: 0 30px 60px -24px #000000b3, 0 0 0 1px var(--mk-art-rim);
+    --mk-lift-note: 0 18px 40px -14px #000000b3, 0 0 0 1px var(--line-strong);
+    --mk-lift-sheet: 0 30px 60px -30px #000000a6, 0 0 0 1px var(--line-strong);
+    --mk-lift-card: 0 30px 60px -24px #000000c0, 0 0 0 1px var(--line-strong);
+    --mk-lift-book: inset 6px 0 8px -6px #0008, 0 18px 30px -16px #000000b3, 0 0 0 1px var(--mk-art-rim);
+    --mk-shot-frame: 0 0 0 10px #33273f, 0 0 0 11px #5a4a64;
+    --mk-art-filter: brightness(0.84) saturate(0.92);
+  }
+}
+@media screen {
+  :root[data-theme=dark] {
+    --mk-band: #1e1626;
+    --mk-night: #150e1b;
+    --mk-hi: #f7b52c47;
+    --mk-edge: #a8740a;
+    --mk-art-rim: #ece2d424;
+    --mk-lift-art: 0 30px 60px -24px #000000b3, 0 0 0 1px var(--mk-art-rim);
+    --mk-lift-note: 0 18px 40px -14px #000000b3, 0 0 0 1px var(--line-strong);
+    --mk-lift-sheet: 0 30px 60px -30px #000000a6, 0 0 0 1px var(--line-strong);
+    --mk-lift-card: 0 30px 60px -24px #000000c0, 0 0 0 1px var(--line-strong);
+    --mk-lift-book: inset 6px 0 8px -6px #0008, 0 18px 30px -16px #000000b3, 0 0 0 1px var(--mk-art-rim);
+    --mk-shot-frame: 0 0 0 10px #33273f, 0 0 0 11px #5a4a64;
+    --mk-art-filter: brightness(0.84) saturate(0.92);
+  }
+}
+
+.paper-light { color: var(--ink); }
 
 /* ---------- Base ---------- */
 * { box-sizing: border-box; }
@@ -153,16 +274,18 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-a { color: var(--accent-strong); text-underline-offset: 2px; text-decoration-thickness: 1px; }
-a:hover { color: var(--accent-strong); }
-h1, h2, h3 { font-family: var(--font-ui); font-weight: 600; line-height: 1.2; letter-spacing: -0.012em; margin: 0 0 var(--s-2); }
-h1 { font-size: var(--text-2xl); letter-spacing: -0.02em; }
+/* Links read as the landing's: ink with a marigold underline that turns ink on hover. */
+a { color: var(--ink); text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+a:hover { color: var(--ink); text-decoration-color: currentColor; }
+/* Headings are the book face, at a tool's size: no landing-size display type in the app. */
+h1, h2, h3 { font-family: var(--font-heading); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; margin: 0 0 var(--s-2); font-optical-sizing: auto; }
+h1 { font-size: var(--text-2xl); font-weight: 650; letter-spacing: -0.015em; }
 h2 { font-size: var(--text-lg); }
 h3 { font-size: var(--text-md); }
 p { margin: 0 0 var(--s-3); }
 code, .mono { font-family: var(--font-code); font-size: 0.85em; }
-::selection { background: var(--accent-soft); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--highlight); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
@@ -170,21 +293,38 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 
 /* ---------- App shell ---------- */
 .app { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
-.shell { width: 100%; max-width: 1100px; margin: 0 auto; padding: var(--s-6) 40px 64px; }
+.shell { width: 100%; max-width: 1100px; margin: 0 auto; padding: var(--s-6) var(--fab-gutter) 104px 40px; } /* room under the last control for the floating Ask button */
+:root { --fab-gutter: 120px; } /* right edge kept clear so the floating Ask button never sits on a control */
+/* Studio settings (Plan, Team) on a foldable's inner screen: use nearly the whole content width; 72px stays clear for the floating Ask button. */
+@media (min-width: 721px) and (max-width: 900px) { .shell:has(.settings-page) { padding-right: 72px; } }
+html { scroll-padding-bottom: calc(var(--bottom-nav-h, 0px) + var(--s-5)); }
+/* While a modal dialog is open the page behind it does not scroll (a wheel or swipe outside the sheet used to move it); the gutter keeps
+   the page where it is when the scrollbar goes. */
+html:has(dialog:modal) { overflow: hidden; scrollbar-gutter: stable; }
 
+/* In the page's flow, never a scroll box of its own (one page scroll): as tall as the window, or taller when its links need it; then it
+   scrolls with the page until its bottom shows and sticks there (--sidebar-over, set by the layout). Nothing clips a focus ring. */
 .sidebar {
-  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  position: sticky; top: calc(-1 * var(--sidebar-over, 0px)); align-self: start; min-height: 100vh; min-height: 100dvh;
   display: flex; flex-direction: column; gap: var(--s-5);
   padding: var(--s-4) var(--s-3);
   border-right: 1px solid var(--line);
   background: var(--surface);
 }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; }
-.brand { display: inline-flex; align-items: center; gap: 10px; padding: 4px 6px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 0.975rem; letter-spacing: -0.01em; white-space: nowrap; }
+.brand { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px; color: var(--ink); text-decoration: none; font-family: var(--font-heading); font-weight: 700; font-size: 1.125rem; letter-spacing: -0.01em; white-space: nowrap; }
 .brand:hover { color: var(--ink); }
 .brand-mark { width: 26px; height: 26px; flex: none; }
 
-.nav { display: grid; gap: var(--s-4); }
+.nav { display: grid; gap: var(--s-4); align-content: start; flex: none; }
+/* A shorter window: tighter rows so every link fits without scrolling at 1280×800 for a site admin with the conflicts line (the
+   tallest sidebar), and at 1366×768 for a member. The studio, search and account blocks tighten in the layout's own styles. */
+@media (min-width: 901px) and (max-height: 900px) {
+  .sidebar { gap: 6px; padding-block: var(--s-2); }
+  .nav { gap: var(--s-1); }
+  .nav .nav-group-label { padding-bottom: 2px; line-height: 1.25; }
+  .nav .nav-link { min-height: 28px; padding-block: 4px; line-height: 1.3; }
+}
 .nav-group { display: grid; gap: 1px; }
 .nav-group-label { padding: 0 10px 4px; font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
 .nav-link {
@@ -196,12 +336,13 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 }
 .nav-link svg { color: var(--faint); }
 .nav-link:hover { background: var(--sunken); color: var(--ink); }
-.nav-link.router-link-exact-active { background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
-.nav-link.router-link-exact-active svg { color: var(--accent); }
+/* The current place: a marigold-tinted row with ink text, like a highlighted line. */
+.nav-link.router-link-exact-active { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.nav-link.router-link-exact-active svg { color: var(--accent-strong); }
 .nav-label { flex: 1; }
 .nav-count { font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--faint); }
-.nav-count.accent, .nav-count.bad { min-width: 20px; padding: 1px 6px; border-radius: var(--r-sm); text-align: center; }
-.nav-count.accent { background: var(--accent); color: var(--accent-ink); }
+.nav-count.accent, .nav-count.bad { min-width: 20px; padding: 1px 6px; border-radius: var(--r-pill); text-align: center; }
+.nav-count.accent { background: var(--action); color: var(--action-ink); }
 .nav-count.bad { background: var(--bad); color: var(--raised); }
 
 .model-status { margin-top: auto; display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-radius: var(--r-md); border: 1px dashed var(--line-strong); font-size: var(--text-sm); }
@@ -218,7 +359,7 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .shell { padding: var(--s-5) var(--s-4) var(--s-7); }
+  .shell { padding: var(--s-5) var(--fab-gutter) 104px var(--s-4); }
   .topbar {
     display: flex; align-items: center; gap: var(--s-2);
     position: sticky; top: 0; z-index: 20; height: 52px; padding: 0 var(--s-2);
@@ -234,6 +375,8 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
     transition: transform var(--dur-2) var(--ease), visibility 0s linear var(--dur-2);
   }
   .nav-open .sidebar { transform: none; visibility: visible; transition: transform var(--dur-2) var(--ease); }
+  /* The open drawer is a sheet over the page (like a dialog): when its links don't fit the window it scrolls as one, nothing inside it. */
+  .nav-open .sidebar { overflow-y: auto; overscroll-behavior: contain; }
   .nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: var(--scrim); }
   .nav-link { min-height: 42px; }
 }
@@ -245,7 +388,7 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 :root { --bottom-nav-h: 0px; }
 .bottom-nav { display: none; }
 @media (max-width: 720px) {
-  :root { --bottom-nav-h: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  :root { --fab-gutter: var(--s-4); --bottom-nav-h: calc(56px + env(safe-area-inset-bottom, 0px)); }
   .shell { padding-bottom: calc(var(--s-7) + var(--bottom-nav-h)); }
   .bottom-nav {
     display: grid; grid-template-columns: repeat(6, 1fr);
@@ -264,7 +407,7 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
   .bottom-link:focus-visible { outline-offset: -4px; border-radius: var(--r-md); }
   .bottom-icon { position: relative; display: grid; place-items: center; }
   .bottom-badge { position: absolute; top: -5px; left: 14px; min-width: 18px; height: 16px; padding: 0 4px; border-radius: 8px; border: 1.5px solid var(--surface); font: 700 10px/13px var(--font-ui); text-align: center; font-variant-numeric: tabular-nums; }
-  .bottom-badge.accent { background: var(--accent); color: var(--accent-ink); }
+  .bottom-badge.accent { background: var(--action); color: var(--action-ink); }
   .bottom-badge.bad { background: var(--bad); color: var(--raised); }
   .bottom-badge.dot { top: -2px; left: 16px; min-width: 0; width: 10px; height: 10px; padding: 0; }
 }
@@ -279,13 +422,13 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 .page-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 
 /* ---------- Panel (legacy name: .card) ---------- */
-.card, .panel { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s-4) var(--s-5); }
+.card, .panel { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s-4) var(--s-5); box-shadow: var(--elev-panel); }
 .panel-head { display: flex; gap: var(--s-3); align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: var(--s-4); }
-.panel-head h2 { margin: 0; font-size: var(--text-md); }
+.panel-head h2 { margin: 0; font-size: 1.0625rem; }
 .panel-head p { margin: 2px 0 0; color: var(--muted); font-size: var(--text-sm); }
 .panel.flush { padding: 0; overflow: hidden; }
 .panel.flush .panel-head { padding: var(--s-4) var(--s-5) 0; }
-.panel.sunk { background: var(--surface); }
+.panel.sunk { background: var(--surface); box-shadow: none; }
 .panel.flush :is(th, td):first-child { padding-left: var(--s-5); }
 .panel.flush :is(th, td):last-child { padding-right: var(--s-5); }
 
@@ -302,27 +445,33 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 .small { font-size: var(--text-sm); }
 
 /* ---------- Buttons ---------- */
+/* Buttons: the landing's pill at a tool's size. Primary = marigold with ink text (one per view); secondary = a quiet outline that
+   turns ink on hover; ghost, danger and good keep their meanings. */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 34px; padding: 6px 14px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  min-height: 34px; padding: 6px 16px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-pill);
   background: var(--raised); color: var(--ink);
-  font: 500 var(--text-base)/1.2 var(--font-ui);
+  font: 600 var(--text-base)/1.2 var(--font-ui);
   cursor: pointer; text-decoration: none; white-space: nowrap;
   transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .btn:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--accent-ink); }
+.btn.primary { background: var(--action); border-color: var(--action-edge); color: var(--action-ink); font-weight: 700; }
+.btn.primary:hover:not(:disabled) { background: var(--action-hover); border-color: var(--action-edge); color: var(--action-ink); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
-.btn.ghost:hover:not(:disabled) { background: var(--sunken); border-color: transparent; }
+.btn.ghost:hover:not(:disabled) { background: var(--sunken); border-color: transparent; color: var(--ink); }
 .btn.danger { color: var(--bad); }
 .btn.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
 .btn.good { color: var(--good); }
 .btn.good:hover:not(:disabled) { border-color: var(--good); color: var(--good); background: var(--good-soft); }
-.btn:disabled, .btn.disabled, .btn.primary:disabled, .btn.danger:disabled, .btn.good:disabled, .btn.ghost:disabled { background: var(--sunken); border: 1px dashed var(--line-strong); color: var(--faint); font-weight: 500; cursor: not-allowed; }
-.btn.sm { min-height: 28px; padding: 3px 10px; font-size: var(--text-sm); }
-.btn.lg { min-height: 40px; padding: 8px 18px; font-size: var(--text-md); }
+/* Disabled: every variant takes the plain secondary look, faded, so a disabled primary never reads as the thing to press and no
+   button turns into a dark hole on plum. Ghost stays text-only. A button that is busy (loading) keeps its own look. */
+.btn:is(:disabled, .disabled):not([aria-busy=true]) { background: var(--raised); border: 1px solid var(--line-strong); color: var(--ink); font-weight: 600; opacity: .5; cursor: not-allowed; }
+.btn.ghost:is(:disabled, .disabled):not([aria-busy=true]) { background: transparent; border-color: transparent; color: var(--muted); }
+.btn[aria-busy=true] { cursor: progress; }
+.btn.sm { min-height: 28px; padding: 3px 12px; font-size: var(--text-sm); }
+.btn.lg { min-height: 40px; padding: 8px 20px; font-size: var(--text-md); }
 /* Phones: every control is at least 44px tall, small buttons too (DESIGN.md, touch targets). */
 @media (max-width: 720px) {
   .btn, .btn.sm, .btn.lg { min-height: 44px; }
@@ -333,32 +482,35 @@ code, .mono { font-family: var(--font-code); font-size: 0.85em; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Fields ---------- */
-input[type=text], input[type=number], input[type=search], input[type=email], input[type=password], textarea, select {
+input[type=text], input[type=number], input[type=search], input[type=email], input[type=password], input[type=date], textarea, select {
   width: 100%; min-height: 36px; padding: 7px 10px;
   font: inherit; color: var(--ink);
-  background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  background: var(--raised); border: 1px solid var(--field-edge); border-radius: var(--r-md);
   transition: border-color var(--dur-1) var(--ease);
 }
 @media (max-width: 720px) {
-  input[type=text], input[type=number], input[type=search], input[type=email], input[type=password], input[type=url], select { min-height: 44px; }
+  input[type=text], input[type=number], input[type=search], input[type=email], input[type=password], input[type=url], input[type=date], select { min-height: 44px; }
 }
 input::placeholder, textarea::placeholder { color: var(--faint); }
 select {
   appearance: none; padding-right: 32px; cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%235d6068' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
   background-repeat: no-repeat; background-position: right 10px center;
 }
 input:hover, textarea:hover, select:hover { border-color: var(--muted); }
-input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+/* Fields: an ink edge inside a marigold halo, so focus reads on paper and on dark without a heavy black box. */
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid color-mix(in srgb, var(--action) 55%, transparent); outline-offset: 0; border-color: var(--focus); }
 textarea { resize: vertical; min-height: 64px; }
 label { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
 .field-hint { font-size: var(--text-xs); font-weight: 400; color: var(--faint); }
 .field-error { font-size: var(--text-xs); font-weight: 500; color: var(--bad); }
+/* A field with an error: the red edge goes with its .field-error line (and stays red while focused; the halo still shows focus). */
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--bad); }
 
 /* ---------- Badges (legacy name: .chip) ---------- */
 .chip, .badge {
   display: inline-flex; align-items: center; gap: 5px;
-  min-height: 20px; padding: 1px 7px;
+  min-height: 20px; padding: 1px 8px;
   border-radius: var(--r-sm);
   font: 600 var(--text-xs)/1.4 var(--font-ui);
   background: var(--sunken); color: var(--muted);
@@ -371,31 +523,39 @@ label { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 500; co
 .chip.good { background: var(--good-soft); color: color-mix(in srgb, var(--good) 94%, var(--ink)); }
 .chip.dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-/* Entity type colours (Settings → Projects → Entity types): --tone is the ink, --tone-soft its quiet tile. */
+/* Entity type colours (Settings → Projects → Entity types; keys and labels in shared/utils/entities.ts TYPE_COLORS): --tone is the
+   colour, --tone-soft its quiet tile. */
 .kt-neutral { --tone: var(--muted); --tone-soft: var(--sunken); }
 .kt-accent { --tone: var(--accent-strong); --tone-soft: var(--accent-soft); }
 .kt-good { --tone: color-mix(in srgb, var(--good) 94%, var(--ink)); --tone-soft: var(--good-soft); }
 .kt-warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
 .kt-bad { --tone: var(--bad); --tone-soft: var(--bad-soft); }
 .kt-pencil { --tone: var(--pencil); --tone-soft: var(--pencil-soft); }
+.kt-research { --tone: var(--research); --tone-soft: var(--research-soft); }
+.kt-slate { --tone: var(--slate); --tone-soft: var(--slate-soft); }
+.kt-teal { --tone: var(--teal); --tone-soft: var(--teal-soft); }
+.kt-ink { --tone: var(--ink); --tone-soft: var(--line); }
 .kt-dot { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); }
 
 /* ---------- Notices ---------- */
-.notice { display: flex; gap: 10px; align-items: flex-start; margin: 0; border-radius: var(--r-md); padding: 10px 14px; font-size: var(--text-sm); border: 1px solid transparent; }
-.notice.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }
-.notice.bad { background: var(--bad-soft); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 25%, transparent); }
-.notice.info { background: var(--accent-soft); color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+/* Notices: a soft tint with the landing's margin-note rule down the left edge in the notice's colour. */
+.notice { display: flex; gap: 10px; align-items: flex-start; margin: 0; border-radius: var(--r-md); padding: 10px 14px; font-size: var(--text-sm); border: 1px solid transparent; border-left-width: 3px; }
+.notice.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); border-left-color: var(--warn); }
+.notice.bad { background: var(--bad-soft); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 25%, transparent); border-left-color: var(--bad); }
+.notice.ok { background: var(--good-soft); color: color-mix(in srgb, var(--good) 94%, var(--ink)); border-color: color-mix(in srgb, var(--good) 25%, transparent); border-left-color: var(--good); }
+.notice.info { background: var(--accent-soft); color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 22%, transparent); border-left-color: var(--action-edge); }
 
-/* ---------- Story text: the only place the serif appears ---------- */
+/* ---------- Story text: the book face, as in the landing's quoted lines ---------- */
 .statement { font-family: var(--font-story); font-size: var(--text-md); line-height: 1.6; color: var(--ink); }
 .triple { font-family: var(--font-code); font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; }
 .quote {
   margin: 0; padding: 10px 14px;
   background: var(--quote-bg);
-  border-left: 3px solid var(--accent); border-radius: 0 var(--r-md) var(--r-md) 0;
+  border-left: 3px solid var(--action-edge); border-radius: 0 var(--r-md) var(--r-md) 0;
   font-family: var(--font-story); font-size: 0.9375rem; line-height: 1.6; font-style: italic;
 }
-.quote.unverified { border-left-color: var(--bad); text-decoration: underline wavy color-mix(in srgb, var(--bad) 55%, transparent); text-underline-offset: 4px; }
+/* Unverified: the editor's red pencil, a wavy underline as on the landing. */
+.quote.unverified { border-left-color: var(--bad); text-decoration: underline wavy color-mix(in srgb, var(--bad) 70%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; }
 .quote.prior { border-left-color: var(--pencil); border-left-style: dashed; }
 
 /* Keyboard hints. Desktop only: touch and narrow screens get the same buttons without them. */
@@ -409,28 +569,53 @@ kbd {
 /* ---------- Tables ---------- */
 table { width: 100%; border-collapse: collapse; font-size: var(--text-base); }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: var(--text-xs); color: var(--faint); font-weight: 600; background: var(--surface); }
+th { font-size: var(--text-xs); color: var(--muted); font-weight: 600; background: var(--surface); }
 tbody tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .table-wrap { overflow-x: auto; }
 
 /* ---------- Tabs ---------- */
-/* UiTabs: one row that scrolls sideways when narrow; .more fades the right edge into the surface behind it. */
-.tabs-wrap { position: relative; margin-bottom: var(--s-4); --tabs-fade: var(--canvas); }
-.panel .tabs-wrap { --tabs-fade: var(--raised); }
+/* UiTabs (and the Settings tabs): one row that scrolls sideways when narrow. While a tab is cut off, that edge fades out (a mask,
+   so it works on any surface; a `.table-wrap` cut by a narrow screen fades the same way); useOverflowMore sets data-fade on the row and keeps the selected tab in view. */
+.tabs-wrap { position: relative; margin-bottom: var(--s-4); }
 .tabs-wrap > .tabs { margin-bottom: 0; }
-.tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 1px; width: 48px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tabs-fade) 85%); opacity: 0; transition: opacity var(--dur-1) var(--ease); }
-.tabs-wrap.more::after { opacity: 1; }
+.tabs[data-fade=end], .table-wrap[data-fade=end] { mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.tabs[data-fade=start], .table-wrap[data-fade=start] { mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); }
+.tabs[data-fade=both], .table-wrap[data-fade=both] { mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
 .tabs { display: flex; gap: var(--s-1); border-bottom: 1px solid var(--line); margin-bottom: var(--s-4); overflow-x: auto; scrollbar-width: none; }
-.tabs button { position: relative; background: none; border: 0; padding: 10px 12px; font: 500 var(--text-base) var(--font-ui); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tabs button { position: relative; background: none; border: 0; padding: 10px 12px; font: 600 var(--text-base) var(--font-ui); color: var(--muted); cursor: pointer; white-space: nowrap; }
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected=true] { color: var(--ink); }
-.tabs button[aria-selected=true]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.tabs button[aria-selected=true]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .tab-count { margin-left: 6px; font-size: var(--text-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
 
+/* ---------- Choices: filter pills, segments, chip groups ---------- */
+/* A pressable chip in a group (filters, format, scope). Selected = Write's kind picker: a soft marigold tint, a marigold edge and ink
+   text; never the solid action fill, so a selection never looks like the one button to press. Mark the state with aria-pressed,
+   aria-checked or aria-selected (or .on for a label around a radio). */
+.choice {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 14px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised); color: var(--muted);
+  font: 600 var(--text-sm)/1.2 var(--font-ui); cursor: pointer; white-space: nowrap;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.choice:hover { border-color: var(--ink); color: var(--ink); }
+.choice:is([aria-pressed=true], [aria-checked=true], [aria-selected=true], .on) { background: var(--accent-soft); border-color: var(--action-edge); color: var(--ink); }
+.choice .count { color: var(--faint); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .choice { min-height: 44px; } }
+
 /* ---------- Empty state ---------- */
+/* .empty: the centred note (legacy class, also used bare by a few pages). UiEmptyState adds .empty-state: one empty state everywhere,
+   a centred note on a sheet. On its own it is the sheet (panel look); inside a panel, card or dialog it sits flat in that sheet, with
+   the same type and the same distance to the sheet's edge. */
 .empty { display: grid; justify-items: center; gap: var(--s-2); text-align: center; padding: var(--s-6) var(--s-4); color: var(--muted); }
-.empty-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-md); border: 1px dashed var(--line-strong); color: var(--faint); }
+.empty-state {
+  padding: calc(var(--s-6) + var(--s-4)) calc(var(--s-4) + var(--s-5));
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-panel);
+}
+:is(.panel, .card, dialog) .empty-state { padding: var(--s-6) var(--s-4); background: none; border: 0; border-radius: 0; box-shadow: none; }
+@media (max-width: 720px) { .empty-state { padding: calc(var(--s-6) + var(--s-4)) var(--s-6); } :is(.panel, .card, dialog) .empty-state { padding: var(--s-6) var(--s-4); } }
+.empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-strong); }
 .empty h3 { margin: var(--s-1) 0 0; color: var(--ink); }
 .empty p { margin: 0; max-width: 46ch; }
 .empty .row { justify-content: center; margin-top: var(--s-2); }
@@ -443,7 +628,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .passage { display: grid; grid-template-columns: 64px 1fr; gap: var(--s-3); padding: 8px 10px; border-radius: var(--r-md); scroll-margin-top: 80px; }
 .passage .ln { font-family: var(--font-code); font-size: var(--text-xs); color: var(--faint); padding-top: 4px; }
 .passage .text { font-family: var(--font-story); line-height: 1.65; white-space: pre-wrap; }
-.passage:target, .passage.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.passage:target, .passage.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--action-edge); }
 
 @media (max-width: 720px) {
   .grid-2, .grid-3, .doc-layout { grid-template-columns: 1fr; }
@@ -462,5 +647,5 @@ details[open] > summary.expand::before { transform: rotate(45deg); }
 @media (prefers-reduced-motion: reduce) { summary.expand::before { transition: none; } }
 
 /* Find in a document (ReaderTools): painted with the CSS Custom Highlight API, never by changing the text. */
-::highlight(sb-find) { background-color: var(--warn-soft); color: var(--ink); }
-::highlight(sb-find-current) { background-color: var(--warn); color: var(--canvas); }
+::highlight(sb-find) { background-color: var(--highlight); color: var(--ink); }
+::highlight(sb-find-current) { background-color: var(--action); color: var(--action-ink); }

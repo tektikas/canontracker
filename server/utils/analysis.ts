@@ -86,29 +86,77 @@ export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
   return hits
 }
 
+/** The deterministic rules for a pair only when the timelines let the two facts meet (timelines.ts pairTimeline: one is seen
+ * from the other's timeline), with the travel times seen from the timeline both are seen from. Every rule path goes through it. */
+export function pairHits(view: TimelineView, a: Fact, b: Fact, travel: Fact[]) {
+  if (view.none) return ruleHits(a, b, travel)
+  const t = view.pairTimeline(a, b)
+  return t == null ? [] : ruleHits(a, b, view.seenFrom(t, travel))
+}
+
 /** The deterministic rules as a dry run: what `proposed` facts would raise against accepted canon and among themselves.
- * Stores nothing. Callers pass subject/object already under their kept (merged) names. Shared by MCP sb_check_facts and the
- * script-vs-recording check. A proposed fact that is itself canon is not compared with itself. */
+ * Stores nothing. Callers pass subject/object already under their kept (merged) names. Shared by MCP ct_check_facts and the
+ * script-vs-recording check. A proposed fact that is itself canon is not compared with itself. A proposal that is not stored
+ * is on the timeline its timeline_id names (main when none); a stored candidate on its own (timelines.ts). */
 export function dryRunRules(proposed: Fact[]) {
+  const view = timelineView()
   const ids = new Set(proposed.map(f => f.id))
   const canon = (useDb().prepare(`select * from facts where project_id = ? and status = 'canon'`).all(pid()) as unknown as Fact[]).filter(f => !ids.has(f.id))
   const travel = [...canon, ...proposed].filter(isTravel)
   const hits: ReturnType<typeof ruleHits> = []
   for (const [i, a] of proposed.entries()) {
-    for (const b of canon) hits.push(...ruleHits(a, b, travel))
-    for (const b of proposed.slice(i + 1)) hits.push(...ruleHits(a, b, travel))
+    for (const b of canon) hits.push(...pairHits(view, a, b, travel))
+    for (const b of proposed.slice(i + 1)) hits.push(...pairHits(view, a, b, travel))
   }
   // A new travel time can turn two canon placements into a conflict: report those pairs too (canon-only hits already exist).
   if (proposed.some(isTravel)) {
     const canonTravel = canon.filter(isTravel)
     for (const [i, a] of canon.entries()) {
       for (const b of canon.slice(i + 1)) {
-        const before = new Set(ruleHits(a, b, canonTravel).map(h => h.rule))
-        hits.push(...ruleHits(a, b, travel).filter(h => !before.has(h.rule)))
+        const before = new Set(pairHits(view, a, b, canonTravel).map(h => h.rule))
+        hits.push(...pairHits(view, a, b, travel).filter(h => !before.has(h.rule)))
       }
     }
   }
   return { canon, hits }
+}
+
+/** A fact that just became canon from a newer version of a document, against canon still citing an older version of that same
+ * document: the deterministic rules (ruleHits) run on those pairs at once, so a v2 that says something else than v1's canon
+ * (another answer for the same detail, another place at the same time…) raises a conflict candidate when the second fact
+ * becomes canon, instead of both standing silently until the next scan. Only these pairs: the rest of canon waits for a scan,
+ * as before. Audited conflict.detected (on: accept) as the person whose decision made the fact canon. */
+export function conflictsWithOlderVersions(factId: string) {
+  const db = useDb()
+  const fact = db.prepare(`select * from facts where id = ? and project_id = ? and status = 'canon'`).get(factId, pid()) as unknown as Fact | undefined
+  if (!fact) return 0
+  const older = db.prepare(`select * from facts where project_id = ?2 and status = 'canon' and id != ?1 and id in (
+      select e.fact_id from evidence e join documents d on d.id = e.document_id
+      join (select d2.filename, max(d2.version) v from evidence e2 join documents d2 on d2.id = e2.document_id where e2.fact_id = ?1 group by d2.filename) mine
+        on mine.filename = d.filename
+      where d.project_id = ?2 and d.version < mine.v) order by rowid`).all(factId, pid()) as unknown as Fact[]
+  if (!older.length) return 0
+  const travel = db.prepare(`select * from facts where project_id = ? and status = 'canon'`).all(pid()) as unknown as Fact[]
+  const severityOf = severityFor(access().project.severity_defaults)
+  const ins = db.prepare(`insert or ignore into conflicts (id, left_fact_id, right_fact_id, rule, origin, model_id, rationale, confidence, status, pair_hash, created_at, project_id, severity)
+    values (?, ?, ?, ?, 'rule', null, ?, ?, 'open', ?, ?, ?, ?)`)
+  let created = 0
+  const view = timelineView()
+  const travelFacts = travel.filter(isTravel)
+  for (const b of older) {
+    for (const h of pairHits(view, fact, b, travelFacts)) {
+      const id = newId('conf')
+      const severity = severityOf(h.rule, h.near)
+      const hash = conflictPairHash(h.a.id, h.b.id, h.rule)
+      if (!ins.run(id, h.a.id, h.b.id, h.rule, h.rationale, h.confidence, hash, now(), pid(), severity).changes) {
+        if (reopenClosedByTimeline(hash, { on: 'accept', fact_id: fact.id })) created++
+        continue
+      }
+      audit('conflict.detected', 'conflict', id, { rule: h.rule, left: h.a.id, right: h.b.id, model_id: null, severity, on: 'accept', fact_id: fact.id })
+      created++
+    }
+  }
+  return created
 }
 
 // conflicts.pair_hash (unique across the database): one conflict per fact pair and rule. Also re-derived for a copied project (guest.ts).
@@ -117,6 +165,13 @@ export const conflictPairHash = (a: string, b: string, rule: string) => createHa
 // Facts per world-rule call. A rule with more context than this is checked in several calls, so every fact is read once.
 export const RULE_BATCH = 120
 export const RULE_PARALLEL = 4 // world-rule calls in flight at once during a scan
+// The pair is already a row (pair_hash is unique). If a timeline move closed it and a check finds the same hit again (the pair
+// sees each other once more), that row reopens (timelines.ts); a person's decision is never undone.
+export function reopenClosedByTimeline(pairHash: string, cause: Record<string, unknown>) {
+  const row = useDb().prepare(`select id, rule from conflicts where pair_hash = ? and project_id = ? and status = 'resolved_by_timeline'`).get(pairHash, pid()) as { id: string, rule: string } | undefined
+  return !!row && reopenTimelineConflict(row.id, { rule: row.rule, ...cause })
+}
+
 // Narrow conflict checks over accepted canon. Every hit is a candidate for a human, never a verdict.
 // Deterministic rules run in code; the world-rule check is model-suggested and labeled as such.
 export async function scanConflicts() {
@@ -133,13 +188,15 @@ export async function scanConflicts() {
     if (ins.run(id, a.id, b.id, rule, modelId ? 'model' : 'rule', modelId, rationale, confidence, pairHash, now(), pid(), severity).changes) {
       audit('conflict.detected', 'conflict', id, { rule, left: a.id, right: b.id, model_id: modelId, severity })
       created++
-    }
+    } else if (reopenClosedByTimeline(pairHash, { on: 'scan' })) created++
   }
 
   const travel = facts.filter(isTravel)
+  // Timelines (timelines.ts): a pair is checked only when one fact is seen from the other's timeline.
+  const view = timelineView()
   tx(() => {
     for (const [i, a] of facts.entries()) {
-      for (const b of facts.slice(i + 1)) for (const h of ruleHits(a, b, travel)) add(h.a, h.b, h.rule, h.rationale, h.confidence, null, h.near)
+      for (const b of facts.slice(i + 1)) for (const h of pairHits(view, a, b, travel)) add(h.a, h.b, h.rule, h.rationale, h.confidence, null, h.near)
     }
   })
 
@@ -151,9 +208,11 @@ export async function scanConflicts() {
   const jobs: { rule: Fact, batch: Fact[] }[] = []
   for (const rule of facts.filter(isRule)) {
     const entity = normEntity(rule.subject)
-    const direct = facts.filter(f => f.id !== rule.id && [f.subject, f.object].some(e => normEntity(e) === entity))
+    // The canon the rule meets: facts seen from its timeline, and facts of the branches that see it.
+    const visible = view.none ? facts : facts.filter(f => view.pairVisible(rule, f))
+    const direct = visible.filter(f => f.id !== rule.id && [f.subject, f.object].some(e => normEntity(e) === entity))
     const actors = new Set(direct.map(f => normEntity(f.subject)))
-    const context = facts.filter(f => f.id !== rule.id && !isRule(f) && (direct.includes(f) || actors.has(normEntity(f.subject))))
+    const context = visible.filter(f => f.id !== rule.id && !isRule(f) && (direct.includes(f) || actors.has(normEntity(f.subject))))
     if (!context.length) continue
     ruleChecks.rules++
     for (let i = 0; i < context.length; i += RULE_BATCH) {
@@ -175,9 +234,9 @@ export async function scanConflicts() {
   }))
   tx(() => {
     for (const [k, r] of results.entries()) {
-      if (r instanceof Error) { modelError = r.message; continue }
+      if (r instanceof Error) { modelError = plainOf(r); continue }
       const { rule, batch } = jobs[k]!
-      for (const v of r) add(rule, batch.find(f => f.id === v.fact_id)!, 'WORLD_RULE_VIOLATION', v.rationale, v.confidence, modelInfo().id)
+      for (const v of r) add(rule, batch.find(f => f.id === v.fact_id)!, 'WORLD_RULE_VIOLATION', v.rationale, v.confidence, modelInfo('rule_check').id)
     }
   })
   // A scan that finds nothing is still a result: Conflicts says when canon was last checked and how much of it.
@@ -204,7 +263,11 @@ export function parseImpact(raw: string | null): ImpactItem[] {
 export function analyzeImpact(targetId: string): ImpactItem[] {
   const db = useDb()
   const target = getFact(targetId)
-  const canon = db.prepare(`select * from facts where project_id = ? and status = 'canon' and id != ?`).all(pid(), targetId) as unknown as Fact[]
+  // Within the changed fact's visibility (timelines.ts): canon on a timeline that sees the fact. A change on main reaches the
+  // branches whose shared history holds it; a change on a branch never reaches main or its siblings.
+  const view = timelineView()
+  const canon = (db.prepare(`select * from facts where project_id = ? and status = 'canon' and id != ?`).all(pid(), targetId) as unknown as Fact[])
+    .filter(f => view.none || view.visibleFrom(view.of(f), target))
   const docsCiting = db.prepare(`select d.id, d.title, d.kind, d.filename, e.id evidence_id from evidence e
     join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 order by e.rowid`)
   type Cite = { id: string, title: string, kind: string, filename: string, evidence_id: string }

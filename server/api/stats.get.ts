@@ -19,6 +19,9 @@ export default defineEventHandler(() => {
     scenes: count(`select count(*) n from documents d where project_id = ? and kind = 'scene'
       and version = (select max(version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)`),
     pending: count(`select count(*) n from facts where project_id = ? and status = 'pending'`),
+    // Background extractions still running (server/utils/extractions.ts): more candidates may come. Read with the counts
+    // above, so a page never sees a run ended without the candidates it added.
+    reading: count(`select count(*) n from extractions where project_id = ? and status in ('queued', 'reading', 'critic')`),
     canon: count(`select count(*) n from facts where project_id = ? and status = 'canon'`),
     // Facts a person added straight to canon, and a sample's preloaded canon, never passed through review; Review's progress leaves them out.
     authored_canon: count(`select count(*) n from facts f where f.project_id = ? and f.status = 'canon' and (f.origin = 'sample' or exists (select 1 from audit_events a

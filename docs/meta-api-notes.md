@@ -81,6 +81,21 @@ The public-domain samples ship with recorded Muse runs, so a load replays them i
 - **Alice** (4 Nov, same setup, 37 wiki pages): 261 candidates; after a load 245 pending (16 repeats skipped), 1 blocked ("Shan't," is in the text but shorter than the minimum quote), 244 canon. Live world-rule scan: 8 rules, 8 calls, 31 s, no violation. Muse filed the Red Queen's "all the running you can do to keep in the same place" under "Wonderland"; it is the Looking-glass country.
 - **A whole book in one file** (4 Nov, `muse-spark-1.3-contributor`, uploaded through the web app): Dracula (Gutenberg #345) as one `.txt` split into 27 chapters plus front matter, all 28 read in 699 s, 348 candidates, 0 failed calls. The same book as a `.docx` (heading styles): the same 28 parts, 675 s, 317 candidates, 0 failed. Re-uploading the `.txt` with one sentence of chapter 7 edited (and LF instead of CRLF line ends): 1 new version, 27 unchanged.
 - **Document kind detection** (4 Nov, same model): `harbour-notes.md` holding a scene was filed as a scene, not lore; `chapter-12.md` holding a glossary was filed as lore.
+- **Ask with timed facts** (12 Nov, `muse-spark-1.3`, temperature 0): with canon "Mara Holt is at the Salt Market on day 2 at 18:00" and "… at the harbor wall on day 2 at 19:30", answer-v2 ("if the facts do not fully support an answer, return null") gave `{"answer": null}` to "Where is Mara Holt?" every time (3 of 3): with no time in the question, Muse read two places as not fully supported. answer-v3 asks for the answer with its times: "On day 2, Mara Holt is at the Salt Market at 18:00 and at the harbor wall at 19:30.", both facts cited; "Who is Mara Holt's father?" and "Where is Mara Holt on day 3?" stay null, "at 19:30" cites only the harbor wall.
+
+## Our AI gateway (OpenAI-compatible), 1 Dec 2026
+
+One request of each kind through the gateway with CanonTracker's client key, then the same direct to `api.meta.ai`:
+
+| Kind | Gateway | Direct |
+|---|---|---|
+| Chat Completions, `json_schema`, `reasoning_effort` | 200 | (200 in production since November) |
+| Responses with a function tool, then the function output replayed statelessly | 200, answer used the output | 200 |
+| Responses with `web_search` | 200 but no `web_search_call` and no reasoning items; a search-only question ran to `max_output_tokens` with empty output | 200, 3 `web_search_call` items |
+| `/images/generations` (`muse-image-1.0`) | 200, one `b64_json` image | not run |
+| `/asr/transcribe` | 502 (no route); `/audio/transcriptions` 404 | 200, one turn with times |
+
+So text, continuity and images go through the gateway; research (`NUXT_SEARCH_*`) and voice (`NUXT_TRANSCRIBE_*`) go to Meta directly. `GET /responses/{id}` (the 504 → background fallback) is not listed by the gateway either: untested, since that path has never run live.
 
 ## Summary of suggestions
 

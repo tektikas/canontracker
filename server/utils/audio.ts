@@ -65,7 +65,10 @@ const run = (cmd: 'ffmpeg' | 'ffprobe', args: string[]) => new Promise<string>((
   execFile(cmd, ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS, ...args],
     { timeout: 120_000, maxBuffer: 1_000_000 }, (e, out) => (e ? reject(e) : resolve(out))))
 const unreadable = (e: NodeJS.ErrnoException) => {
-  if (e.code === 'ENOENT') throw bad(415, 'UNSUPPORTED', 'This server cannot convert audio (ffmpeg is not installed). Upload a mono 16-bit WAV at 16 or 24 kHz.')
+  if (e.code === 'ENOENT') {
+    console.error('[audio] ffmpeg is not installed, so only mono 16-bit WAV (16 or 24 kHz) can be read')
+    throw bad(415, 'UNSUPPORTED', 'This kind of audio can’t be converted right now. Upload a mono 16-bit WAV at 16 or 24 kHz.')
+  }
   throw bad(415, 'UNSUPPORTED', `${UNSUPPORTED} This file could not be read as audio.`)
 }
 

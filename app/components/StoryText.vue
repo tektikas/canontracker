@@ -26,6 +26,7 @@ const zones = computed(() => {
 
 <style scoped>
 .md { display: none; }
-mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+/* The quoted line: the landing's marigold highlight, ink on it in both themes. */
+mark { background: var(--highlight); color: var(--ink); border-radius: 2px; padding: 0 1px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .both { font-style: italic; }
 </style>

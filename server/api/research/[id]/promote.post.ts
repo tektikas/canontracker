@@ -39,6 +39,9 @@ export default defineEventHandler(async (event) => {
   const note = getResearchNote(getRouterParam(event, 'id')!)
   const b = await readObject<Record<string, unknown>>(event)
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+  // Times typed in the calendar the page had (calendar_version): a calendar changed since is refused before the basis document is
+  // made. The candidate cites the note's basis document: the main timeline's calendar for a new one, else its document's timeline's.
+  const cal = requireCalendarVersion(b.calendar_version, !!(str(b.time_from, 80) || str(b.time_to, 80)), calendars().forDocument(note.document_id))
   const as = b.as === 'rule' ? 'rule' : b.as === 'fact' ? 'fact' : null
   if (!as) throw fail(400, 'BAD_TARGET', 'as must be rule or fact.')
   const kind = as === 'rule' ? 'rule' : str(b.kind, 20) || 'claim'
@@ -50,8 +53,8 @@ export default defineEventHandler(async (event) => {
   if (!subject) throw fail(400, 'SUBJECT_REQUIRED', as === 'rule' ? 'Say what the rule is about.' : 'Say who or what the fact is about.')
   if (!predicate) throw fail(400, 'PREDICATE_REQUIRED', 'Say how they relate, for example died_at.')
   if (!statement) throw fail(400, 'STATEMENT_REQUIRED', 'Write it as one sentence.')
-  const range = parseStoryRange(str(b.time_from, 40), str(b.time_to, 40))
-  if (range.bad) throw fail(400, 'BAD_TIME', 'Story time must be like D2 14:30, or a whole day like D-3650.')
+  const range = parseCalendarRange(str(b.time_from, 80), str(b.time_to, 80), cal)
+  if (range.bad) throw fail(400, 'BAD_TIME', badTimeMessage(cal))
   const { from: tFrom, to: tTo, day } = range
   if (tFrom != null && tTo != null && tTo < tFrom) throw fail(400, 'BAD_TIME', 'To must be after From.')
   const precision = tFrom == null && tTo == null ? null : b.precision === 'approximate' ? 'approximate' : 'exact'

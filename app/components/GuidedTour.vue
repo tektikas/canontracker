@@ -5,7 +5,7 @@
 // explains it. Pages mark their targets with data-tour="…" (or a stable class). Each card reads the project as it finds it: the
 // onboarding demo (every candidate pending) or the guest demo (most canon preloaded as sample canon, the scan run and the rule
 // change proposed). When a step's target isn't there (already decided, not scanned yet), the card says what to do instead.
-const { step, set, saved, resume, stop } = useTour()
+const { step, set, saved, resume, seen, markSeen, stop } = useTour()
 const route = useRoute()
 
 interface Ids { sister?: string, made?: string, rule?: string, verified: number, canon: number, sample: number, change?: string, arin?: string, scene?: string }
@@ -298,26 +298,38 @@ function onKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]') && !(e.target as HTMLElement).closest('.tour-pop')) return
   finish()
 }
+let mounted = false
 onMounted(async () => {
+  mounted = true
   window.addEventListener('scroll', measure, { passive: true, capture: true })
   window.addEventListener('resize', measure)
   window.addEventListener('keydown', onKey)
   // Home renders its own layout, so moving between Home and other pages mounts the tour afresh mid-step.
-  if (route.query.tour === '1' && step.value == null) {
-    if (await fitsDemo()) set(0)
-  } else if (step.value != null || saved() != null) {
+  if (step.value == null && saved() == null && route.query.tour === '1') await autoOpen()
+  else if (step.value != null || saved() != null) {
     if (!(await fitsDemo())) return stop()
     resume()
+    // The intro belongs to Home: a tour that is still on it after the person moved on is over, not carried to another page.
+    if (step.value === 0 && route.path !== '/') return stop()
     kick(step.value, false)
   }
 })
 onBeforeUnmount(() => {
+  mounted = false
   clearInterval(timer)
   window.removeEventListener('scroll', measure, { capture: true })
   window.removeEventListener('resize', measure)
   window.removeEventListener('keydown', onKey)
 })
-watch(() => route.query.tour, async (v) => { if (v === '1' && await fitsDemo()) set(0) })
+// Starts on Home only, once per project (a dismissal is remembered); mid-tour pages carry on from where they are.
+async function autoOpen() {
+  const onHome = () => route.path === '/' && !seen() && step.value == null && mounted
+  if (!onHome() || !(await fitsDemo()) || !onHome()) return // the check repeats after the await: the person may have moved on meanwhile
+  markSeen()
+  set(0)
+}
+watch(() => route.query.tour, (v) => { if (v === '1' && step.value == null) autoOpen() })
+watch(() => route.path, (p) => { if (step.value === 0 && p !== '/') stop() })
 
 const popStyle = computed(() => {
   const r = rect.value
@@ -367,7 +379,7 @@ function finish() {
           <UiButton class="tour-do" @click="finish">Explore on my own</UiButton>
         </div>
         <div class="tour-actions">
-          <UiButton v-if="current.chapter !== 'break' && !last" size="sm" variant="ghost" @click="finish">Skip tour</UiButton>
+          <UiButton size="sm" variant="ghost" @click="finish">Skip tour</UiButton>
           <span class="tour-nav">
             <UiButton v-if="step! > 0" size="sm" variant="ghost" @click="set(step! - 1)">Back</UiButton>
             <template v-if="current.chapter !== 'break'">
@@ -384,7 +396,7 @@ function finish() {
 <style scoped>
 .tour { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
 .tour-dim { position: absolute; inset: 0; background: var(--scrim); }
-.tour-spot { position: fixed; border-radius: var(--r-lg); box-shadow: 0 0 0 2px var(--accent), 0 0 0 9999px var(--scrim); transition: top var(--dur-1) var(--ease), left var(--dur-1) var(--ease), width var(--dur-1) var(--ease), height var(--dur-1) var(--ease); }
+.tour-spot { position: fixed; border-radius: var(--r-lg); box-shadow: 0 0 0 2px var(--action), 0 0 0 9999px var(--scrim); transition: top var(--dur-1) var(--ease), left var(--dur-1) var(--ease), width var(--dur-1) var(--ease), height var(--dur-1) var(--ease); }
 .tour-pop { position: fixed; pointer-events: auto; display: grid; gap: var(--s-2); padding: var(--s-4); background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-overlay); }
 .centered .tour-pop { top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 32px)); }
 .tour-top { display: flex; align-items: center; justify-content: space-between; }

@@ -68,6 +68,7 @@ const ago = (iso: string) => shortDate(iso)
   <UiPageHeader title="Research">
     Ask how the real world works: science, history, crime scenes, travel. Answers cite outside sources and show the numbers. They are notes for your team, never canon.
   </UiPageHeader>
+  <AiBlockedNotice feature="Research" />
 
   <UiPanel v-if="canAsk" class="ask" as="form" @submit.prevent="ask()">
     <p class="kicker"><UiIcon name="research" :size="14" /> Research · outside sources, not canon</p>
@@ -133,9 +134,9 @@ const ago = (iso: string) => shortDate(iso)
 
 <style scoped>
 .ask { display: grid; gap: var(--s-3); margin-bottom: var(--s-5); max-width: 760px; }
-.kicker { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--research); text-transform: uppercase; letter-spacing: 0.04em; }
+.kicker { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--research); }
 .ask textarea { width: 100%; resize: vertical; }
-.followup { display: grid; gap: var(--s-2); padding: var(--s-3); border: 1px dashed var(--line-strong); border-radius: var(--r-md); }
+.followup { display: grid; gap: var(--s-2); padding: var(--s-3); border: 1px dashed var(--line-strong); border-left: 3px dashed var(--research); border-radius: var(--r-md); }
 .followup p { margin: 0; }
 .fq { display: flex; gap: var(--s-2); align-items: flex-start; font-weight: 600; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
@@ -146,10 +147,10 @@ const ago = (iso: string) => shortDate(iso)
 .search input { width: 100%; }
 .none { margin: 0; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); max-width: 760px; }
-.note { display: grid; gap: 6px; padding: var(--s-4); border: 1px solid var(--line); border-left: 3px solid var(--research); border-radius: var(--r-lg); background: var(--raised); color: inherit; text-decoration: none; }
-.note:hover { border-color: var(--line-strong); border-left-color: var(--research); }
+.note { display: grid; gap: 6px; padding: var(--s-4); border: 1px solid var(--line); border-left: 3px solid var(--research); border-radius: var(--r-md); background: var(--raised); color: inherit; text-decoration: none; box-shadow: var(--elev-panel); }
+.note:hover { border-color: var(--line-strong); border-left-color: var(--research); background: var(--surface); }
 .note .top { gap: var(--s-2); flex-wrap: wrap; }
-.q { font-size: var(--text-md); }
+.q { font-family: var(--font-heading); font-weight: 600; font-size: var(--text-md); line-height: 1.35; }
 .a { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 720px) {

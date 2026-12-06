@@ -8,7 +8,9 @@ const projectName = computed(() => me.value?.current?.project.name ?? 'this proj
 const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
 const { data: docs, refresh: refreshDocs } = await useFetch('/api/documents')
 const { data: conflicts, refresh: refreshConflicts } = await useFetch('/api/conflicts')
-const { data: evals, refresh: refreshEvals } = await useFetch('/api/eval')
+// Metrics is for site admins only (the route is 403 for everyone else): nobody else fetches it or sees its step.
+const siteAdmin = computed(() => !!me.value?.user?.site_admin)
+const { data: evals, refresh: refreshEvals } = await useFetch('/api/eval', { immediate: siteAdmin.value, default: () => [] })
 const { data: drafts } = await useFetch('/api/drafts', { default: () => [] })
 // The first source (the list holds latest versions only): where adding facts by hand starts.
 const firstSource = computed(() => docs.value?.[0])
@@ -30,7 +32,7 @@ async function run(kind: 'demo', fn: () => Promise<{ results: Record<string, any
   try {
     results.value = (await fn()).results
     scanned.value = false
-    await Promise.all([refreshDocs(), refreshConflicts(), refreshEvals(), refreshNuxtData('stats'), refreshEntities()])
+    await Promise.all([refreshDocs(), refreshConflicts(), siteAdmin.value ? refreshEvals() : undefined, refreshNuxtData('stats'), refreshEntities()])
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -69,14 +71,15 @@ const steps = computed(() => {
   if (!s) return []
   const found = conflicts.value?.length ?? 0
   const runs = evals.value?.length ?? 0
-  return [
+  const rail = [
     { key: 'import', label: 'Import', to: '/library', value: s.documents, caption: plural(s.documents, 'source'), done: s.documents > 0 },
-    { key: 'review', label: 'Review', to: '/review', value: s.pending || null, caption: s.pending ? 'to review' : s.canon - s.sample_canon + s.rejected ? 'all reviewed' : s.documents ? 'none proposed' : 'nothing yet', done: s.documents > 0 && s.pending === 0 },
+    { key: 'review', label: 'Review', to: '/review', value: s.pending || null, caption: s.pending ? 'to review' : stillReading(s) ? 'AI reading' : s.canon - s.sample_canon + s.rejected ? 'all reviewed' : s.documents ? 'none proposed' : 'nothing yet', done: s.documents > 0 && s.pending === 0 && !stillReading(s) },
     { key: 'canon', label: 'Canon', to: '/canon', value: s.canon, caption: plural(s.canon, 'fact'), done: s.canon > 0 },
     { key: 'conflicts', label: 'Conflicts', to: '/conflicts', value: s.open_conflicts || null, caption: s.open_conflicts ? `open · ${s.open_hard} hard · ${s.open_soft} soft` : found || scanned.value ? 'none open' : s.canon ? 'none open · scan to check' : 'nothing yet', done: s.canon > 0 && s.open_conflicts === 0 && (found > 0 || scanned.value), skip: s.canon > 0 && s.open_conflicts === 0 },
     { key: 'changes', label: 'Changes', to: '/changes', value: s.changes, caption: plural(s.changes, 'proposal'), done: s.changes > 0 },
-    { key: 'metrics', label: 'Metrics', to: '/metrics', value: runs, caption: plural(runs, 'run'), done: runs > 0 },
+    { key: 'metrics', label: 'Metrics', to: '/metrics', value: runs, caption: plural(runs, 'run'), done: runs > 0, siteAdmin: true },
   ]
+  return rail.filter(s => !s.siteAdmin || siteAdmin.value)
 })
 // `skip`: no open conflicts but no scan on record either. Shown neutrally, never recommended over the next real step.
 const nextKey = computed(() => steps.value.find(s => !s.done && !s.skip)?.key ?? 'done')
@@ -87,7 +90,9 @@ const next = computed(() => {
     case 'import': return editor.value
       ? { title: 'Add your lore and scenes', text: admin.value ? 'Load the demo set, import Markdown, text or Word files, or write a document here. Sources are stored read-only.' : 'Import Markdown, text or Word files, or write a document here. Sources are stored read-only.' }
       : { title: 'No sources yet', text: 'An editor on your team imports lore and scenes. You will see them here as soon as they do.' }
-    case 'review': return editor.value
+    case 'review': return !s?.pending
+      ? { title: 'The AI is reading your sources', text: 'Its candidates appear in Review as soon as it finishes. Nothing becomes canon until a person accepts it.', to: '/review', action: 'Open review' }
+      : editor.value
       ? { title: `Review ${s?.pending} ${plural(s?.pending ?? 0, 'candidate')}`, text: 'The AI proposed these facts with a quote. Nothing becomes canon until you accept it.', to: '/review', action: 'Start review' }
       : { title: `${s?.pending} ${plural(s?.pending ?? 0, 'candidate')} waiting for review`, text: 'The AI proposed these facts with a quote. An editor on your team decides which become canon.', to: '/review', action: 'See candidates' }
     case 'canon': return s?.rejected
@@ -123,11 +128,14 @@ const next = computed(() => {
     </template>
   </UiPageHeader>
 
+  <!-- A Free studio's AI this month, as a percentage (only where the wallet charges AI). -->
+  <FreeAiUsage class="home-ai" />
+
   <GettingStarted v-if="editor" :demo="demoLoaded" />
 
   <section id="workflow" class="panel flush workflow" aria-labelledby="workflow-title">
     <h2 id="workflow-title" class="sr-only">Workflow</h2>
-    <ol class="rail">
+    <ol class="rail" :style="{ '--steps': steps.length }">
       <li v-for="(s, i) in steps" :key="s.key" class="rail-step" :class="{ 'is-done': s.done, 'is-next': s.key === nextKey }">
         <NuxtLink :to="s.to" class="rail-link" :aria-current="s.key === nextKey ? 'step' : undefined">
           <span class="rail-marker">
@@ -234,8 +242,9 @@ const next = computed(() => {
       <div class="stack">
         <div v-if="admin" class="source-option">
           <h3>Broken Tide demo</h3>
-          <p>An original island story: 2 lore documents and 11 scenes. Loading it replaces everything in {{ projectName }} except the audit trail; other projects are not touched.</p>
+          <p>An original island story: 2 lore documents and 11 scenes. Loading it replaces everything in {{ projectName }} except the audit trail.</p>
           <UiButton icon="demo" :loading="busy === 'demo'" :disabled="!!busy" @click="loadDemo">Load demo set</UiButton>
+          <p class="small faint">Other projects aren’t touched.</p>
         </div>
         <div class="source-option">
           <h3>Write it here</h3>
@@ -255,28 +264,29 @@ const next = computed(() => {
 
 <style scoped>
 .home-notice { margin-bottom: var(--s-4); }
+.home-ai { margin-bottom: var(--s-5); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Workflow rail: the one bold element on this page. */
 .workflow { margin-bottom: var(--s-5); }
-.rail { list-style: none; margin: 0; padding: var(--s-5) var(--s-4) var(--s-4); display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.rail { list-style: none; margin: 0; padding: var(--s-5) var(--s-4) var(--s-4); display: grid; grid-template-columns: repeat(var(--steps, 6), minmax(0, 1fr)); }
 .rail-step { position: relative; }
 /* connector from the previous marker to this one */
 .rail-step + .rail-step::before { content: ""; position: absolute; top: 13px; left: calc(-50% + 22px); right: calc(50% + 22px); border-top: 1.5px dashed var(--line-strong); }
-.rail-step.is-done + .rail-step::before { border-top-style: solid; border-color: var(--accent); }
+.rail-step.is-done + .rail-step::before { border-top-style: solid; border-color: var(--action-edge); }
 .rail-link { display: grid; justify-items: center; gap: var(--s-2); padding: 0 var(--s-1) var(--s-2); text-align: center; color: inherit; text-decoration: none; border-radius: var(--r-md); }
 .rail-marker {
   display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
   border: 1.5px dashed var(--pencil); color: var(--pencil); background: var(--raised);
   font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.is-done .rail-marker { border: 0; background: var(--accent); color: var(--accent-ink); }
-.is-next .rail-marker { border: 2px solid var(--accent); color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.is-done .rail-marker { border: 0; background: var(--action); color: var(--action-ink); }
+.is-next .rail-marker { border: 2px solid var(--action-edge); background: var(--accent-soft); color: var(--ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--action) 30%, transparent); }
 .rail-text { display: grid; gap: 2px; }
 .rail-label { font-weight: 600; }
 .rail-value { font-size: var(--text-sm); color: var(--muted); }
 .rail-value b { color: var(--ink); font-variant-numeric: tabular-nums; }
-.rail-link:hover .rail-label { color: var(--accent); }
+.rail-link:hover .rail-label { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 
 .next { display: flex; gap: var(--s-4); align-items: center; justify-content: space-between; flex-wrap: wrap; padding: var(--s-4) var(--s-5); border-top: 1px solid var(--line); background: var(--surface); }
 .next-text { flex: 1 1 320px; }
@@ -288,7 +298,8 @@ const next = computed(() => {
 .home-grid > .notice { grid-column: 1 / -1; }
 .home-grid.solo { grid-template-columns: minmax(0, 1fr); }
 .doc-link { font-weight: 500; color: var(--ink); text-decoration: none; }
-.doc-link:hover { color: var(--accent); text-decoration: underline; }
+.doc-link { text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.doc-link:hover { text-decoration-color: var(--action-edge); }
 .sources { position: sticky; top: var(--s-5); }
 .source-option { display: grid; gap: var(--s-2); justify-items: start; }
 .source-option + .source-option { padding-top: var(--s-4); border-top: 1px solid var(--line); }
@@ -303,7 +314,7 @@ const next = computed(() => {
 .recent { list-style: none; margin: var(--s-3) 0 0; padding: 0; border-top: 1px solid var(--line); }
 .recent li { display: flex; flex-wrap: wrap; gap: 2px var(--s-4); align-items: baseline; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .recent-main { display: flex; gap: var(--s-2); align-items: center; min-width: 0; color: var(--ink); text-decoration: none; font-weight: 500; }
-.recent-main:hover { color: var(--accent); text-decoration: underline; }
+.recent-main:hover { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .recent-title { overflow-wrap: anywhere; }
 .recent-more { margin: var(--s-3) 0 0; }
 .library-stale { margin: 0 0 var(--s-2); color: var(--warn); }
@@ -317,7 +328,7 @@ const next = computed(() => {
 @media (max-width: 720px) {
   .rail { grid-template-columns: 1fr; padding: var(--s-4); gap: 0; }
   .rail-step + .rail-step::before { top: -10px; bottom: auto; height: 20px; left: 13px; right: auto; border-top: 0; border-left: 1.5px dashed var(--line-strong); }
-  .rail-step.is-done + .rail-step::before { border-left-style: solid; border-color: var(--accent); }
+  .rail-step.is-done + .rail-step::before { border-left-style: solid; border-color: var(--action-edge); }
   .rail-link { grid-template-columns: 28px 1fr; justify-items: start; align-items: center; text-align: left; gap: var(--s-3); padding: 6px 0; }
   .rail-text { grid-template-columns: 1fr auto; width: 100%; align-items: baseline; }
   .next { padding: var(--s-4); }

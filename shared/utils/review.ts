@@ -5,22 +5,18 @@ import { parseStoryRange } from './story-time.ts'
 // quote with the passage and document version it cites (and how far behind the latest version that is), and the merge
 // mappings that rename it on accept. The page sends it with the id; the server rebuilds it from the database and refuses
 // the decision if anything differs, so a bulk acceptance only ever covers what the person read.
-// withCritic: the "Accept all the AI critic keeps" sheet also showed the Critic's opinion, so that opinion is part of what the
-// person confirmed: a newer opinion, the candidate changing under it, or canon about its names changing since the Critic read
-// it refuses the decision the same way.
 export interface ShownCandidate {
   statement: string, subject: string, predicate: string, object: string | null
   evidence: { id: string, passage_id: string | null, document_id: string, document_title: string, document_version: number, latest_version: number, start_line: number | null, quote: string, verified: number | boolean, support: string }[]
   identity: { role: string, from: string, to: string }[]
-  critic?: { id: string, verdict: string, reason: string, current: boolean, canon_changed: boolean } | null
 }
 // Most candidates one accept-verified request takes; the bulk sheet sends a longer confirmed list in batches of this size.
 export const BULK_MAX = 500
-export const candidateFingerprint = (f: ShownCandidate, withCritic = false) => JSON.stringify([
+// The AI critic's opinion is not part of it (c171): no bulk decision is narrowed or confirmed by the critic any more.
+export const candidateFingerprint = (f: ShownCandidate) => JSON.stringify([
   f.statement, f.subject, f.predicate, f.object ?? null,
   f.evidence.map(e => [e.id, e.passage_id, e.document_id, e.document_title, e.document_version, e.latest_version, e.start_line, e.quote, !!e.verified, e.support]),
   f.identity.map(i => [i.role, i.from, i.to]),
-  ...(withCritic ? [f.critic ? [f.critic.id, f.critic.verdict, f.critic.reason, f.critic.current, f.critic.canon_changed] : null] : []),
 ])
 
 // The AI critic's opinion on a pending candidate (server/utils/critic.ts). Advice only: it never changes a fact.

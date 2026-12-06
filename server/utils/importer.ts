@@ -67,7 +67,10 @@ export interface RecordingImport { turns: Turn[], audio_sha256: string, bytes: n
 // (server/utils/extractions.ts) and the result carries `extraction` (status queued) instead of candidate counts.
 // `part`: one chapter of a manuscript split on upload: its title and kind come from the split (a kind a person set on an earlier
 // version stays), and every re-upload renames it from the manuscript's heading.
-export async function importDocument(filename: string, content: string, written?: { title: string, kind: string }, folderId?: string | null, recording?: RecordingImport, word?: { original?: Buffer, comments: WordComment[] }, storeAfter?: Promise<unknown>, background = false, part?: { title: string, kind: string }) {
+// `opts.role`: canon source (default) or reference for a NEW document (server/utils/document-role.ts); a new version keeps its
+// document's role. `opts.strictRole` (an agent's call): a role that differs from an existing document's is refused 409
+// ROLE_CHANGE_ON_WEB, never silently applied. A reference version is stored without extraction or the calendar suggestion.
+export async function importDocument(filename: string, content: string, written?: { title: string, kind: string }, folderId?: string | null, recording?: RecordingImport, word?: { original?: Buffer, comments: WordComment[] }, storeAfter?: Promise<unknown>, background = false, part?: { title: string, kind: string, claimCalendar?: boolean }, opts: { role?: DocumentRole, strictRole?: boolean } = {}) {
   const db = useDb()
   const projectId = pid()
   const sha256 = createHash('sha256').update(content).digest('hex')
@@ -81,6 +84,12 @@ export async function importDocument(filename: string, content: string, written?
     ? (sameText(prev.content, content) ? prev : undefined)
     : db.prepare('select id, name, title, version from documents where project_id = ? and sha256 = ? limit 1').get(projectId, sha256) as { id: string, name: string, title: string, version: number } | undefined
   if (dup) return { filename, status: 'duplicate' as const, document_id: dup.id, same_as: { filename: dup.name, title: dup.title, version: dup.version } }
+  // A new version keeps its document's role; only a new document takes the one asked for.
+  const prevRole: DocumentRole | null = prev ? (prev.role === 'reference' ? 'reference' : 'canon') : null
+  if (prevRole && opts.strictRole && opts.role && opts.role !== prevRole)
+    throw createError({ statusCode: 409, statusMessage: 'ROLE_CHANGE_ON_WEB', data: { code: 'ROLE_CHANGE_ON_WEB', role: prevRole },
+      message: `${prev!.name} is a ${ROLE_LABELS[prevRole].toLowerCase()} already, so its new version is one too. A person changes a document's role in the Library.` })
+  const role: DocumentRole = prevRole ?? opts.role ?? 'canon'
   const folder = prev ? prev.folder_id : (folderId ?? null)
   let key = prev?.filename ?? filename
   let sameNameIn: { folder: string | null } | null = null
@@ -114,7 +123,9 @@ export async function importDocument(filename: string, content: string, written?
   let staleFacts = 0
   let outdatedFacts = 0
   let evidenceMoved = 0
+  let candidatesRejected = 0
   let wordNotes = 0
+  let suggest = false
   // The original .docx is written first (temp file, then rename), so a version is never committed without it. If the commit
   // then fails, the file goes too and a retry imports cleanly (its text is not yet a duplicate).
   const original = word?.original && originalPath(projectId, sha256)
@@ -133,8 +144,9 @@ export async function importDocument(filename: string, content: string, written?
   }
   try {
     tx(() => {
-      db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id, kind_source)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(documentId, title, key, name, kind, sha256, version, content, now(), projectId, origin, access().user.id, folder, kindSource)
+      // A new version stays on its document's timeline, like its folder (server/utils/timelines.ts).
+      db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id, kind_source, timeline_id, role)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(documentId, title, key, name, kind, sha256, version, content, now(), projectId, origin, access().user.id, folder, kindSource, prev?.timeline_id ?? null, role)
       // A written version (or a manuscript chapter) may carry a new title or kind: the labels are per document, so earlier versions follow.
       if (prev && (prev.title !== title || prev.kind !== kind || prevSource !== kindSource))
         db.prepare('update documents set title = ?, kind = ?, kind_source = ? where project_id = ? and filename = ?').run(title, kind, kindSource, projectId, key)
@@ -156,7 +168,7 @@ export async function importDocument(filename: string, content: string, written?
           recording.mode, JSON.stringify(recording.session_ids), scriptKey ?? null, access().user.id, now(), projectId)
       const event = recording ? (version > 1 ? 'recording.version_added' : 'recording.imported')
         : written ? (version > 1 ? 'document.version_written' : 'document.written') : (version > 1 ? 'document.version_added' : 'document.imported')
-      audit(event, 'document', documentId, { filename: name, title, kind, version, sha256, passages: passages.length, folder: where,
+      audit(event, 'document', documentId, { filename: name, title, kind, version, sha256, passages: passages.length, folder: where, ...(role === 'reference' && { role }),
         ...(recording && { audio_sha256: recording.audio_sha256, duration_ms: recording.duration_ms, model_id: recording.model_id }) })
       // Old canon citations are not silently moved to the new version. Each is checked against it (recheck.ts): a quote that
       // still reads the same waits for a person to confirm it, a quote that is gone marks the fact "evidence outdated".
@@ -167,9 +179,16 @@ export async function importDocument(filename: string, content: string, written?
         staleFacts = byFact.size
         outdatedFacts = outdated.length
         if (byFact.size) audit('citation.stale', 'document', documentId, { filename: name, title, folder: where, version, fact_ids: [...byFact.keys()], outdated_fact_ids: outdated, unchanged_fact_ids: ids('unchanged') })
-        evidenceMoved = movePendingEvidence(key, documentId, version, passages, { name, folder: where })
+        const judged = judgePendingCandidates(key, documentId, version, passages, { name, title, folder: where })
+        evidenceMoved = judged.moved
+        candidatesRejected = judged.rejected
       }
       if (word) wordNotes = commentNotes(word.comments, key, documentId, passages)
+      // The project's first readable import sets its language (server/utils/language.ts); later imports never change it.
+      detectOnImport(projectId, documentId, content)
+      // The project's first canon-source document: the AI will suggest its story calendar once extraction is done (calendar-suggest.ts).
+      // A chapter of a split book claims it only when importManuscript names it (the book's first chapter part). Never a reference.
+      suggest = role === 'canon' && (part ? !!part.claimCalendar && claimCalendarSuggestion(projectId, documentId, false) : claimCalendarSuggestion(projectId, documentId))
     })
   } catch (e) {
     if (original && !hadOriginal) rmSync(original, { force: true })
@@ -177,10 +196,14 @@ export async function importDocument(filename: string, content: string, written?
   }
 
   const stored = {
-    filename, title, status: 'imported' as const, document_id: documentId, version, folder: where, same_name_in: sameNameIn, passages: passages.length, stale_facts: staleFacts, outdated_facts: outdatedFacts, evidence_moved: evidenceMoved,
-    word_notes: wordNotes,
+    filename, title, status: 'imported' as const, document_id: documentId, version, folder: where, same_name_in: sameNameIn, passages: passages.length, stale_facts: staleFacts, outdated_facts: outdatedFacts, evidence_moved: evidenceMoved, candidates_rejected: candidatesRejected,
+    word_notes: wordNotes, role,
   }
-  if (background) return { ...stored, extraction: queueExtraction({ id: documentId, filename: key, title, content, name, version, folder: where }) }
+  // A reference source is never read by AI review: stored, searchable, no extraction (server/utils/document-role.ts).
+  if (role === 'reference') return { ...stored, extraction: null, candidates: 0, unverified: 0, skipped: 0, extraction_error: null }
+  // After extraction (and the critic), never before or alongside it: the import and its candidates come first.
+  const afterExtraction = suggest ? () => suggestCalendar(projectId) : undefined
+  if (background) return { ...stored, extraction: queueExtraction({ id: documentId, filename: key, title, content, name, version, folder: where }, false, afterExtraction) }
 
   // Extraction failing must not lose the import.
   let extraction: Awaited<ReturnType<typeof extractInto>> | null = null
@@ -188,9 +211,10 @@ export async function importDocument(filename: string, content: string, written?
   try {
     extraction = await extractInto({ id: documentId, filename: key, title, content }, passages, storeAfter)
   } catch (e) {
-    extractionError = (e as Error).message
+    extractionError = plainOf(e)
     audit('job.failed', 'document', documentId, { step: 'extraction', error: extractionError })
   }
+  if (afterExtraction) void afterExtraction() // not awaited: the import answers without it
 
   return {
     ...stored, candidates: extraction?.created ?? 0, unverified: extraction?.unverified ?? 0, skipped: extraction?.skipped ?? 0, extraction_error: extractionError,
@@ -206,17 +230,23 @@ export async function importDocument(filename: string, content: string, written?
 // The folder: the one the uploader chose when it has the book's name; else the book's folder inside it (folders nest two
 // levels; inside a second-level folder the chapters land in the chosen folder itself); else a top-level folder with the book's
 // name, made when missing. Word comments go to the chapter they are in; the .docx itself is not kept for a split book.
-export async function importManuscript(filename: string, book: SplitBook, chosenFolderId: string | null, comments: WordComment[] = []) {
+// `opts`: the book's role (every chapter takes it; an existing chapter keeps its own, as any new version does).
+export async function importManuscript(filename: string, book: SplitBook, chosenFolderId: string | null, comments: WordComment[] = [], opts: { role?: DocumentRole, strictRole?: boolean } = {}) {
   const folderId = bookFolder(book.book.slice(0, 60).trim(), chosenFolderId)
   const parts: Record<string, unknown>[] = []
-  for (const p of book.parts) {
+  // A book into an empty project: the AI's calendar suggestion (calendar-suggest.ts) reads its first chapter, not the front
+  // matter (a title page's publication date is no story date); a book with no chapter part, its first part. A reference book never.
+  const fresh = (opts.role ?? 'canon') === 'canon' && !useDb().prepare(`select 1 from documents where project_id = ? and role = 'canon' limit 1`).get(pid())
+  const firstChapter = Math.max(0, book.parts.findIndex(p => p.kind === 'scene'))
+  for (const [i, p] of book.parts.entries()) {
     const lines = p.text.split('\n').length
     const mine = comments.filter(c => c.line >= p.line && c.line < p.line + lines).map(c => ({ ...c, line: c.line - p.line + 1 }))
     try {
-      parts.push(await importDocument(p.filename, p.text, undefined, folderId, undefined, mine.length ? { comments: mine } : undefined, undefined, true, { title: p.title, kind: p.kind }))
+      parts.push(await importDocument(p.filename, p.text, undefined, folderId, undefined, mine.length ? { comments: mine } : undefined, undefined, true, { title: p.title, kind: p.kind, claimCalendar: fresh && i === firstChapter }, opts))
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode
-      parts.push({ filename: p.filename, title: p.title, status: 'error', error: (e as Error).message, ...(code && { code }) })
+      const reason = (e as { statusMessage?: string }).statusMessage
+      parts.push({ filename: p.filename, title: p.title, status: 'error', error: (e as Error).message, ...(code && { code }), ...(reason && code && { reason }) })
     }
   }
   const count = (f: (r: Record<string, unknown>) => boolean) => parts.filter(f).length
@@ -275,85 +305,216 @@ function commentNotes(comments: WordComment[], key: string, documentId: string, 
   return n
 }
 
-// A new version: a PENDING candidate's quote that appears exactly once in it (matched like findQuotePassage) now cites that
-// passage, so nobody re-reviews an unrelated edit. The candidate keeps its origin and proposer; the audit keeps where the quote was. A quote that is gone or
-// appears more than once stays on the old version (stale). Canon evidence never moves: a person re-checks it.
-function movePendingEvidence(key: string, documentId: string, version: number, passages: { id: string, text: string, start_line: number }[], doc: { name: string, folder: string | null }) {
+// A new version re-judges the PENDING candidates citing an older version of the document, in the transaction that stores it
+// (before any extraction, so a background upload answers with the queue already right). Per citation:
+// - supported: its quote appears exactly once in the new version (matched like findQuotePassage, counted as canon re-check counts
+//   it), or it is still in the passage its own passage became (the version diff, pairPassages: read the same or edited around
+//   it). The citation now cites that passage with the new version's exact characters (audited candidate.evidence_moved), so
+//   nobody re-reviews an unrelated edit, and extraction of the new version skips the candidate as already there.
+// - changed: the passage holding its quote was edited and the quote is no longer in it (nor exactly once anywhere else).
+// - removed: the passage is gone (or the quote was never found in the source: an unverified candidate).
+// A candidate none of whose citations is supported, with no verified citation in another document, is REJECTED by the system,
+// never accepted: "Changed in the newer version (vN)" / "Not in the newer version (vN)", facts.auto_rejected_doc = the new
+// version, decided_by null, audited candidate.auto_rejected with the system as actor. A person can reopen it (POST
+// /api/facts/<id>/reopen). Canon evidence never moves here: a person re-checks it (recheck.ts).
+// `onlyFacts`: judge just these candidates (extraction of an older version that finished after a newer one was stored).
+function judgePendingCandidates(key: string, documentId: string, version: number, passages: { id: string, text: string, start_line: number }[], doc: { name: string, title: string, folder: string | null }, onlyFacts?: string[]) {
   const db = useDb()
-  const rows = db.prepare(`select e.id, e.fact_id, e.quote, e.document_id, e.passage_id, d.version, p.start_line from evidence e
+  const rows = db.prepare(`select e.id, e.fact_id, e.quote, e.verified, e.document_id, e.passage_id, d.version, p.start_line, f.statement from evidence e
     join facts f on f.id = e.fact_id join documents d on d.id = e.document_id left join passages p on p.id = e.passage_id
-    where f.project_id = ? and f.status = 'pending' and e.verified = 1 and d.filename = ? and d.version < ?`).all(pid(), key, version) as { id: string, fact_id: string, quote: string, document_id: string, passage_id: string, version: number, start_line: number | null }[]
-  const move = db.prepare('update evidence set document_id = ?, passage_id = ?, quote = ? where id = ?')
+    where f.project_id = ? and f.status = 'pending' and d.filename = ? and d.version < ? and (?4 is null or f.id in (select value from json_each(?4)))
+    order by e.rowid`).all(pid(), key, version, onlyFacts ? JSON.stringify(onlyFacts) : null) as { id: string, fact_id: string, quote: string, verified: number, document_id: string, passage_id: string | null, version: number, start_line: number | null, statement: string }[]
+  // A blocked citation (quote never found) whose words the new version now holds verbatim is verified there, as extraction would.
+  const move = db.prepare('update evidence set document_id = ?, passage_id = ?, quote = ?, verified = 1 where id = ?')
+  // Each older version's passages, paired with the new version's once (by the older passage's id).
+  const pairs = new Map<string, Map<string, ReturnType<typeof pairPassages<{ id: string, text: string, start_line: number }>>[number]>>()
+  const pairOf = (oldDoc: string, passageId: string) => {
+    if (!pairs.has(oldDoc)) {
+      const old = db.prepare('select id, text, start_line from passages where document_id = ? order by ordinal').all(oldDoc) as { id: string, text: string, start_line: number }[]
+      pairs.set(oldDoc, new Map(pairPassages(old, passages).filter(r => r.from).map(r => [r.from!.id, r])))
+    }
+    return pairs.get(oldDoc)!.get(passageId)
+  }
+  const outcome = new Map<string, { statement: string, supported: boolean, lost: { reason: 'changed' | 'removed', quote: string, from: { document_id: string, version: number, line: number | null } }[] }>()
   let moved = 0
   for (const r of rows) {
-    // Matched like any quote (findQuotePassage's folding, counted as canon re-check counts it); the evidence then holds the new version's exact characters.
-    const { passage: p, quote } = quoteOccurrences(passages, r.quote)
-    if (!p || !quote) continue
-    move.run(documentId, p.id, quote, r.id)
-    audit('candidate.evidence_moved', 'fact', r.fact_id, {
-      filename: doc.name, folder: doc.folder, quote: r.quote, ...(quote !== r.quote && { new_quote: quote }),
-      from: { document_id: r.document_id, version: r.version, passage_id: r.passage_id, line: r.start_line },
-      to: { document_id: documentId, version, passage_id: p.id, line: p.start_line },
-    })
-    moved++
+    const o = outcome.get(r.fact_id) ?? outcome.set(r.fact_id, { statement: r.statement, supported: false, lost: [] }).get(r.fact_id)!
+    const pair = r.verified && r.passage_id ? pairOf(r.document_id, r.passage_id) : undefined
+    let hit: { passage?: typeof passages[number], quote?: string } = quoteOccurrences(passages, r.quote)
+    if (!hit.passage && pair?.to) hit = findQuotePassage([pair.to], r.quote) ?? {}
+    if (hit.passage && hit.quote) {
+      move.run(documentId, hit.passage.id, hit.quote, r.id)
+      audit('candidate.evidence_moved', 'fact', r.fact_id, {
+        filename: doc.name, folder: doc.folder, quote: r.quote, ...(hit.quote !== r.quote && { new_quote: hit.quote }), ...(!r.verified && { verified: true }),
+        from: { document_id: r.document_id, version: r.version, passage_id: r.passage_id, line: r.start_line },
+        to: { document_id: documentId, version, passage_id: hit.passage.id, line: hit.passage.start_line },
+      })
+      o.supported = true
+      moved++
+      continue
+    }
+    o.lost.push({ reason: pair?.op === 'changed' ? 'changed' : 'removed', quote: r.quote, from: { document_id: r.document_id, version: r.version, line: r.start_line } })
   }
-  return moved
+  // A verified citation in another document still backs the candidate: it stays pending (that citation is that document's business).
+  const elsewhere = db.prepare(`select 1 from evidence e join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 and d.filename != ? limit 1`)
+  const reject = db.prepare(`update facts set status = 'rejected', decided_at = ?, rationale = ?, decided_by = null, decided_token = null, auto_rejected_doc = ?, auto_rejected_reason = ?
+    where id = ? and status = 'pending'`)
+  const { user, agent } = access()
+  const rejectedIds: string[] = []
+  for (const [factId, o] of outcome) {
+    if (o.supported || !o.lost.length || elsewhere.get(factId, key)) continue
+    const reason = o.lost.some(l => l.reason === 'changed') ? 'changed' : 'removed'
+    const rationale = autoRejectRationale(reason, version)
+    if (!reject.run(now(), rationale, documentId, reason, factId).changes) continue
+    systemAudit('candidate.auto_rejected', 'fact', factId, {
+      reason, rationale, statement: o.statement, filename: doc.name, title: doc.title, folder: doc.folder, document_id: documentId, version, citations: o.lost,
+      // What caused it: the person (or their agent) who stored the new version. The decision itself is the system's, not theirs.
+      caused_by: { user_id: user.id, ...(agent && { via: 'mcp', token_id: agent.token_id, token_name: agent.token_name }) },
+    })
+    rejectedIds.push(factId)
+  }
+  return { moved, rejected: rejectedIds.length, rejectedIds }
 }
+
+const autoRejectRationale = (reason: 'changed' | 'removed', version: number) => (reason === 'changed' ? `Changed in the newer version (v${version})` : `Not in the newer version (v${version})`)
 
 // What the project already has (any status: pending, canon, rejected or superseded, so a decision a person made stands):
 // the same statement, or the same kind, names, value and story time in other words.
 const norm = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[.!?\s]+$/, '').trim()
 const factKey = (f: { kind: string, subject: string, predicate: string, object?: string | null, value?: unknown, t_from?: number | null, t_to?: number | null, precision?: string | null }) =>
   [f.kind, norm(f.subject), norm(f.predicate), norm(f.object), norm(f.value == null ? '' : String(f.value)), f.t_from ?? '', f.t_to ?? '', f.precision ?? ''].join('|')
+// c147: the identity of a statement is its words AND its story time: "Leya is at the Harbor." at D1 08:00 and at D4 14:00 are two
+// facts (the extraction prompt asks for statements without their time, so the same words are common). A statement written before
+// extract-v9 that repeats its time is matched by the second key (`k:`: kind, subject, predicate, object, time), as before.
+const stmtKey = (statement: string, tFrom: number | null, tTo: number | null) => `s:${norm(statement)}|${tFrom ?? ''}|${tTo ?? ''}`
+type Identity = Parameters<typeof factKey>[0] & { statement: string, t_from: number | null, t_to: number | null }
+/** The two keys extractInto matches a candidate by (merged names read as the kept name). */
+export function identityKeys(f: Identity, kept: ReturnType<typeof keptNameOf> = keptNameOf()) {
+  return [stmtKey(f.statement, f.t_from, f.t_to), `k:${factKey({ ...f, subject: kept(f.subject), object: kept(f.object) })}`]
+}
+/** One proposal's verified facts without the ones that are the same fact as an earlier one: the same `k:` key (kind, names,
+ * predicate, object, value and story time), or the same statement and story time with the same value and object. Two facts with
+ * different values are never repeats. The first is kept, the rest counted. Nothing here compares what a sentence means (c147). */
+type RepeatFact = { kind: string, subject: string, predicate: string, object?: string | null, value?: unknown, statement: string, time?: { from?: string, to?: string, precision?: string } | null }
+export function withoutRepeats<T extends RepeatFact>(facts: T[], kept: ReturnType<typeof keptNameOf> = keptNameOf()) {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const c of facts) {
+    const { from, to } = parseStoryRange(c.time?.from, c.time?.to)
+    const [stmt, struct] = identityKeys({ ...c, t_from: from, t_to: to, precision: c.time ? (c.time.precision ?? 'exact') : null }, kept)
+    const keys = [struct!, `${stmt}|v:${norm(c.value == null ? '' : String(c.value))}|o:${norm(kept(c.object ?? null))}`]
+    if (keys.some(k => seen.has(k))) continue
+    for (const k of keys) seen.add(k)
+    out.push(c)
+  }
+  return { kept: out, repeats: facts.length - out.length }
+}
+/** A pending or canon fact that is really this one (not itself): reopening it would make a duplicate. The same words and story
+ * time (the first key), or the same kind, names, value and time (the `k:` key) cited from the same passage; two facts that
+ * share only the structure ("Leya sings softly…", "Leya sings loudly…", each quoting its own line) are different facts. */
+export function sameIdentityInPlay(f: Identity & { id: string }) {
+  const db = useDb()
+  const kept = keptNameOf()
+  const [stmt, struct] = identityKeys(f, kept)
+  const passagesOf = (id: string) => new Set((db.prepare('select passage_id from evidence where fact_id = ?').all(id) as { passage_id: string }[]).map(r => r.passage_id))
+  const mine = passagesOf(f.id)
+  const rows = db.prepare(`select id, status, statement, kind, subject, predicate, object, value, t_from, t_to, precision from facts
+    where project_id = ? and status in ('pending', 'canon') and id != ?`).all(pid(), f.id) as unknown as (Identity & { id: string, status: string })[]
+  return rows.find((r) => {
+    const [s2, k2] = identityKeys(r, kept)
+    if (s2 === stmt) return true
+    return k2 === struct && [...passagesOf(r.id)].some(p => mine.has(p))
+  }) ?? null
+}
 
-// The names extraction should reuse: every wiki page ("Title = alias, …"), then the names earlier candidates and canon typed as
-// something (not "none"), most used first. Keeps chapters extracted one by one from naming one person two ways.
-function knownNames(max = 150) {
+// The names extraction should reuse: every wiki page ("Title = alias, …"), then the names accepted canon typed as something
+// (not "none") that no page covers yet, most used first. Keeps chapters extracted one by one from naming one person two ways.
+// Only names a person stood behind (c170): pending candidates used to feed this list too, and the prompt says "write a name
+// exactly like this", so one early misnaming in an unreviewed candidate was copied into every later document's facts. Pending,
+// superseded and rejected facts are not sent at all. This is the one place the list is made.
+export function knownNames(max = 150) {
   syncEntities()
   const pages = listEntities()
   const covered = new Set(pages.flatMap(namesOf).map(normName))
   const lines = pages.map(e => [e.name, ...namesOf(e).filter(n => n !== e.name)].join(' = '))
   const rows = useDb().prepare(`select name, count(*) n from (
-      select subject name, subject_type t from facts where project_id = ? and status != 'rejected'
-      union all select object, object_type from facts where project_id = ? and status != 'rejected' and object is not null)
+      select subject name, subject_type t from facts where project_id = ? and status = 'canon'
+      union all select object, object_type from facts where project_id = ? and status = 'canon' and object is not null)
     where t is not null and t != 'none' group by lower(name) order by n desc`).all(pid(), pid()) as { name: string }[]
   for (const r of rows) if (!covered.has(normName(r.name)) && nameLike(r.name)) lines.push(r.name)
   return lines.slice(0, max)
 }
 
+// The identity extraction uses to tell a new candidate from one the project already has (any status: pending, canon, rejected
+// or superseded, so a decision a person made stands), shared with Create entity's apply (entity-proposals.ts). Names are compared
+// under their kept analysis identity (entity_merges).
+// c147: the identity of a statement is its words AND its story time: "Leya is at the Harbor." at D1 08:00 and at D4 14:00 are two
+// facts (the extraction prompt asks for statements without their time, so the same words are common). A statement written before
+// extract-v9 that repeats its time is matched by the second key (`k:`: kind, subject, predicate, object, time), as before.
+type SeenFact = { id: string, status: string, auto?: number, closed?: number }
+export function candidateIdentity(projectId: string) {
+  const existing = useDb().prepare('select id, statement, kind, subject, predicate, object, value, t_from, t_to, precision, status, auto_rejected_doc is not null auto, (rerun_closed is not null or role_closed is not null) closed from facts where project_id = ?').all(projectId) as { id: string, statement: string, kind: string, subject: string, predicate: string, object: string | null, value: string | null, t_from: number | null, t_to: number | null, precision: string | null, status: string, auto: number, closed: number }[]
+  const seen = new Map<string, SeenFact>()
+  const kept = keptNameOf()
+  const keyOf = (f: Parameters<typeof factKey>[0]) => factKey({ ...f, subject: kept(f.subject), object: kept(f.object) })
+  // Where two existing facts share a key, the one a person (or canon) stands behind wins over one the system or a re-run closed.
+  const soft = (f: SeenFact) => !!(f.auto || f.closed)
+  for (const f of existing) for (const k of [stmtKey(f.statement, f.t_from, f.t_to), `k:${keyOf(f)}`]) { const cur = seen.get(k); if (!cur || (soft(cur) && !soft(f))) seen.set(k, f) }
+  return {
+    keysOf(c: Pick<CandidateDraft, 'kind' | 'subject' | 'predicate' | 'object' | 'value' | 'statement' | 'time'>) {
+      const { from: tFrom, to: tTo, day } = parseStoryRange(c.time?.from, c.time?.to)
+      return { keys: [stmtKey(c.statement, tFrom, tTo), `k:${keyOf({ ...c, t_from: tFrom, t_to: tTo, precision: c.time ? (c.time.precision ?? 'exact') : null })}`], tFrom, tTo, day }
+    },
+    /** The fact the project already has under these keys, or undefined when a new candidate is made. A candidate the system
+     * rejected because an older version's passage changed or went (judgePendingCandidates) is no person's decision: when this
+     * version states the same fact with words it really holds (`quoteHere`), that is the new candidate. A candidate a review re-run
+     * closed (server/utils/rerun-review.ts), or a switch of its source to reference closed (document-role.ts), was closed unread,
+     * not decided: it is made again, fresh. */
+    already(keys: string[], quoteHere: () => boolean): SeenFact | undefined {
+      const found = keys.map(k => seen.get(k)).find(Boolean)
+      return found?.closed || (found?.auto && quoteHere()) ? undefined : found
+    },
+    remember(keys: string[], fact: SeenFact) { for (const k of keys) seen.set(k, fact) },
+  }
+}
+
 // Runs extraction on one document version and stores the candidates as pending. Never touches canon. A candidate the project
-// already has, in any status, is skipped. Names are compared under their kept analysis identity (entity_merges), because a
+// already has, in any status, is skipped, except one the system rejected for a newer version when this draft's quote is verbatim here. Names are compared under their kept analysis identity (entity_merges), because a
 // merge rewrites the names of the facts it moves but keeps their statements: a re-imported "Lighthouse" candidate equals the
 // canon (or rejected) fact now naming "Causeway". Stored facts keep their original statements and quotes.
 // A recording's transcript that restates a pending candidate cites that candidate too (a verified quote in the
-// transcript, like movePendingEvidence adds one for a new version), so the take's script comparison still sees what the line
+// transcript, like judgePendingCandidates re-points one for a new version), so the take's script comparison still sees what the line
 // says and can flag it against canon; no second candidate is made. Canon and decided candidates are never touched.
 // `onCritic`: called when the critic starts reading the new candidates (a background run shows that step).
-export async function extractInto(doc: { id: string, filename: string, title: string, content: string }, passages: { id: string, text: string }[], storeAfter?: Promise<unknown>, onCritic?: () => void) {
+// `onStored`: called inside the transaction that stores the candidates, with the ids still pending and what was skipped, so a caller
+// can record them atomically with the candidates (a review re-run's per-document counts survive a restart during the critic).
+export async function extractInto(doc: { id: string, filename: string, title: string, content: string }, passages: { id: string, text: string }[], storeAfter?: Promise<unknown>, onCritic?: () => void, onStored?: (r: { created_ids: string[], skipped_by_status: Record<string, number> }) => void) {
   const db = useDb()
   const projectId = pid()
-  const { candidates: drafts, document_kind } = await extractCandidates({ id: doc.id, filename: doc.filename, title: doc.title, text: doc.content, names: knownNames() })
+  // A reference source is never read by AI review (server/utils/document-role.ts): refused before the model call, and again
+  // below in the storing transaction, so a run that a switch to reference overtook stores nothing.
+  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
+  const { candidates: drafts, document_kind, prompt_version: extractVersion } = await extractCandidates({ id: doc.id, filename: doc.filename, title: doc.title, text: doc.content, names: knownNames() })
   await storeAfter?.catch(() => {})
   // The model call can take a minute: a project reset (demo load) in the meantime removes the document it read.
   if (!db.prepare('select 1 from documents where id = ? and project_id = ?').get(doc.id, projectId)) throw new Error('The document was removed while the AI was reading it.')
+  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
   const model = modelInfo()
   if (document_kind) setKindFromAi(doc.id, document_kind === 'story' ? 'scene' : 'lore', model.id)
-  const existing = db.prepare('select id, statement, kind, subject, predicate, object, value, t_from, t_to, precision, status from facts where project_id = ?').all(projectId) as { id: string, statement: string, kind: string, subject: string, predicate: string, object: string | null, value: string | null, t_from: number | null, t_to: number | null, precision: string | null, status: string }[]
-  const seen = new Map<string, { id: string, status: string }>()
-  const kept = keptNameOf()
-  const keyOf = (f: Parameters<typeof factKey>[0]) => factKey({ ...f, subject: kept(f.subject), object: kept(f.object) })
-  const remember = (keys: string[], fact: { id: string, status: string }) => { for (const k of keys) seen.set(k, fact) }
-  for (const f of existing) remember([`s:${norm(f.statement)}`, `k:${keyOf(f)}`], f)
   const recording = (db.prepare('select origin from documents where id = ?').get(doc.id) as { origin: string } | undefined)?.origin === 'recording'
   const citesHere = db.prepare('select 1 from evidence where fact_id = ? and document_id = ?')
   const created: string[] = []
-  let unverified = 0
+  let late: ReturnType<typeof judgePendingCandidates> | undefined
+  const unverifiedIds = new Set<string>()
   const skipped: Record<string, number> = {}
   tx(() => {
+    if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
+    // The identity set is read here, under the transaction's write lock: what was decided, added or deleted while the AI read
+    // (another request, an operator's purge) is what the new candidates are compared with.
+    const identity = candidateIdentity(projectId)
     for (const c of drafts) {
-      const { from: tFrom, to: tTo, day } = parseStoryRange(c.time?.from, c.time?.to)
-      const keys = [`s:${norm(c.statement)}`, `k:${keyOf({ ...c, t_from: tFrom, t_to: tTo, precision: c.time ? (c.time.precision ?? 'exact') : null })}`]
-      const already = keys.map(k => seen.get(k)).find(Boolean)
+      const { keys, tFrom, tTo, day } = identity.keysOf(c)
+      const already = identity.already(keys, () => !!findQuotePassage(passages, c.quote))
       if (already) {
         skipped[already.status] = (skipped[already.status] ?? 0) + 1
         const match = recording && already.status === 'pending' ? findQuotePassage(passages, c.quote) : null
@@ -365,33 +526,49 @@ export async function extractInto(doc: { id: string, filename: string, title: st
         continue
       }
       const factId = newId('fact')
-      remember(keys, { id: factId, status: 'pending' })
+      identity.remember(keys, { id: factId, status: 'pending' })
       const match = findQuotePassage(passages, c.quote)
       const passage = match?.passage
       const precision = c.time ? (c.time.precision ?? 'exact') : null
       db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision,
         status, confidence, origin, model_id, created_at, project_id, subject_type, object_type) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`)
         .run(factId, c.kind, c.subject, c.predicate, c.object ?? null, c.value == null ? null : String(c.value), c.statement, tFrom, tTo,
-          timeLabel(tFrom, tTo, precision, day), precision, c.confidence ?? null, `model:${PROMPT_VERSIONS.extract}`, model.id, now(), projectId,
+          timeLabel(tFrom, tTo, precision, day), precision, c.confidence ?? null, `model:${extractVersion}`, model.id, now(), projectId,
           c.subject_type ?? null, c.object ? (c.object_type ?? null) : null)
       db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, ?, ?)')
         .run(newId('ev'), factId, doc.id, passage?.id ?? null, match?.quote ?? c.quote ?? '', passage ? 1 : 0, projectId)
       audit('candidate.created', 'fact', factId, { document_id: doc.id, quote_verified: !!passage, model_id: model.id })
       created.push(factId)
-      if (!passage) unverified++
+      if (!passage) unverifiedIds.add(factId)
     }
+    // The document got a newer version while the AI was reading this one (a background run: an agent writes v1, then v2 a few
+    // seconds later). What was just stored is judged against the latest version here, in the same transaction, exactly as an
+    // older version's pending candidates are when a new version arrives: still there = cites the latest version; changed or
+    // gone = rejected automatically, naming it. Never left pending on a version nobody reads any more.
+    const latest = db.prepare(`select l.id, l.filename, l.name, l.title, l.version, l.folder_id from documents d
+      join documents l on l.project_id = d.project_id and l.filename = d.filename where d.id = ? order by l.version desc limit 1`).get(doc.id) as { id: string, filename: string, name: string, title: string, version: number, folder_id: string | null } | undefined
+    if (latest && latest.id !== doc.id && created.length) {
+      const latestPassages = db.prepare('select id, text, start_line from passages where document_id = ? order by ordinal').all(latest.id) as { id: string, text: string, start_line: number }[]
+      late = judgePendingCandidates(latest.filename, latest.id, latest.version, latestPassages, { name: latest.name, title: latest.title, folder: folderPath(latest.folder_id) }, created)
+    }
+    onStored?.({ created_ids: created.filter(id => !late?.rejectedIds.includes(id)), skipped_by_status: skipped })
   })
+  // Candidates rejected for a newer version aren't this run's proposals any more: not counted as created, not sent to the critic.
+  const stillPending = created.filter(id => !late?.rejectedIds.includes(id))
+  const unverified = stillPending.filter(id => unverifiedIds.has(id)).length
   // The AI critic reads the new verified candidates next. Its opinion is advice on the review queue; failing must not lose them.
   let critic: Awaited<ReturnType<typeof runCritic>> | null = null
   let criticError: string | null = null
   try {
-    if (created.length) onCritic?.()
-    critic = await runCritic(created)
+    if (stillPending.length) onCritic?.()
+    critic = await runCritic(stillPending)
   } catch (e) {
-    criticError = (e as Error).message
+    criticError = plainOf(e)
     audit('job.failed', 'document', doc.id, { step: 'critic', error: criticError })
   }
-  return { proposed: drafts.length, created: created.length, critic, critic_error: criticError, unverified, skipped: Object.values(skipped).reduce((a, b) => a + b, 0), skipped_by_status: skipped, model }
+  // The AI ran: a calendar suggestion a wallet refusal left waiting is asked now (calendar-suggest.ts; not awaited).
+  void retryCalendarSuggestion(projectId)
+  return { proposed: drafts.length, created: stillPending.length, created_ids: stillPending, rejected_newer_version: late?.rejected ?? 0, moved_to_newer_version: late?.moved ?? 0, critic, critic_error: criticError, unverified, skipped: Object.values(skipped).reduce((a, b) => a + b, 0), skipped_by_status: skipped, model }
 }
 
 // The AI said what the text is (story or reference): the document takes that kind unless a person or the manuscript split set

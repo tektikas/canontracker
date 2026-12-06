@@ -1,0 +1,27 @@
+{
+  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations",
+  "page": "/preview/landing-4 (Cinematic dark)",
+  "model": "codex/gpt-image-2",
+  "assets": {
+    "cold-open": {
+      "size": "1536x1024",
+      "prompt": "Cinematic film still, a dark writers' room at 2 a.m.: one wall covered by a grid of glowing monitors and pinned blank index cards joined by red thread, a long empty table with scattered script pages and a desk lamp. Teal shadows, warm amber lamp light, one red tally light. Anamorphic, film grain, shallow depth of field. No people, no text, no letters, no logos; screens show only abstract colour fields."
+    },
+    "soundstage": {
+      "size": "1536x1024",
+      "prompt": "Cinematic film still of an empty soundstage at night: a fog-filled set of a stone mountain gate with a large bronze bell hanging in an arch, film lights on stands, cables on the floor, a single red light. Moody teal and amber, film grain, wide anamorphic frame. No people, no text, no letters, no logos."
+    },
+    "storyboard": {
+      "size": "1536x1024",
+      "prompt": "Cinematic close film still of a storyboard wall in a dark room: rows of pinned cards with rough charcoal sketches of landscapes and doorways, red string between some cards, one card lit by a narrow beam of warm light. Teal darkness, film grain, shallow focus. No people, no text, no letters, no numbers, no logos."
+    },
+    "edit-suite": {
+      "size": "1536x1024",
+      "prompt": "Cinematic film still of an empty editing suite at night: a curved desk with three dark monitors glowing faintly, a jog wheel, a cold coffee cup, a small red recording light, city lights blurred through blinds. Deep blue-black shadows, amber accents, film grain. No people, no text, no letters, no logos; screens show only abstract light."
+    },
+    "game-room": {
+      "size": "1536x1024",
+      "prompt": "Cinematic film still of a game studio writers' room late at night: an empty table with a tabletop map of a mountain pass, painted miniature towers and a tiny bell, dice, index cards and a laptop glowing, shelves in shadow. Teal and amber light, film grain, anamorphic. No people, no text, no letters, no logos."
+    }
+  }
+}

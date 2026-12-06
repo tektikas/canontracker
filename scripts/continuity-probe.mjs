@@ -9,6 +9,13 @@ import { candidateFingerprint } from '../shared/utils/review.ts'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
+// Metrics routes (/api/eval, /api/model-calls) are site-admin only (c142): the account that reads them is the one the server lists in
+// NUXT_SITE_ADMINS, METRICS_ADMIN_EMAIL (scripts/check-all.mjs signs it up and restarts the server with its id; same password as there).
+// Without it the first account signs up as usual and those reads answer 403.
+const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
+const enter = (c, body, admin = true) => METRICS_ADMIN && admin
+  ? c('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: 'correct horse battery staple' } })
+  : c('/api/auth/signup', { method: 'POST', body })
 const recorded = JSON.parse(readFileSync(new URL('../server/assets/continuity/recorded.json', import.meta.url), 'utf8'))
 const DRAFT = recorded.find(r => r.text.includes('Saltgate')).text
 const PASSAGE = recorded.find(r => r.text.includes('drinking alone')).text
@@ -27,13 +34,13 @@ function client() {
   }
 }
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label} (${JSON.stringify(actual).slice(0, 110)})`) }
-async function account(name) {
+async function account(name, admin = false) {
   const c = client()
-  check(`sign up ${name}`, (await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@continuity.test`, password: 'correct horse' } })).status, 200)
+  check(`sign up ${name}`, (await enter(c, { name, email: `${name.toLowerCase()}-${run}@continuity.test`, password: 'correct horse' }, admin)).status, 200)
   return c
 }
 
-const a = await account('Ada')
+const a = await account('Ada', true)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Continuity Studio' } })).data
 check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'Ashbell (continuity probe)', studio_id: studio.id } })).status, 200)
 check('load ashbell-pass', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
@@ -48,8 +55,8 @@ console.log('\n-- a draft (writer): the recorded run replays its tool calls agai
 const r1 = await a('/api/continuity', { method: 'POST', body: { text: DRAFT } })
 check('check a draft', r1.status, 200)
 const rep = r1.data
-check('source draft, prompt continuity-v1', [rep.source, rep.prompt_version, rep.model_id], ['draft', 'continuity-v1', 'mock:recorded-fixtures'])
-check('rule engine raised the exact overlap with the watch (deterministic, from sb_check_facts)',
+check('source draft, prompt continuity-v3', [rep.source, rep.prompt_version, rep.model_id], ['draft', 'continuity-v3', 'mock:recorded-fixtures'])
+check('rule engine raised the exact overlap with the watch (deterministic, from ct_check_facts)',
   rep.checks.some(c => c.rule === 'EXACT_TIME_LOCATION_OVERLAP' && c.severity === 'hard' && c.fact_ids.includes(watch.id)), true)
 const contra = rep.findings.find(f => f.kind === 'contradicts')
 check('a hard contradiction citing the watch, linked to the rule check', [contra.severity, contra.fact_ids.includes(watch.id), contra.checks.some(i => rep.checks[i].rule === 'EXACT_TIME_LOCATION_OVERLAP')], ['hard', true, true])
@@ -63,11 +70,11 @@ console.log('\n-- agent activity')
 const trace = (await a(`/api/agents/runs?run=${rep.id}`)).data
 check('one run for the check', trace.length, 1)
 const t = trace[0]
-check('agent, effort, status', [t.agent, t.effort, t.status, t.prompt_version], ['Continuity', 'high', 'ok', 'continuity-v1'])
-check('tools called, in order', t.steps.filter(s => s.tool).map(s => s.tool), recorded.find(r => r.text === DRAFT).steps.flat().map(s => s.tool))
+check('agent, effort, status', [t.agent, t.effort, t.status, t.prompt_version], ['Continuity', 'high', 'ok', 'continuity-v3'])
+check('tools called, in order', t.steps.filter(s => s.tool).map(s => s.tool), recorded.find(r => r.text === DRAFT).steps.flat().map(s => s.tool.replace(/^sb_/, 'ct_')))  // recorded before the sb_* → ct_* rename
 const rec = recorded.find(r => r.text === DRAFT).steps
 check('the recorded tool steps plus the final answer, and the recorded tool calls', [t.model_steps, t.tool_calls], [rec.length + 1, rec.flat().filter(x => x.tool).length])
-check('step inputs are the tool arguments', JSON.parse(t.steps.find(s => s.tool === 'sb_check_facts').input).facts[0].predicate, 'located_at')
+check('step inputs are the tool arguments', JSON.parse(t.steps.find(s => s.tool === 'ct_check_facts').input).facts[0].predicate, 'located_at')
 check('nothing sent to review yet', t.outcome, { facts: {} })
 const all = (await a('/api/agents/runs')).data
 check('the list has the check and the extractions', [all.some(x => x.id === rep.id), all.filter(x => x.agent === 'Extractor').length > 0], [true, true])
@@ -127,8 +134,10 @@ const link = (await a('/api/team/invites', { method: 'POST', body: { role: 'edit
 const e = await account('Eli')
 check('editor joins', (await e(`/api/invites/${link.token}/accept`, { method: 'POST' })).status, 200)
 check('editor: 404 on Ada\'s draft check', (await e(`/api/continuity/${rep.id}`)).status, 404)
-check('editor: not in agent activity', (await e('/api/agents/runs?purpose=continuity')).data.map(x => x.id).includes(rep.id), false)
-check('editor: not in the model-call trace', (await e('/api/model-calls')).data.some(c => c.target_id === rep.id), false)
+// Agent activity and the model-call trace are site-admin only (c142, c155): an editor gets 403 on both, so the draft's trace never reaches them (the author, the site admin here, sees it).
+check('editor: agent activity is refused', [(await e('/api/agents/runs?purpose=continuity')).status, (await e(`/api/agents/runs?run=${rep.id}`)).status], [403, 403])
+check('editor: the model-call trace is refused', (await e('/api/model-calls')).status, 403)
+check('author: the failed run is in the model-call trace', (await a('/api/model-calls')).data.some(c => c.target_id === rep.id), true)
 check('editor: can\'t send it to review either', (await e('/api/facts', { method: 'POST', body: toReview(mr, fresh, { continuity_id: rep.id }) })).status, 404)
 check('editor reads the shared (passage) check', (await e(`/api/continuity/${pr.id}`)).status, 200)
 const vlink = (await a('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } })).data

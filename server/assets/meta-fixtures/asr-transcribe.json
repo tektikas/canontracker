@@ -1,0 +1,50 @@
+{
+  "_note": "POST /v1/asr/transcribe (Muse Voice Transcribe, ENDPOINTING) for public/samples/harl-crier-take.wav. Not a raw capture: the sessionId, turn times, turn text and audio length are the live 2026-11-02 recording of that take stored in server/assets/ashbell-pass/recordings.json, written back in the field names Muse returns (sessionId, transcript, audioDurationMs, turns[].startMs/endMs/transcript; see transcribeChunk in server/utils/model.ts). The request body is the JSON `request` part of the multipart upload (the `audio` part is the WAV). Used by scripts/metering-probe.mjs.",
+  "request": {
+    "method": "POST",
+    "path": "/asr/transcribe",
+    "body": {
+      "model": "muse-voice-transcribe-1.0",
+      "audioEncoding": "WAV",
+      "mode": "ENDPOINTING"
+    }
+  },
+  "status": 200,
+  "body": {
+    "sessionId": "voyager/transcribe/7BBED37E9EA0400AA7B16BF88B2C5C85",
+    "transcript": "The Red Mule Caravan is back in Kettlehold and its wagons are loaded with lamp oil and salt. Fair prices on the upper road for anyone who gets here early. Die too. there is talk at the foot of the Bell Gate about the bridge and the talk is loud. Ysaim mind your own business and buy your salt before the the stores close. Day three Captain Rourke swears he watched the tower all through the dark at the Ember Well at nine o'clock on the night of day two And somebody tell Pell still",
+    "audioDurationMs": 36760,
+    "turns": [
+      {
+        "startMs": 0,
+        "endMs": 10140,
+        "transcript": "The Red Mule Caravan is back in Kettlehold and its wagons are loaded with lamp oil and salt. Fair prices on the upper road for anyone who gets here early."
+      },
+      {
+        "startMs": 11580,
+        "endMs": 16460,
+        "transcript": "Die too. there is talk at the foot of the Bell Gate about the bridge and the talk is loud."
+      },
+      {
+        "startMs": 17020,
+        "endMs": 20780,
+        "transcript": "Ysaim mind your own business and buy your salt before the the stores close."
+      },
+      {
+        "startMs": 22620,
+        "endMs": 28060,
+        "transcript": "Day three Captain Rourke swears he watched the tower all through the dark"
+      },
+      {
+        "startMs": 28460,
+        "endMs": 31420,
+        "transcript": "at the Ember Well at nine o'clock on the night of day two"
+      },
+      {
+        "startMs": 33420,
+        "endMs": 36140,
+        "transcript": "And somebody tell Pell still"
+      }
+    ]
+  }
+}

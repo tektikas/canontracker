@@ -5,8 +5,24 @@
 //   NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 // The test decides what comes next: POST /_queue {"fixtures":["chat-json-schema", …]} appends to a queue, and each API
 // request takes the next one. The fixture must be for the same endpoint (POST /chat/completions, GET /responses/{id}, …) or
-// the fake answers 500, so a probe can't pass on the wrong code path. An empty queue is a 500 too. GET /_requests returns
+// the fake answers 500, so a probe can't pass on the wrong code path. An empty queue is a 500 too. A queue entry may be
+// {"fixture":"<name>","strip":["usage"]}: the same recorded body without those top-level keys (a reply that carries no usage,
+// for the metering probe), optionally with "usage":{…} put in their place (a gateway that reports usage in another shape, e.g.
+// only total_tokens). "delay_ms": n (≤ 120000) sends the same reply n ms later, like a slow live model. "content": "<text>"
+// (chat completions only) puts the probe's own text in the recorded reply's message (choices[0].message.content), in Meta's
+// recorded envelope: it tests what the app does with an answer of that shape and never stands for what the model said
+// (scripts/project-language-probe.mjs). On a Responses fixture (POST /responses) "content" replaces the text of its last
+// assistant message, and "call": {"name", "arguments"} the name and arguments of its function_call (the app's own function
+// tool, e.g. research's search_reference: scripts/document-role-probe.mjs), same envelope. Nothing else is ever added. DELETE /_queue empties the queue (a probe starting after another left replies).
+// GET /_requests returns
 // (and clears) what the app sent: method, path, whether it sent a Bearer key (never the key) and the JSON body.
+// GET /models (the model list, server/utils/model-catalog.ts) is answered outside the queue and is not in /_requests: the app
+// asks for it at boot, when a site admin opens Site settings and before an unpriced call, so it must never take another probe's
+// queued reply or change its request counts. It answers Meta's plain recorded list (models-list) until POST /_models
+// {"fixture":"models-aiproxy"} picks another GET /models fixture, or {"status":500} makes it fail (a /models outage);
+// "without": ["<id>", …] leaves those models out of the list (bare and meta/-prefixed: a model the key isn't allowed yet) and
+// "strip_pricing": {"<id>": ["image", …]} leaves those pricing keys out of a model's entry (a price the connection doesn't send
+// yet); each POST replaces both (omitted = none). GET /_models says what it answers and how many times it was asked (served).
 import { createServer } from 'node:http'
 import { readFileSync, readdirSync } from 'node:fs'
 
@@ -16,6 +32,8 @@ const fixtures = Object.fromEntries(readdirSync(dir).filter(f => f.endsWith('.js
   .map(f => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, dir), 'utf8'))]))
 const queue = []
 let received = []
+let models = { fixture: 'models-list', status: null, without: [], strip_pricing: {} }
+let modelsServed = 0
 
 // "/v1/responses/resp_x/cancel" and "/responses/resp_y/cancel" are the same endpoint.
 const endpoint = (method, path) => `${method} ${path.replace(/^\/v1/, '').replace(/\/(resp_|file-)[^/]+/, '/{id}')}`
@@ -33,25 +51,76 @@ createServer(async (req, res) => {
   try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
   const path = new URL(req.url, 'http://x').pathname
 
+  if (path === '/_queue' && req.method === 'DELETE') {
+    queue.length = 0
+    return send(res, 200, { queued: 0 })
+  }
   if (path === '/_queue' && req.method === 'POST') {
-    const names = body?.fixtures ?? []
-    const unknown = names.filter(n => !fixtures[n])
+    const entries = (body?.fixtures ?? []).map(n => (typeof n === 'string' ? { fixture: n, strip: [], delay_ms: 0 } : { fixture: n?.fixture, strip: Array.isArray(n?.strip) ? n.strip : [], usage: n?.usage && typeof n.usage === 'object' ? n.usage : undefined,
+      delay_ms: Math.min(Math.max(Number(n?.delay_ms) || 0, 0), 120_000), content: typeof n?.content === 'string' ? n.content : undefined,
+      call: n?.call && typeof n.call.name === 'string' && typeof n.call.arguments === 'string' ? { name: n.call.name, arguments: n.call.arguments } : undefined }))
+    const unknown = entries.filter(e => !fixtures[e.fixture]).map(e => e.fixture)
     if (unknown.length) return fail(res, `unknown fixtures ${unknown.join(', ')}`)
-    queue.push(...names)
+    queue.push(...entries)
     return send(res, 200, { queued: queue.length })
   }
   if (path === '/_requests') {
     const out = received
     received = []
-    return send(res, 200, { requests: out, queued: queue })
+    return send(res, 200, { requests: out, queued: queue.map(e => e.fixture) })
   }
   if (path === '/_fixtures') return send(res, 200, Object.keys(fixtures))
+  if (path === '/_models' && req.method === 'POST') {
+    const fixture = body?.fixture ?? models.fixture
+    const status = body?.status == null ? null : Number(body.status)
+    if (!fixtures[fixture] || endpoint(fixtures[fixture].request.method, fixtures[fixture].request.path) !== 'GET /models') return fail(res, `${fixture} is not a GET /models fixture`)
+    if (status != null && !(Number.isInteger(status) && status >= 400 && status <= 599)) return fail(res, 'status is an error status (400–599)')
+    const without = Array.isArray(body?.without) ? body.without.filter(x => typeof x === 'string') : []
+    const strip = body?.strip_pricing && typeof body.strip_pricing === 'object' ? body.strip_pricing : {}
+    models = { fixture, status, without, strip_pricing: strip }
+    return send(res, 200, { ...models, served: modelsServed })
+  }
+  if (path === '/_models') return send(res, 200, { ...models, served: modelsServed })
+  if (req.method === 'GET' && endpoint('GET', path) === 'GET /models') {
+    modelsServed++
+    if (models.status) return send(res, models.status, { error: { message: 'meta-fake: /models is set to fail', type: 'server_error', code: 'fake_models_down', param: null } })
+    return send(res, fixtures[models.fixture].status, modelList(fixtures[models.fixture].body))
+  }
 
   received.push({ method: req.method, path, bearer: /^Bearer \S+$/.test(req.headers.authorization ?? ''), body })
-  const name = queue.shift()
-  if (!name) return fail(res, `no fixture queued for ${endpoint(req.method, path)}`)
-  const f = fixtures[name]
-  const want = endpoint(f.request.method, f.request.path), got = endpoint(req.method, path)
-  if (want !== got) return fail(res, `fixture ${name} is for ${want}, got ${got}`)
-  send(res, f.status, f.body)
+  return replay(res, req.method, path)
 }).listen(port, 'localhost', () => console.log(`meta-fake on http://localhost:${port} with ${Object.keys(fixtures).length} fixtures`))
+
+// The fixture's list with the models POST /_models left out and the pricing keys it stripped (same entries otherwise).
+function modelList(body) {
+  const bare = id => id.replace(/^meta\//, '')
+  if (!Array.isArray(body?.data) || (!models.without.length && !Object.keys(models.strip_pricing).length)) return body
+  const data = body.data.filter(m => !models.without.includes(bare(m.id))).map((m) => {
+    const drop = models.strip_pricing[bare(m.id)]
+    if (!Array.isArray(drop) || !m.pricing) return m
+    return { ...m, pricing: Object.fromEntries(Object.entries(m.pricing).filter(([k]) => !drop.includes(k))) }
+  })
+  return { ...body, data }
+}
+
+function replay(res, method, path) {
+  const next = queue.shift()
+  if (!next) return fail(res, `no fixture queued for ${endpoint(method, path)}`)
+  const { fixture: name, strip, usage, content, call } = next
+  const f = fixtures[name]
+  const want = endpoint(f.request.method, f.request.path), got = endpoint(method, path)
+  if (want !== got) return fail(res, `fixture ${name} is for ${want}, got ${got}`)
+  const responses = got === 'POST /responses' && Array.isArray(f.body?.output)
+  if (content !== undefined && !responses && (got !== 'POST /chat/completions' || !Array.isArray(f.body?.choices))) return fail(res, `content is for a chat completion or Responses fixture, not ${name}`)
+  if (call !== undefined && !(responses && f.body.output.some(o => o.type === 'function_call'))) return fail(res, `call is for a Responses fixture with a function_call, not ${name}`)
+  let out = strip.length && f.body && typeof f.body === 'object' ? Object.fromEntries(Object.entries(f.body).filter(([k]) => !strip.includes(k))) : f.body
+  if (content !== undefined && !responses) out = { ...out, choices: out.choices.map((c, i) => (i ? c : { ...c, message: { ...c.message, content } })) }
+  if (content !== undefined && responses) {
+    const last = out.output.map(o => o.type).lastIndexOf('message')
+    if (last === -1) return fail(res, `${name} has no assistant message for content`)
+    out = { ...out, output: out.output.map((o, i) => (i === last ? { ...o, content: [{ type: 'output_text', text: content, annotations: [], logprobs: [] }] } : o)) }
+  }
+  if (call !== undefined) out = { ...out, output: out.output.map(o => (o.type === 'function_call' ? { ...o, ...call } : o)) }
+  // delay_ms: the same recorded reply, sent that much later (a slow live model; scripts/mcp-write-latency-probe.mjs).
+  setTimeout(() => send(res, f.status, usage ? { ...out, usage } : out), next.delay_ms)
+}

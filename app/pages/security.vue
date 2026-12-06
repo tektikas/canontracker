@@ -42,7 +42,7 @@ const GROUPS = [
     title: 'Audit trail',
     items: [
       'Imports, decisions, merges, changes, exports, share links and agent proposals are written to an append-only audit log with who and when. A change made through an agent token also records that token.',
-      'Every AI call is recorded with its model, prompt version, input reference and result, and shown on Agent activity.',
+      'Every AI call is recorded with its model, prompt version, input reference and result.',
       'Users are never deleted, so names on past decisions survive a member leaving.',
     ],
   },
@@ -59,7 +59,6 @@ const GROUPS = [
     title: 'Where data lives',
     items: [
       'CanonTracker stores your data in one SQLite database on the server that runs it. Uploaded originals, recordings and portraits are files next to it, served only through routes that check your access.',
-      'Self-host it and your server sends data only to the AI model provider you configure and, for Research, to the public pages it opens.',
       'Research only opens public https pages, with size and time limits; links with embedded passwords are dropped.',
     ],
   },
@@ -88,7 +87,7 @@ const GROUPS = [
             <li v-for="it in g.items" :key="it" :class="{ planned: it.startsWith('Not built yet') }">{{ it }}</li>
           </ul>
         </section>
-        <p class="report">Found a security problem? Write to <a :href="CONTACT">info@tektik.ai</a>. The source is open on <a :href="GITHUB">GitHub</a>.</p>
+        <p class="report">Found a security problem? Write to <a :href="CONTACT">info@tektik.ai</a>.</p>
       </div>
     </div>
     <MarketingCta />
@@ -96,22 +95,23 @@ const GROUPS = [
 </template>
 
 <style scoped>
-.body { max-width: var(--mk-max); margin: 0 auto; padding: var(--s-7) var(--mk-pad) 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-7); }
-.toc { position: sticky; top: 84px; align-self: start; display: grid; gap: 2px; }
-.toc a { padding: 6px 10px; border-left: 2px solid var(--line); color: var(--muted); text-decoration: none; }
-.toc a:hover { color: var(--ink); border-left-color: var(--accent); }
-.groups { display: grid; gap: var(--s-6); }
-.group { scroll-margin-top: 84px; }
-.group h2 { font-size: var(--text-xl); letter-spacing: -0.02em; margin-bottom: var(--s-3); }
+.body { max-width: var(--mk-max); margin: 0 auto; padding: var(--mk-section) var(--mk-pad) 0; background: var(--mk-rule); display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--s-7); }
+.toc { position: sticky; top: 96px; align-self: start; display: grid; gap: 2px; }
+.toc a { padding: 8px 12px; border-left: 3px solid var(--line); color: var(--muted); text-decoration: none; font-weight: 500; }
+.toc a:hover { color: var(--ink); border-left-color: var(--action); }
+.groups { display: grid; gap: var(--s-7); }
+.group { scroll-margin-top: 96px; }
+.group h2 { font-size: var(--mk-h2); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; margin-bottom: var(--s-4); }
 .group ul { margin: 0; padding: 0; list-style: none; display: grid; border-top: 1px solid var(--line); }
-.group li { padding: var(--s-3) 0 var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); line-height: 1.6; max-width: 76ch; position: relative; }
-.group li::before { content: ''; position: absolute; left: 2px; top: 1.15em; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.group li { padding: var(--s-4) 0 var(--s-4) var(--s-5); border-bottom: 1px solid var(--line); line-height: 1.6; max-width: 76ch; position: relative; font-size: var(--mk-body); }
+.group li::before { content: ''; position: absolute; left: 2px; top: 1.45em; width: 9px; height: 9px; border-radius: 50%; background: var(--action); border: 1px solid var(--action-edge); }
 .group li.planned { color: var(--muted); }
 .group li.planned::before { background: none; border: 1.5px dashed var(--pencil); }
-.report { margin: 0; padding: var(--s-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.report { margin: 0; padding: var(--s-5); background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--action-edge); border-radius: var(--r-lg); }
 @media (max-width: 900px) {
   .body { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
   .toc { position: static; grid-template-columns: 1fr 1fr; }
+  .toc a { display: flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 520px) { .toc { grid-template-columns: minmax(0, 1fr); } }
 </style>

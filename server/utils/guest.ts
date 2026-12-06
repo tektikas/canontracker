@@ -1,7 +1,8 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SQLInputValue } from 'node:sqlite'
 import { loadSample, type SampleSet } from '../api/demo/load.post'
+import { latestReleaseKey } from '../../shared/utils/releases.ts'
+import { COPY_TOKEN, copyIdMapper, copyTablesOf, insertProjectSnapshot, snapshotProject, type ProjectSnapshot } from './project-copy.ts'
 
 // The guest demo ("Try the demo", POST /api/auth/guest): its sample projects open with most of the canon in place, so every
 // screen has data at once, while Review keeps a short queue for the visitor to decide themselves. Only the guest flow calls
@@ -12,6 +13,7 @@ import { loadSample, type SampleSet } from '../api/demo/load.post'
 // is verbatim in its passage and whose recorded AI critic opinion is keep (a set with no critic recording, Sherlock Holmes,
 // takes every verified candidate: its gold plan accepts them all). What stays pending: the gold set's review beats (figurative,
 // hallucinated), everything the critic did not keep, blocked quotes, and up to HOLD_BACK ordinary keeps spread through the story.
+// The only place a critic "keep" still selects anything (c171): the recorded critic is part of the sample, not a person's review.
 const HOLD_BACK = 10
 // A small sample (Broken Tide has 25 candidates) holds back fewer, so canon stays at least this share of its candidates.
 const MIN_CANON = 0.6
@@ -97,10 +99,7 @@ type DemoProject = { id: string, name: string, set: SampleSet }
 
 // Runs fn inside a project the way a request does (access(), pid()), replaying sample recordings, also where there is no request
 // (the template build at start-up). Nitro's request context is unctx's 'nitro-app' AsyncLocalStorage (asyncContext in nuxt.config.ts).
-function inProject<T>(a: Access, fn: () => Promise<T> | T): Promise<T> {
-  const nitro = (globalThis as unknown as { __unctx__: { get(key: string): { callAsync(ctx: unknown, fn: () => unknown): Promise<unknown> } } }).__unctx__.get('nitro-app')
-  return nitro.callAsync({ event: { context: { access: a, sampleReplay: true } } }, fn) as Promise<T>
-}
+const inProject = <T>(a: Access, fn: () => Promise<T> | T): Promise<T> => runInProject(a, fn, { sampleReplay: true })
 const projectRow = (id: string) => useDb().prepare('select * from projects where id = ?').get(id) as unknown as ProjectRow
 
 // The full build into a studio the user owns: the template's path, and a guest's fallback when the template can't be built.
@@ -123,12 +122,10 @@ export async function buildDemoProjects(user: Who, studio: Place) {
   return projects
 }
 
-const NEVER_COPIED = ['api_tokens', 'share_links']
 const FILE_DIRS = ['portraits', 'originals', 'recordings'] // .data/<dir>/<project id>/
-type Snapshot = { table: string, cols: string[], rows: unknown[][] }[]
 interface Template {
   user: string, studio: string, built: number, projects: DemoProject[]
-  rows: Map<string, Snapshot> // per template project: its projects row and each content table, rows in rowid order
+  rows: Map<string, ProjectSnapshot> // per template project: its projects row and each content table, rows in rowid order
   current: Set<string> // critic opinions that read the template's current canon (canon_seen hashes fact ids: re-hashed per copy)
 }
 let template: Promise<Template> | undefined
@@ -145,23 +142,17 @@ async function buildTemplate(): Promise<Template> {
   const user = { id, name: 'Guest', email: `template-${id.slice(4)}@demo.invalid` }
   const studio = { id: newId('std'), name: 'Demo studio' }
   tx(() => {
-    db.prepare(`insert into users (id, email, name, password_hash, created_at, guest) values (?, ?, ?, 'guest', ?, 1)`).run(id, user.email, user.name, now())
-    db.prepare('insert into studios values (?, ?, ?, ?)').run(studio.id, studio.name, id, now())
+    db.prepare(`insert into users (id, email, name, password_hash, created_at, guest, last_seen_release) values (?, ?, ?, 'guest', ?, 1, ?)`).run(id, user.email, user.name, now(), latestReleaseKey())
+    db.prepare('insert into studios (id, name, created_by, created_at) values (?, ?, ?, ?)').run(studio.id, studio.name, id, now())
     db.prepare(`insert into memberships values (?, ?, 'owner', ?)`).run(studio.id, id, now())
   })
   const projects = await buildDemoProjects(user, studio)
   const built = Date.now()
-  const cols = (table: string) => (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map(c => c.name)
-  const tables = ['projects', ...(db.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as { name: string }[])
-    .map(t => t.name).filter(t => !NEVER_COPIED.includes(t) && cols(t).includes('project_id'))]
-  const rows = new Map<string, Snapshot>()
+  const tables = copyTablesOf(db) // every table with a project_id (server/utils/project-copy.ts), timelines included
+  const rows = new Map<string, ProjectSnapshot>()
   const current = new Set<string>()
   for (const p of projects) {
-    rows.set(p.id, tables.map((table) => {
-      const c = cols(table)
-      const all = db.prepare(`select * from ${table} where ${table === 'projects' ? 'id' : 'project_id'} = ? order by rowid`).all(p.id) as Record<string, unknown>[]
-      return { table, cols: c, rows: all.map(r => c.map(k => r[k])) }
-    }))
+    rows.set(p.id, snapshotProject(db, p.id, tables))
     await inProject({ user, project: projectRow(p.id), studio, role: 'owner' }, () => {
       const near = canonNear()
       const fact = db.prepare('select subject, predicate, object from facts where id = ?')
@@ -175,10 +166,8 @@ async function buildTemplate(): Promise<Template> {
   return { user: id, studio: studio.id, built, projects, rows, current }
 }
 
-// Every row id is newId()'s `<prefix>_<16 hex>`, also inside text and JSON columns (impact items, audit details, critic
-// fingerprints): a copy maps each to a fresh id with the same prefix (the template's user and studio to the guest's) and moves
-// every timestamp forward by the template's age, so the copy reads as made just now.
-const TOKEN = /\b[a-z]+_[0-9a-f]{16}\b|\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g
+// Every row id gets a fresh one with the same prefix (the template's user and studio map to the guest's) and every timestamp
+// moves forward by the template's age (project-copy.ts copyIdMapper).
 // One copy at a time, so in a rush of guests the first ones are answered first instead of all at the end.
 let copying: Promise<unknown> = Promise.resolve()
 
@@ -192,14 +181,7 @@ export async function copyDemoProjects(user: Who, studio: Place) {
 async function copyTemplate(t: Template, user: Who, studio: Place) {
   const db = useDb()
   const shift = Date.now() - t.built
-  const ids = new Map([[t.user, user.id], [t.studio, studio.id]])
-  const map = (m: string) => {
-    if (m.endsWith('Z')) return new Date(Date.parse(m) + shift).toISOString()
-    let to = ids.get(m)
-    if (!to) ids.set(m, to = newId(m.slice(0, m.indexOf('_'))))
-    return to
-  }
-  const fix = (v: unknown) => (typeof v === 'string' ? v.replace(TOKEN, map) : v)
+  const { map, fix } = copyIdMapper(new Map([[t.user, user.id], [t.studio, studio.id]]), shift, newId)
   const copies: DemoProject[] = []
   for (const p of t.projects) {
     const copy = { ...p, id: map(p.id) }
@@ -208,20 +190,12 @@ async function copyTemplate(t: Template, user: Who, studio: Place) {
       const from = join('.data', dir, p.id)
       if (!existsSync(from)) continue
       mkdirSync(join('.data', dir, copy.id), { recursive: true })
-      for (const f of readdirSync(from)) copyFileSync(join(from, f), join('.data', dir, copy.id, f.replace(TOKEN, map)))
+      for (const f of readdirSync(from)) copyFileSync(join(from, f), join('.data', dir, copy.id, f.replace(COPY_TOKEN, map)))
     }
     // One transaction per project (~70 ms for Sherlock Holmes' ~4,400 rows); requests run between projects.
     await bulkWrite(() => tx(() => {
       db.exec('pragma defer_foreign_keys = on')
-      for (const { table, cols, rows } of t.rows.get(p.id)!) {
-        const ins = db.prepare(`insert into ${table} (${cols.join(', ')}) values (${cols.map(() => '?').join(', ')})`)
-        const [l, r, rule, hash] = ['left_fact_id', 'right_fact_id', 'rule', 'pair_hash'].map(c => cols.indexOf(c)) as [number, number, number, number]
-        for (const row of rows) {
-          const out = row.map(fix) as SQLInputValue[]
-          if (table === 'conflicts') out[hash] = conflictPairHash(out[l] as string, out[r] as string, out[rule] as string) // unique across the database
-          ins.run(...out)
-        }
-      }
+      insertProjectSnapshot(db, t.rows.get(p.id)!, fix, conflictPairHash)
     }))
     await nextTurn()
     await inProject({ user, project: projectRow(copy.id), studio, role: 'owner' }, () => tx(() => {

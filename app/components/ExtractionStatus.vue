@@ -20,12 +20,13 @@ async function again() {
 
 <template>
   <span v-if="e" class="xs" :class="e.status" role="status">
-    <span class="dot" aria-hidden="true" />
-    <NuxtLink v-if="e.status === 'done' && e.created" to="/review">{{ label(e) }}</NuxtLink>
-    <span v-else>{{ label(e) }}</span>
+    <!-- The status dot is drawn inside the label (::before), so it wraps with the first word and is never left alone on a line. -->
+    <NuxtLink v-if="e.status === 'done' && e.created" to="/review" class="label">{{ label(e) }}</NuxtLink>
+    <span v-else class="label">{{ label(e) }}</span>
     <template v-if="e.status === 'failed'">
       <span class="why">{{ e.error }}</span>
-      <button v-if="editor" type="button" class="link-btn" :disabled="busy" @click="again">Try again</button>
+      <NuxtLink v-if="e.error_action === 'verify'" to="/settings/profile" class="link-btn">Confirm e-mail</NuxtLink>
+      <button v-if="editor && e.error_action !== 'verify'" type="button" class="link-btn" :disabled="busy" @click="again">Try again</button>
       <span v-if="error" class="why">{{ error }}</span>
     </template>
   </span>
@@ -33,14 +34,15 @@ async function again() {
 
 <style scoped>
 .xs { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-2); color: var(--muted); font-size: var(--text-sm); }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); align-self: center; flex: none; }
-.reading .dot, .critic .dot { background: var(--accent); animation: pulse 1.2s var(--ease) infinite; }
-.done .dot { background: var(--good); }
+.label::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--s-2); border-radius: 50%; background: var(--faint); vertical-align: 1px; }
+.reading .label::before, .critic .label::before { background: var(--action); animation: pulse 1.2s var(--ease) infinite; }
+.done .label::before { background: var(--good); }
 .failed { color: var(--bad); }
-.failed .dot { background: var(--bad); }
+.failed .label::before { background: var(--bad); }
 .why { color: var(--muted); }
-.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 500; text-decoration: underline; cursor: pointer; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
+.link-btn:hover { text-decoration-color: currentColor; }
 .link-btn:disabled { opacity: .6; cursor: progress; }
 @keyframes pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .reading .dot, .critic .dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .reading .label::before, .critic .label::before { animation: none; } }
 </style>

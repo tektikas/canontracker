@@ -131,13 +131,13 @@ const ago = (iso: string | null) => {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .intro { margin: 0; max-width: 60ch; }
 .create { display: grid; gap: var(--s-3); max-width: 460px; }
-.projects { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.projects { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev-panel); overflow: hidden; }
 .projects > li { display: grid; grid-template-columns: minmax(0, 2.4fr) 1fr .7fr .7fr .8fr 1.2fr; gap: var(--s-3); align-items: center; padding: var(--s-3) var(--s-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .projects > li + li { border-top: 1px solid var(--line); }
-.head { font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
-.row-item.current { background: var(--accent-soft); }
+.projects > .head { background: var(--surface); font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
+.row-item.current { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--action-edge); }
 .name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; color: var(--ink); text-decoration: none; }
-.name b { overflow-wrap: anywhere; }
+.name b { overflow-wrap: anywhere; font-family: var(--font-story); font-size: var(--text-md); font-weight: 600; }
 .name:hover b { text-decoration: underline; }
 .project-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-md); background: var(--sunken); color: var(--muted); }
 .search { position: relative; max-width: 340px; display: flex; align-items: center; }

@@ -8,16 +8,18 @@ const admin = computed(() => canManage(me.value))
 const tour = useTour()
 
 const key = computed(() => `${me.value?.user?.id}:${me.value?.current?.project.id}`)
-const hidden = useCookie<string[]>('sb-getting-started-hidden', { default: () => [], maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })
-const shown = computed(() => !hidden.value.includes(key.value))
-const hide = () => { hidden.value = [...hidden.value.filter(k => k !== key.value), key.value].slice(-50) }
-const show = () => { hidden.value = hidden.value.filter(k => k !== key.value) }
+const hidden = useCookie<unknown>('sb-getting-started-hidden', { default: () => [], maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })
+// The cookie is the browser's: cleared (null), hand-edited or from an older build, it may hold anything. Only a list of keys counts.
+const hiddenKeys = computed(() => (Array.isArray(hidden.value) ? hidden.value.filter((k): k is string => typeof k === 'string') : []))
+const shown = computed(() => !hiddenKeys.value.includes(key.value))
+const hide = () => { hidden.value = [...hiddenKeys.value.filter(k => k !== key.value), key.value].slice(-50) }
+const show = () => { hidden.value = hiddenKeys.value.filter(k => k !== key.value) }
 
 const items = computed(() => {
   const s = stats.value
   if (!s) return []
   const reviewed = s.canon - s.authored_canon + s.rejected
-  const nothingToReview = s.documents > 0 && !s.pending && !reviewed
+  const nothingToReview = s.documents > 0 && !s.pending && !reviewed && !stillReading(s) // a run still reading may yet propose some
   return [
     { key: 'sources', label: admin.value ? 'Load the demo or add a document' : 'Add a document', to: s.documents ? '/library' : '#workflow', done: s.documents > 0,
       hint: s.documents ? `${counted(s.documents, 'source')} in this project` : 'Import files, write one here, or try the demo story' },
@@ -69,7 +71,7 @@ const nextKey = computed(() => items.value.find(i => !i.done && !('na' in i && i
     </ol>
     <footer v-if="props.demo" class="guide-tour">
       <span class="small muted"><b>New here?</b> A 2-minute guided tour of the Broken Tide demo: a figurative candidate, a made-up quote, a caught conflict and a change’s impact, then more if you want.</span>
-      <UiButton size="sm" variant="primary" icon="demo" @click="tour.start()">Take the tour</UiButton>
+      <UiButton size="sm" icon="demo" @click="tour.start()">Take the tour</UiButton>
     </footer>
   </section>
   <p v-else-if="items.length" class="guide-again small"><button type="button" class="linkish" @click="show">Show getting started</button></p>
@@ -83,13 +85,13 @@ const nextKey = computed(() => items.value.find(i => !i.done && !('na' in i && i
 .guide-meta { display: flex; align-items: center; gap: var(--s-3); }
 .guide-meta b { font-variant-numeric: tabular-nums; }
 .meter { width: 96px; height: 4px; border-radius: 2px; background: var(--sunken); overflow: hidden; }
-.meter span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-2) var(--ease); }
+.meter span { display: block; height: 100%; background: var(--action); transition: width var(--dur-2) var(--ease); }
 .guide-list { list-style: none; margin: 0 calc(-1 * var(--s-2)); padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 var(--s-4); }
 .guide-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--s-3); align-items: start; padding: var(--s-2); border-radius: var(--r-md); color: var(--ink); text-decoration: none; }
 .guide-item:hover { background: var(--sunken); color: var(--ink); }
 .mark { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 1.5px dashed var(--pencil); }
-.done .mark { border: 0; background: var(--accent); color: var(--accent-ink); }
-.next .mark { border: 2px solid var(--accent); }
+.done .mark { border: 0; background: var(--action); color: var(--action-ink); }
+.next .mark { border: 2px solid var(--action-edge); background: var(--accent-soft); }
 .guide-text { display: grid; gap: 1px; min-width: 0; }
 .guide-label { font-weight: 600; }
 .na .mark { border: 1.5px solid var(--line-strong); color: var(--faint); font-size: 12px; line-height: 1; }
@@ -101,7 +103,8 @@ const nextKey = computed(() => items.value.find(i => !i.done && !('na' in i && i
 .guide-tour { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); align-items: center; justify-content: space-between; margin: var(--s-2) calc(-1 * var(--s-5)) calc(-1 * var(--s-3)); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 var(--r-lg) var(--r-lg); }
 .guide-tour span { flex: 1 1 320px; }
 .guide-again { margin: 0 0 var(--s-4); text-align: right; }
-.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: currentColor; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 720px) {
   .guide { padding: var(--s-4); }

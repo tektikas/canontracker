@@ -41,7 +41,7 @@ check('/help lists every help page', HELP_SLUGS.every(s => homeHtml.includes(`hr
 check('/help has a search box', /type="search"/.test(homeHtml))
 for (const bad of ['no-such-page', 'toString', 'constructor', '__proto__', 'hasOwnProperty']) check(`/help/${bad} is 404`, (await get(`/help/${bad}`)).status === 404)
 
-const SKIP = ['app/help/', 'app/utils/marketing.ts', 'app/components/LandingPage.vue', 'app/pages/features', 'app/pages/use-cases', 'app/pages/about.vue', 'app/pages/pricing.vue', 'app/pages/security.vue', 'app/pages/changelog.vue', 'app/pages/roadmap.vue', 'app/pages/pitch.vue', 'app/pages/agents/index.vue', 'app/pages/help/']
+const SKIP = ['app/help/', 'app/utils/marketing.ts', 'app/components/landing/', 'app/pages/features', 'app/pages/use-cases', 'app/pages/about.vue', 'app/pages/pricing.vue', 'app/pages/security.vue', 'app/pages/changelog.vue', 'app/pages/roadmap.vue', 'app/pages/agents/index.vue', 'app/pages/help/']
 const ui = files(join(root, 'app')).filter(f => /\.(vue|ts)$/.test(f) && !SKIP.some(s => relative(root, f).startsWith(s))).map(f => readFileSync(f, 'utf8')).join('\n')
 const inUi = l => ui.includes(l) || ui.includes(l.replace(/&/g, '&amp;'))
 
@@ -67,6 +67,12 @@ for (const f of ['signup.vue', 'login.vue', 'invite/[token].vue']) tree(join(roo
 tree(join(root, 'app/pages/invite/[token].vue'), screen.get('team'))
 for (const slug of ['profile', 'team', 'projects', 'agents-api']) tree(join(root, 'app/pages/settings.vue'), screen.get(slug))
 const inScreen = (l, slugs) => { const s = src(new Set([...shellFiles, ...slugs.flatMap(x => [...screen.get(x)])])); return s.includes(l) || s.includes(l.replace(/&/g, '&amp;')) }
+// A summary is plain text (the /help list, the page header and the meta description print it as it is): Markdown link syntax
+// there shows up raw. Checked in the source, and in the rendered meta description of every page below.
+for (const f of files(join(root, 'app/help')).filter(f => f.endsWith('.ts') && !f.endsWith('routes.ts'))) {
+  const bad = readFileSync(f, 'utf8').split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /^\s*summary:/.test(l) && l.includes(']('))
+  check(`${relative(root, f)}: no Markdown link in a summary`, !bad.length, bad.map(([n]) => `line ${n}`).join(', '))
+}
 const FORBIDDEN = /\b(recorded|mock|demo mode|fixtures?|replay(ed|s)?)\b/i
 
 const links = new Set()
@@ -78,6 +84,7 @@ for (const slug of HELP_SLUGS) {
   const doc = html.slice(html.indexOf('<article'), html.indexOf('</article>'))
   check(`/help/${slug} is 200 signed out`, res.status === 200, String(res.status))
   check(`/help/${slug} has its own title and description`, /<title>[^<]+· Help · CanonTracker<\/title>/.test(html) && /<meta name="description" content="[^"]{20,}"/.test(html))
+  check(`/help/${slug}: no Markdown link syntax in the description`, !/<meta name="description" content="[^"]*\]\(/.test(html))
   check(`/help/${slug} is indexable`, !/name="robots" content="[^"]*noindex/.test(html) && !/noindex/.test(res.headers.get('x-robots-tag') ?? ''))
   for (const [, href] of html.matchAll(/href="(\/[^"#?]*)/g)) if (!href.startsWith('/_nuxt/') && !/\.(png|ico|svg|webmanifest|webp)$/.test(href)) links.add(href)
   for (const [, src] of doc.matchAll(/(\/shots\/[^" ,]+\.webp)/g)) shots.add(src)
@@ -118,12 +125,19 @@ const PATHS = {
   'documents-id-script': `/documents/${doc.id}/script`, 'write': '/write', 'review': '/review', 'canon': '/canon', 'entities': '/entities',
   'entities-id': `/entities/${entity.id}`, 'conflicts': '/conflicts', 'changes': '/changes', 'tasks': '/tasks', 'notes': '/notes', 'ask': '/ask',
   'research': '/research', 'research-id': `/research/${note.noteIds?.[0]}`, 'agents-runs': '/agents/runs', 'metrics': '/metrics', 'audit': '/audit',
-  'export': '/export', 'settings': '/settings', 'settings-profile': '/settings/profile', 'settings-team': '/settings/team',
+  'export': '/export', 'settings': '/settings', 'settings-plan': '/settings/plan', 'settings-profile': '/settings/profile', 'settings-team': '/settings/team',
   'settings-projects': '/settings/projects', 'settings-projects-id': `/settings/projects/${project.id ?? project.project?.id}`,
   'settings-agents': '/settings/agents', 'onboarding': '/onboarding',
 }
 // The print view is a bare page for the browser's print dialog: mapped (for the table) but deliberately without a shell.
-const NO_BUTTON = ['export-print']
+// Site settings exist only for site admins (NUXT_SITE_ADMINS): admin-settings-probe checks its ? link as one.
+// Metrics is for site admins (c142): this throwaway account is not one, so /metrics sends it Home; metrics-access-probe checks the admin's ? link.
+// Agent activity is the same (c155): agent-activity-access-probe checks the admin's ? link.
+const NO_BUTTON = ['export-print', 'admin-settings', 'metrics', 'agents-runs']
+for (const path of ['/metrics', '/agents/runs']) {
+  const res = await get(path, cookie)
+  check(`${path} (not a site admin) redirects Home, no page`, res.status === 302 && res.headers.get('location') === '/', `${res.status} ${res.headers.get('location')}`)
+}
 for (const [name, slug] of Object.entries(HELP_ROUTES)) {
   if (!slug || NO_BUTTON.includes(name)) continue
   const path = PATHS[name]

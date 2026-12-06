@@ -15,9 +15,11 @@ export default defineEventHandler(async (event) => {
     byIp(ip)
     throw createError({ statusCode: 401, statusMessage: 'BAD_CREDENTIALS', message: 'That email and password don’t match an account.' })
   }
+  // Disabled by an operator: said only after a correct password, so the answer reveals nothing about unknown addresses.
+  if (user.disabled_at) throw createError({ statusCode: 403, statusMessage: 'ACCOUNT_DISABLED', message: ACCOUNT_DISABLED, data: { code: 'ACCOUNT_DISABLED' } })
   // Reopen the project they last worked in, if they still have access to it.
   const projects = projectsFor(user.id)
   const project = projects.find(p => p.id === user.last_project_id) ?? projects[0]
-  await setUserSession(event, { user: { id: user.id }, projectId: project?.id ?? null, loggedInAt: now() })
+  await signIn(event, { user: { id: user.id }, projectId: project?.id ?? null })
   return { id: user.id, project_id: project?.id ?? null }
 })

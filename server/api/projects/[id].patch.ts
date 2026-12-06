@@ -6,7 +6,10 @@ export default defineEventHandler(async (event) => {
   const project = useDb().prepare('select * from projects where id = ?').get(getRouterParam(event, 'id')!) as unknown as ProjectRow | undefined
   if (!project || !roleIn(project.studio_id, user.id)) throw createError({ statusCode: 404, statusMessage: 'NOT_FOUND', message: 'Project not found.' })
   requireStudioRole(project.studio_id, user.id, 'admin')
-  const body = await readObject<{ name?: string, medium?: string, art_style?: unknown, severity_defaults?: Record<string, unknown>, research_profile?: Record<string, unknown> }>(event)
+  const body = await readObject<{ name?: string, medium?: string, art_style?: unknown, severity_defaults?: Record<string, unknown>, research_profile?: Record<string, unknown>, language?: unknown, calendar?: unknown }>(event)
+  // The language has its own route, open to editors (PUT /api/projects/<id>/language).
+  if (body.language !== undefined) throw createError({ statusCode: 400, statusMessage: 'USE_LANGUAGE_ROUTE', message: 'Set the language with PUT /api/projects/<id>/language.' })
+  if (body.calendar !== undefined) throw createError({ statusCode: 400, statusMessage: 'USE_CALENDAR_ROUTE', message: 'Set the story calendar with PUT /api/projects/<id>/calendar.' })
   const name = body.name === undefined ? project.name : cleanName(body.name, 'project name')
   if (body.medium !== undefined && !Object.hasOwn(MEDIA, String(body.medium))) throw createError({ statusCode: 400, statusMessage: 'INVALID', message: `Medium must be one of ${Object.keys(MEDIA).join(', ')}.` })
   const medium = mediumOf(body.medium ?? project.medium)
@@ -39,5 +42,5 @@ export default defineEventHandler(async (event) => {
     useDb().prepare('update projects set name = ?, medium = ?, art_style = ?, severity_defaults = ?, research_profile = ? where id = ?').run(name, medium, artStyle, severities, JSON.stringify(profile), project.id)
     if (medium !== project.medium) retypeForMedium(project.id)
   })
-  return { id: project.id, name, medium, art_style: artStyle, severity_defaults: projectSeverities(severities), research_profile: profile }
+  return { id: project.id, name, medium, art_style: artStyle, severity_defaults: projectSeverities(severities), research_profile: profile, language: project.language, language_name: languageName(project.language), language_source: project.language_source }
 })

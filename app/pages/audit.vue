@@ -4,9 +4,13 @@ const route = useRoute() // /audit#<event id> highlights that event (links from 
 const filter = ref('')
 const kindLabel = useKind()
 const me = useMe()
-const shown = computed(() => (events.value ?? []).filter(e => !filter.value || e.event_type.startsWith(`${filter.value}.`)))
-const types = computed(() => [...new Set((events.value ?? []).map(e => e.event_type.split('.')[0]!))])
-const count = (t: string) => (events.value ?? []).filter(e => e.event_type.startsWith(`${t}.`)).length
+// Events of a retired feature stay in the trail (audit_events is append-only): shown under a neutral kind and one plain line.
+// c158 retired the per-studio AI key setting; its events (key set, key removed) read as a billing setting that no longer exists.
+const RETIRED: Record<string, { kind: string, line: string }> = { byok: { kind: 'billing', line: 'changed the studio’s AI key setting (retired)' } }
+const kindOf = (eventType: string) => { const k = eventType.split('.')[0]!; return RETIRED[k]?.kind ?? k }
+const shown = computed(() => (events.value ?? []).filter(e => !filter.value || kindOf(e.event_type) === filter.value))
+const types = computed(() => [...new Set((events.value ?? []).map(e => kindOf(e.event_type)))])
+const count = (t: string) => (events.value ?? []).filter(e => kindOf(e.event_type) === t).length
 
 const clip = (v: unknown, n = 90) => {
   const t = typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v)
@@ -19,12 +23,19 @@ const SAMPLE_NAME: Record<string, string> = { 'broken-tide': 'the Broken Tide de
 // Audit details carry the file's own name and the folder it was in then (null: the Library root), never the internal key.
 const inFolder = (d: Record<string, any>) => (d.folder ? ` in ${d.folder}` : '')
 const because = (d: Record<string, any>) => (d.rationale ? `Reason: ${clip(d.rationale, 140)}` : '')
+// A corrected story time (stored as "D<day>"), in the calendar of the event's timeline (calendar_timeline_id: the fact's own
+// timeline, a branch point's parent; the project calendar unless a branch has its own).
+const calendar = useStoryCalendar()
+const retimed = (d: Record<string, any>, t?: string) => (d.after && 'time' in d.after ? `Time: ${calendar.labelOn(t, d.before?.time) ?? 'none'} → ${calendar.labelOn(t, d.after.time) ?? 'none'}` : '')
+const calendarName = (c: { kind: keyof typeof CALENDAR_KINDS } | null | undefined) => (c ? CALENDAR_KINDS[c.kind] ?? 'its own calendar' : 'the project calendar')
 
 // One plain sentence per event type; unknown types fall back to the raw event name.
-function sentence(e: { event_type: string, actor_name: string, target_id: string, detail: Record<string, any> }) {
+function sentence(e: { event_type: string, actor_name: string, target_id: string, detail: Record<string, any>, calendar_timeline_id?: string }) {
   const d = e.detail
   // Done through an MCP token: still that person's action, marked with the agent's token name.
   const who = d.via === 'mcp' && d.token_name ? `${e.actor_name} via agent “${d.token_name}”` : e.actor_name
+  const retired = RETIRED[e.event_type.split('.')[0]!]
+  if (retired) return [`${who} ${retired.line}`, 'This setting is no longer in CanonTracker']
   switch (e.event_type) {
     case 'document.imported': return [`${who} imported ${d.filename}${inFolder(d)}`, `${d.passages} passages, read-only`]
     case 'document.version_added': return [`${who} imported version ${d.version} of ${d.filename}${inFolder(d)}`, `${d.passages} passages`]
@@ -46,9 +57,9 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'candidate.accepted': return [`${who} accepted a candidate: ${q(d.after?.statement)}`, [because(d), identity(d), d.bulk ? 'Part of one “accept all verified” decision' : ''].filter(Boolean).join(' · ')]
     case 'candidate.bulk_accepted': return [`${who} accepted ${counted(d.accepted?.length ?? 0, 'verified candidate')} in one decision`,
       `Confirmed from the listed candidates · each one is logged with its statement${d.skipped?.length ? ` · ${d.skipped.length} skipped (already decided or quote not found)` : ''}`]
-    case 'candidate.corrected_and_accepted': return [`${who} corrected and accepted a candidate: ${q(d.after?.statement)}`, [because(d), identity(d)].filter(Boolean).join(' · ')]
+    case 'candidate.corrected_and_accepted': return [`${who} corrected and accepted a candidate: ${q(d.after?.statement)}`, [retimed(d, e.calendar_timeline_id), because(d), identity(d)].filter(Boolean).join(' · ')]
     case 'candidate.evidence_moved': return [`A pending candidate now cites ${d.filename}${inFolder(d)} v${d.to?.version}${d.to?.line ? `, line ${d.to.line}` : ''}`,
-      `Its quote appears exactly once in the new version (was v${d.from?.version}${d.from?.line ? `, line ${d.from.line}` : ''}): ${q(d.quote)} · still waiting for a human decision`]
+      `Its quote is still in the new version${d.verified ? ', now found word for word' : ''} (was v${d.from?.version}${d.from?.line ? `, line ${d.from.line}` : ''}): ${q(d.quote)} · still waiting for a human decision`]
     case 'candidate.evidence_added': return [`A pending candidate is also said in the recording ${q(d.title)}`,
       `The transcript states it again, so it now cites ${q(d.quote)} there too; no second candidate was made · still waiting for a human decision`]
     case 'candidate.accept_refused': return [`${who} tried to accept a candidate; it was refused`, 'Quote not found verbatim in the source']
@@ -67,7 +78,19 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
       d.status ? `Was ${d.status.from}` : '', d.body ? `Now reads ${q(d.body.to)}` : '',
     ].filter(Boolean).join(' · ')]
     case 'candidate.rejected': return [`${who} rejected a candidate: ${q(d.statement)}`, because(d)]
-    case 'conflict.detected': return [`Scan found a possible conflict (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`, 'Awaiting a human decision']
+    case 'candidate.auto_rejected': return [`Rejected automatically: ${q(d.statement)}`,
+      `${d.reason === 'changed' ? 'Its passage was changed in' : 'Its passage is not in'} ${d.filename}${inFolder(d)} v${d.version} · no person decided it; anyone who can review can reopen it`]
+    case 'candidate.reopened': return [`${who} reopened a rejected candidate: ${q(d.statement)}`, [d.was?.rationale ? `Was: ${clip(d.was.rationale, 100)}` : '', because(d), 'Waiting for a human decision again'].filter(Boolean).join(' · ')]
+    case 'project.calendar_set': return [d.source === 'sample' ? 'The story calendar went back to story days for the sample' : `${who} set the story calendar to ${d.calendar?.kind === 'gregorian' ? 'real dates' : d.calendar?.kind === 'custom' ? 'the world’s own calendar' : 'story days'}`,
+      `${calendarSummary(d.calendar ?? DAYS)} Story times are stored as day numbers, so this only changes how they read`]
+    case 'project.language_set': return [d.source === 'detected' ? `The project’s language was set to ${languageName(d.language)}, detected from its first source`
+      : d.source === 'sample' ? `The project’s language was set to English for the sample` : `${who} set the project’s language to ${languageName(d.language)}`,
+    'Everything the AI writes for this project is in this language; names and quotes stay as the sources write them']
+    case 'candidate.rephrased': return [`${who} had the AI re-phrase a candidate in ${d.language}: ${q(d.to)}`, `Was ${q(d.from)} · only the wording changed · still waiting for a human decision`]
+    case 'canon.wording_proposed': return [`${who} asked the AI to word canon in ${d.language}`, `${counted(d.proposed ?? 0, 'proposal')} · nothing changes until a person confirms`]
+    case 'fact.reworded': return [`${who} confirmed new wording for a canon fact in ${d.language}: ${q(d.to)}`, `Was ${q(d.from)} · proposed by the AI, confirmed by a person · evidence unchanged`]
+    case 'conflict.detected': return [d.on === 'accept' ? `${who}’s decision made a newer version’s fact canon; it may clash with canon from an older version (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`
+      : `Scan found a possible conflict (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`, 'Awaiting a human decision']
     case 'conflict.scan': return [`${who} scanned canon for conflicts`, `${d.facts} canon facts checked, ${d.created} new ${d.created === 1 ? 'candidate' : 'candidates'}${d.model_error ? ' · world-rule check failed' : ''}`]
     case 'conflict.confirmed': return [`${who} confirmed a conflict`, because(d)]
     case 'conflict.false_positive': return [`${who} marked a conflict as a false alarm`, because(d)]
@@ -86,7 +109,7 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
       d.due_date ? (d.due_date.to ? `Due ${d.due_date.to}` : 'Due date removed') : '', d.comment ? `Comment: ${q(d.comment)}` : '',
     ].filter(Boolean).join(' · ')]
     case 'qa.asked': return [`${who} asked: ${q(d.question)}`, `Result: ${({ supported: 'Supported by canon', source_only: 'Related canon only', unknown: 'Unknown' } as Record<string, string>)[d.status] ?? d.status}`]
-    case 'eval.completed': return [`${who} ran the evaluation`, `${d.passed} met, ${d.failed} missed`]
+    case 'eval.completed': return d.passed == null ? ['Metrics measured', ''] : [`${who} ran the evaluation`, `${d.passed} met, ${d.failed} missed`]
     case 'export.created': return [`${who} exported ${d.format?.toUpperCase()}`, d.items != null ? `${d.items} impact items` : d.events != null ? `${d.events} audit events` : '']
     case 'bible.exported': return [`${who} exported the ${d.book === 'manuscript' ? 'manuscript' : d.book === 'bible' ? 'story bible as a book' : 'story bible'} as ${({ md: 'Markdown', zip: 'Markdown with portraits', pdf: 'a PDF print view', epub: 'an EPUB' } as Record<string, string>)[d.format] ?? d.format}`,
       d.book === 'manuscript' ? `${d.scope} · ${counted(d.documents ?? 0, 'document')}, ${counted(d.words ?? 0, 'word')}` : `${d.scope} · ${counted(d.facts ?? 0, 'canon fact')}, ${counted(d.entities ?? 0, 'entity', 'entities')}`]
@@ -118,6 +141,19 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
       `${d.from?.name}’s old page is kept in this event`,
     ].filter(Boolean).join('; ')]
     case 'conflict.resolved_by_merge': return [`A conflict closed: ${d.from} was merged into ${d.into}`, `${String(d.rule).replaceAll('_', ' ').toLowerCase()} no longer applies`]
+    case 'conflict.resolved_by_timeline': return [`A conflict closed: its facts are now on ${d.left_timeline_name} and ${d.right_timeline_name}`, `${String(d.rule).replaceAll('_', ' ').toLowerCase()} no longer applies · those timelines don't see each other`]
+    case 'conflict.reopened': return [d.reason === 'timeline' ? 'A conflict reopened: its facts are on timelines that see each other again' : 'A conflict reopened', `${String(d.rule ?? '').replaceAll('_', ' ').toLowerCase()} applies again · the same conflict, open to judge`]
+    case 'timeline.created': return [`${who} added the timeline ${d.name}`, `Branches from ${d.parent_name ?? 'Main timeline'} at ${calendar.labelOn(e.calendar_timeline_id, d.branch_point) ?? 'its branch point'}`]
+    case 'timeline.calendar_set': return [`${who} set the calendar of the timeline ${d.name}: ${calendarName(d.calendar)}`, `Was ${calendarName(d.was)} · labels only, no story time changed`]
+    case 'timeline.renamed': return [`${who} renamed the timeline ${d.from} to ${d.to}`, 'Label only · canon unchanged']
+    case 'timeline.deleted': return [`${who} removed the timeline ${d.name}`, d.moved_to_name ? `What was on it moved to ${d.moved_to_name}${d.conflicts_closed ? ` · ${d.conflicts_closed} conflict${d.conflicts_closed === 1 ? '' : 's'} closed` : ''}` : 'Nothing was on it']
+    case 'document.role_set': return [d.to === 'reference' ? `${who} set ${d.title ?? d.filename} as reference` : `${who} set ${d.title ?? d.filename} as a canon source`,
+      d.to === 'reference' ? [`AI review stops reading it`, d.closed ? `${d.closed} pending candidate${d.closed === 1 ? '' : 's'} closed (reopenable)` : '', d.kept_pending ? `${d.kept_pending} kept: another canon source backs them` : '', d.canon_citing ? `${d.canon_citing} canon fact${d.canon_citing === 1 ? '' : 's'} citing it stay canon` : ''].filter(Boolean).join(' · ')
+        : 'The AI reads its latest version again; what it finds waits for a human decision']
+    case 'candidate.role_closed': return [`${who} closed a candidate by setting its source to reference: ${q(d.statement)}`, `${d.title ?? d.filename} is reference now · not a decision on the fact; anyone who can review can reopen it`]
+    case 'document.timeline_set': return [`${who} put ${d.title ?? d.filename} on ${d.to_name}`, [`was on ${d.from_name}`, d.canon_moved ? `${d.canon_moved} canon fact${d.canon_moved === 1 ? '' : 's'} moved with it` : '', d.canon_kept ? `${d.canon_kept} canon fact${d.canon_kept === 1 ? '' : 's'} stayed (moving canon is a person's decision)` : ''].filter(Boolean).join(' · ')]
+    case 'fact.timeline_moved': return [`${who} moved a canon fact to ${d.to_name}`, `${q(d.statement)} · was on ${d.from_name}${d.follows_document ? ' · now follows its document' : ''}`]
+    case 'candidate.timeline_moved': return [`${who} moved a candidate to ${d.to_name}`, `${q(d.statement)} · was on ${d.from_name}${d.follows_document ? ' · now follows its document' : ''}`]
     case 'impact.stale': return [`A change proposal’s impact went out of date: ${d.from} was merged into ${d.into}`, 'Accept waits for a fresh analysis']
     case 'entity.deleted': return [`${who} deleted ${d.name}’s page`, 'Canon unaffected; the page text is kept in this event']
     case 'entity.portrait_set': return [`${who} ${d.replaced ? 'replaced' : 'added'} ${d.name}’s portrait`, '']
@@ -155,6 +191,18 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
       'canon unchanged',
     ].filter(Boolean).join(' · ')]
     case 'job.failed': return [`${d.step === 're-extraction' ? 'Re-extraction' : 'Extraction'} failed for ${d.filename ?? 'a document'}`, clip(d.error, 140)]
+    case 'billing.checkout_started': return [`${who} opened Stripe Checkout for the ${PLAN_LABEL[d.plan] ?? d.plan} plan`, 'The plan changes once Stripe confirms the payment']
+    // Written by Stripe's webhook: no person did it.
+    case 'billing.subscription_synced': return [`Stripe: the studio’s ${PLAN_LABEL[d.plan] ?? d.plan} plan is ${d.cancel_at_period_end && d.status === 'active' ? 'cancelled at the end of the period' : String(d.status).replaceAll('_', ' ')}`,
+      d.was ? `Was ${PLAN_LABEL[d.was.plan] ?? d.was.plan}, ${String(d.was.status).replaceAll('_', ' ')}${d.was.cancel_at_period_end ? ', cancelling' : ''}` : 'New subscription']
+    // Team's AI limit add-on (c166): the owner's request, then what Stripe says (no person; shares of a limit, never dollars).
+    case 'billing.addon_requested': return [`${who} ${d.to ? `asked for a ${d.to}x AI limit` : 'cancelled extra AI'}${d.from ? ` (was ${d.from}x)` : ''}`, 'The limit changes once Stripe confirms it']
+    case 'billing.addon_changed': return [`Stripe: extra AI is ${d.to ? `a ${d.to}x limit` : 'off'}${d.from ? ` (was ${d.from}x)` : ''}`,
+      `This period: ${d.this_period}x the plan’s AI limit${!d.to || (d.from && d.to < d.from) ? ' until it ends' : ''}`]
+    // A plan CanonTracker provides (an operator's grant, no Stripe): no person in the studio did it.
+    case 'billing.plan_granted': return [`CanonTracker provided the studio’s ${PLAN_LABEL[d.plan] ?? d.plan} plan${d.until ? ` until ${new Date(`${d.until}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` : ''}`,
+      `No charge · was ${PLAN_LABEL[d.was] ?? d.was}`]
+    case 'billing.plan_grant_ended': return [`The ${PLAN_LABEL[d.plan] ?? d.plan} plan CanonTracker provided ended`, `The studio is now on ${PLAN_LABEL[d.now] ?? d.now}${d.now_source === 'stripe' ? ' (Stripe)' : ''} · nobody removed`]
     default: return [e.event_type, clip(d)]
   }
 }
@@ -173,7 +221,7 @@ function target(e: { event_type: string, target_type: string, target_id: string,
     : t === 'fact' ? (e.event_type.startsWith('candidate.') && !e.event_type.endsWith('accepted') ? '/review' : '/canon') : t === 'note' ? '/notes' : t === 'research_note' ? `/research/${e.target_id}` : t === 'task' ? '/tasks' : t === 'share' || e.event_type === 'bible.exported' ? '/export' : ['folder', 'tag', 'library'].includes(t) ? '/library' : ''
   // Ids already carry a type prefix ("fact_d0e…", "trc_e02c…"): drop it and label the thing in words.
   const noun = e.target_id.startsWith('trc_') ? 'Model call' : t === 'research_note' ? 'Research note' : t.charAt(0).toUpperCase() + t.slice(1)
-  return { to: e.target_id.startsWith('trc_') ? '/metrics' : to, label: `${noun} · ${short}…` }
+  return { to: e.target_id.startsWith('trc_') ? (me.value?.user?.site_admin ? '/metrics' : '') : to, label: `${noun} · ${short}…` }
 }
 
 // Compared as formatted dates, so "Today" follows the same time zone as every date on the page.
@@ -207,8 +255,8 @@ const groups = computed(() => {
   </UiPageHeader>
 
   <div v-if="events?.length" class="filters" role="group" aria-label="Filter by event type">
-    <button type="button" class="f" :class="{ on: !filter }" :aria-pressed="!filter" @click="filter = ''">All <span>{{ events.length }}</span></button>
-    <button v-for="t in types" :key="t" type="button" class="f" :class="{ on: filter === t }" :aria-pressed="filter === t" @click="filter = t">{{ t.replace('_', ' ') }} <span>{{ count(t) }}</span></button>
+    <button type="button" class="choice" :aria-pressed="!filter" @click="filter = ''">All <span class="count">{{ events.length }}</span></button>
+    <button v-for="t in types" :key="t" type="button" class="choice" :aria-pressed="filter === t" @click="filter = t">{{ t.replace('_', ' ') }} <span class="count">{{ count(t) }}</span></button>
   </div>
 
   <UiEmptyState v-if="!shown.length" title="No events yet" icon="audit">Imports, decisions and exports show up here as they happen.</UiEmptyState>
@@ -218,7 +266,7 @@ const groups = computed(() => {
       <ol class="events">
         <li v-for="e in g.items" :id="e.id" :key="e.id" :class="{ hit: route.hash === `#${e.id}` }">
           <time class="mono small faint" :datetime="e.created_at">{{ clock(e.created_at) }}</time>
-          <UiBadge :tone="TONE[e.event_type.split('.')[0]!] ?? 'neutral'" class="kind">{{ e.event_type.split('.')[0] }}</UiBadge>
+          <UiBadge :tone="TONE[kindOf(e.event_type)] ?? 'neutral'" class="kind">{{ kindOf(e.event_type) }}</UiBadge>
           <div class="what">
             <div>{{ sentence(e)[0] }}</div>
             <div v-if="sentence(e)[1]" class="small muted">{{ sentence(e)[1] }}</div>
@@ -236,23 +284,17 @@ const groups = computed(() => {
 
 <style scoped>
 .filters { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-5); }
-.f { font: inherit; font-size: var(--text-sm); color: var(--muted); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 12px; min-height: 34px; cursor: pointer; }
-.f span { color: var(--faint); margin-left: 4px; }
-.f:hover { color: var(--ink); }
-.f.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.f.on span { color: inherit; opacity: .8; }
 .day { margin-bottom: var(--s-5); }
-.day h2 { font-size: var(--text-sm); color: var(--muted); font-weight: 600; margin: 0 0 var(--s-2); }
-.events { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); }
+.day h2 { font-size: var(--text-md); font-weight: 600; margin: 0 0 var(--s-2); }
+.events { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--elev-panel); overflow: hidden; }
 .events li { display: grid; grid-template-columns: 84px 92px 1fr; gap: var(--s-3); align-items: start; padding: var(--s-3) var(--s-4); }
 .events li { scroll-margin-top: 72px; } /* clears the sticky mobile top bar */
-.events li.hit { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.events li.hit { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--action-edge); }
 .events li + li { border-top: 1px solid var(--line); }
 .events time { white-space: nowrap; }
 .kind { justify-self: start; }
 .what { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .f { min-height: 44px; }
   .events li { grid-template-columns: auto 1fr; gap: var(--s-1) var(--s-3); }
   .what { grid-column: 1 / -1; }
 }

@@ -153,7 +153,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
         <div class="group" role="radiogroup" aria-label="Format">
           <span class="label">Format</span>
           <div class="chips">
-            <label v-for="f in FORMATS" :key="f.value" class="pick" :class="{ on: book === f.value }">
+            <label v-for="f in FORMATS" :key="f.value" class="choice pick" :class="{ on: book === f.value }">
               <input v-model="book" type="radio" name="format" :value="f.value">{{ f.label }}
             </label>
           </div>
@@ -163,7 +163,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
         <div class="group" role="radiogroup" aria-label="Scope">
           <span class="label">Scope</span>
           <div class="chips">
-            <label v-for="s in SCOPES" :key="s.value" class="pick" :class="{ on: scope === s.value }">
+            <label v-for="s in SCOPES" :key="s.value" class="choice pick" :class="{ on: scope === s.value }">
               <input v-model="scope" type="radio" name="scope" :value="s.value">{{ s.label }}
             </label>
           </div>
@@ -200,7 +200,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
         <fieldset v-if="!manuscript" class="group">
           <legend class="label">Sections</legend>
           <div class="sections">
-            <label v-for="k in SECTION_KEYS" :key="k" class="sec-opt" :class="{ on: sections.includes(k), ed: k === 'editorial' }">
+            <label v-for="k in SECTION_KEYS" :key="k" class="sec-opt" :class="{ on: sections.includes(k), 'ed-opt': k === 'editorial' }">
               <input type="checkbox" :checked="sections.includes(k)" @change="toggleSection(k)">
               <span><span class="opt-title"><b>{{ BIBLE_SECTIONS[k].label }}</b><UiBadge v-if="k === 'editorial'" tone="pencil">Not canon</UiBadge></span><span class="small muted">{{ BIBLE_SECTIONS[k].hint }}</span></span>
             </label>
@@ -254,7 +254,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
 
       <UiPanel title="Read-only links" class="shares">
         <template #actions>
-          <UiButton v-if="editor" size="sm" variant="primary" icon="link" :disabled="!!missing || manuscript" :title="manuscript ? 'Links share the report, not the manuscript' : undefined" @click="openCreate">Create link</UiButton>
+          <UiButton v-if="editor" size="sm" icon="link" :disabled="!!missing || manuscript" :title="manuscript ? 'Links share the report, not the manuscript' : undefined" @click="openCreate">Create link</UiButton>
         </template>
         <p class="small muted intro">People with a link see this bible and nothing else: no drafts, candidates, notes, team or other projects. No sign-in needed.</p>
         <p v-if="!editor" class="notice info">Editors and above can create and turn off links.</p>
@@ -294,7 +294,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
         <div class="group" role="radiogroup" aria-label="Expires">
           <span class="label">Expires</span>
           <div class="chips">
-            <label v-for="e in SHARE_EXPIRY" :key="e.label" class="pick" :class="{ on: form.days === e.days }">
+            <label v-for="e in SHARE_EXPIRY" :key="e.label" class="choice pick" :class="{ on: form.days === e.days }">
               <input v-model="form.days" type="radio" name="days" :value="e.days">{{ e.label }}
             </label>
           </div>
@@ -329,33 +329,37 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
 .side { display: grid; gap: var(--s-5); }
 .setup { display: grid; gap: var(--s-5); }
 .group { display: grid; gap: var(--s-2); border: 0; padding: 0; margin: 0; min-width: 0; }
-.label { font-weight: 500; font-size: var(--text-sm); padding: 0; }
+.label { font-weight: 600; font-size: var(--text-sm); padding: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--canvas); font-size: var(--text-sm); color: var(--muted); cursor: pointer; }
+/* The look is the global .choice (selected = .on); only the hidden radio inside the label is local. */
+.pick { position: relative; }
 .pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.pick:hover { color: var(--ink); }
-.pick.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.pick:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ent-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
 .ent { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: 4px var(--s-3); cursor: pointer; border-bottom: 1px solid var(--line); }
 .ent-list li:last-child .ent { border-bottom: 0; }
 .ent:hover { background: var(--sunken); }
-.ent.on { background: var(--accent-soft); }
-.ent input, .sec-opt input, .check input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0; }
+.ent.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--action-edge); }
+.ent input, .sec-opt input, .check input { width: 16px; height: 16px; accent-color: var(--action); flex: none; margin: 0; }
 .ent-name { font-weight: 500; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sections { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
-.sec-opt { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2) var(--s-3); min-height: 44px; border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; }
+/* Section tiles: a ticked tile is a plain sheet with a firm edge (the marigold tick says it's in); an unticked one is a dashed
+   pencil outline, like anything proposed but not taken. No marigold wall when everything is ticked. */
+.sec-opt { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2) var(--s-3); min-height: 44px; border: 1px dashed var(--pencil); border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer; }
+.sec-opt:hover { border-color: var(--ink); }
+.sec-opt:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sec-opt input { margin-top: 3px; }
 .sec-opt > span { display: grid; gap: 1px; }
 .sec-opt b { font-weight: 500; }
 .opt-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.sec-opt.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
-.sec-opt.ed { border-style: dashed; }
+.sec-opt.on { border-style: solid; border-color: var(--line-strong); background: var(--raised); color: var(--ink); }
+.sec-opt.on:hover { border-color: var(--ink); }
+.sec-opt.ed-opt.on { border-style: dashed; } /* editorial text is never canon: its tile stays dashed even when ticked */
 .img-opt { margin-top: calc(-1 * var(--s-2)); }
 .fmt-hint { margin: 0; }
 .counts { display: flex; flex-wrap: wrap; gap: var(--s-5); margin: 0 0 var(--s-3); }
 .counts dt { color: var(--muted); font-size: var(--text-sm); }
-.counts dd { margin: 0; font-size: var(--text-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
+.counts dd { margin: 0; font-family: var(--font-heading); font-size: var(--text-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .download p { margin: 0 0 var(--s-2); }
 .warn-text { color: var(--warn); }
 .dl-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 var(--s-2); }
@@ -372,9 +376,10 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
 .inactive { margin-top: var(--s-3); }
 .inactive summary { cursor: pointer; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--ink); font-weight: 500; cursor: pointer; }
-.shows { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); color: var(--muted); }
-.shows b { color: var(--ink); font-weight: 500; }
-.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.shows { margin: 0; padding: var(--s-2) var(--s-3); border-left: 3px solid var(--action-edge); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--surface); color: var(--muted); }
+.shows b { color: var(--ink); font-weight: 600; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline var(--action-edge); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: var(--ink); }
 .link-row { display: flex; gap: var(--s-2); }
 .link-row input { flex: 1; min-width: 0; font-size: var(--text-sm); }
 @media (max-width: 1100px) {
@@ -382,7 +387,7 @@ const opened = (s: Share) => (s.open_count ? `opened ${counted(s.open_count, 'ti
 }
 @media (max-width: 720px) {
   .sections { grid-template-columns: 1fr; }
-  .pick, .check, .linkish { min-height: 44px; }
+  .check, .linkish { min-height: 44px; }
   .link { grid-template-columns: 1fr; }
   .link-actions { grid-column: 1; grid-row: auto; }
   .link-row { flex-direction: column; }

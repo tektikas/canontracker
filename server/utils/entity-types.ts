@@ -33,13 +33,23 @@ function insertDefaults(projectId: string) {
   })
 }
 
+// Colours the built-in types had as defaults before c117a gave every default type its own colour. A project seeded then still has
+// them; such a row is still an untouched default, so a medium change swaps it like the others.
+const LEGACY_DEFAULT_COLORS: Record<string, readonly string[]> = { npc: ['accent'], ability: ['warn'], quest: ['pencil'], event: ['pencil'] }
+/** A stored type that is still exactly a built-in default: same labels and icon, and the current or an earlier default colour. */
+export function isUntouchedDefault(t: EntityType): boolean {
+  const d = DEFAULT_TYPES[t.key]
+  if (!d || d.one !== t.one || d.many !== t.many || d.icon !== t.icon) return false
+  return t.color === d.color || (LEGACY_DEFAULT_COLORS[t.key] ?? []).includes(t.color)
+}
+
 // Projects are made as games and the medium is set after, so a medium change before the project has any page swaps the
 // untouched defaults for the new medium's. Types the team added or edited stay; once pages exist, types never change here.
 export function retypeForMedium(projectId: string) {
   const d = useDb()
   if (d.prepare('select 1 from entities where project_id = ? limit 1').get(projectId)) return
   const rows = d.prepare('select key, one, many, color, icon from entity_types where project_id = ?').all(projectId) as unknown as EntityType[]
-  const untouched = rows.filter(r => (['one', 'many', 'color', 'icon'] as const).every(k => DEFAULT_TYPES[r.key]?.[k] === r[k]))
+  const untouched = rows.filter(isUntouchedDefault)
   const del = d.prepare('delete from entity_types where project_id = ? and key = ?')
   for (const r of untouched) del.run(projectId, r.key)
   insertDefaults(projectId) // runs inside the PATCH's transaction, so the swap is all or nothing

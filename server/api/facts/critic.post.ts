@@ -7,6 +7,6 @@ export default defineEventHandler(async (event) => {
   const ids = body?.ids
   if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(x => typeof x === 'string'))
     throw createError({ statusCode: 400, statusMessage: 'IDS_REQUIRED', message: 'Send the candidates to read as ids: [...] (at most 500).' })
-  if (!criticEffort()) throw createError({ statusCode: 409, statusMessage: 'CRITIC_OFF', message: 'The AI critic is turned off on this server.' })
+  if (!criticEffort()) throw createError({ statusCode: 409, statusMessage: 'CRITIC_OFF', message: 'The AI critic isn’t available in this workspace.' })
   return runCritic(ids)
 })

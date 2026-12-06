@@ -1,0 +1,94 @@
+// Self-check for error tracking (shared/utils/observability.ts): node scripts/observability-check.ts (Node 24 strips the types).
+// The environment is never production by default, the SDK is off without a DSN or outside staging/production, breadcrumbs and
+// events lose query strings, fragments, share/invite tokens, console lines, cookies, bodies and anything but the user id, and
+// every v11 data collection category is off. Offline. Exits non-zero on a failure.
+import assert from 'node:assert/strict'
+import { readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { BROWSER_DSN, DATA_COLLECTION, isClientError, isConfigState, scrubBreadcrumb, scrubError, scrubEvent, scrubTokenPaths, scrubUrl, sentryEnvironment, sentryOptions } from '../shared/utils/observability.ts'
+
+// 1. Environment
+assert.equal(sentryEnvironment('production'), 'production')
+assert.equal(sentryEnvironment('staging'), 'staging')
+for (const v of [undefined, '', 'prod', 'Production', 'live', 'dev', 0, null]) assert.equal(sentryEnvironment(v), 'development', `${String(v)} must be development`)
+assert.equal(sentryOptions('development', 'https://k@glitchtip.example/3').enabled, false, 'development sends nothing')
+assert.equal(sentryOptions('staging', undefined).enabled, false, 'no DSN sends nothing')
+assert.equal(sentryOptions('staging', '').enabled, false, 'empty DSN sends nothing')
+assert.equal(sentryOptions('staging', BROWSER_DSN).enabled, true)
+assert.match(BROWSER_DSN, /^https:\/\/[0-9a-f]{32}@e\.tektik\.tr\/\d+$/, 'browser DSN goes to the public ingest host')
+console.log('ok  environment: only exact staging/production, off without a DSN')
+
+// 2. URLs
+assert.equal(scrubUrl('https://canontracker.com/verify-email?token=abc#x'), 'https://canontracker.com/verify-email')
+assert.equal(scrubUrl('/share/abcdef0123?x=1'), '/share/[token]')
+assert.equal(scrubUrl('/api/public/share/abc/portrait/ent_1'), '/api/public/share/[token]/portrait/ent_1')
+assert.equal(scrubUrl('https://x.test/invite/tok123'), 'https://x.test/invite/[token]')
+assert.equal(scrubUrl('/api/invites/tok123/accept'), '/api/invites/[token]/accept')
+assert.equal(scrubUrl('https://x.test/join/tok123'), 'https://x.test/join/[token]')
+assert.equal(scrubUrl('/api/auth/join/tok123'), '/api/auth/join/[token]')
+assert.equal(scrubTokenPaths('[request error] [unhandled] [POST] http://x.test/api/auth/join/Ab_9-x\n Error: at "/join/Zz1" and /invite/q ok'), '[request error] [unhandled] [POST] http://x.test/api/auth/join/[token]\n Error: at "/join/[token]" and /invite/[token] ok', 'log text: token segments end at whitespace and quotes')
+assert.equal(scrubUrl('/library#top'), '/library')
+assert.equal(scrubUrl('/documents/doc_1'), '/documents/doc_1', 'ordinary paths are kept')
+console.log('ok  scrubUrl: query, fragment and token segments')
+
+// 3. Breadcrumbs
+assert.equal(scrubBreadcrumb({ category: 'console', data: { arguments: ['me@example.com'] } }), null, 'console dropped')
+const nav = scrubBreadcrumb({ category: 'navigation', data: { from: '/share/tok?a=1', to: '/login?next=%2Fask&email=me%40example.com' } })
+assert.deepEqual(nav?.data, { from: '/share/[token]', to: '/login' })
+const fetchCrumb = scrubBreadcrumb({ category: 'fetch', data: { url: '/api/search?q=secret', method: 'GET', status_code: 200 } })
+assert.deepEqual(fetchCrumb?.data, { url: '/api/search', method: 'GET', status_code: 200 })
+assert.ok(scrubBreadcrumb({ category: 'ui.click' }), 'other breadcrumbs kept')
+console.log('ok  breadcrumbs: console dropped, URLs scrubbed')
+
+// 4. Events
+const ev = scrubEvent({
+  transaction: 'GET /api/public/share/tok123',
+  request: { url: 'https://canontracker.trythis.work/share/tok123?x=1', query_string: 'x=1', cookies: { s: '1' }, data: '{"password":"x"}' },
+  user: { id: 'usr_1', email: 'me@example.com', ip_address: '1.2.3.4', username: 'me' },
+})
+assert.equal(ev.transaction, 'GET /api/public/share/[token]')
+assert.deepEqual(ev.request, { url: 'https://canontracker.trythis.work/share/[token]' })
+assert.deepEqual(ev.user, { id: 'usr_1' })
+assert.deepEqual(scrubEvent({ user: { email: 'me@example.com' } }).user, {}, 'a user without an id keeps nothing')
+const tx = scrubEvent({
+  transaction: 'GET /api/invites/tok9',
+  contexts: { trace: { data: { 'url.full': 'https://x.test/api/invites/tok9?next=%2Fask', 'url.path': '/api/invites/tok9', 'url.query': '?next=%2Fask', 'http.target': '/api/invites/tok9?next=1', 'http.response.status_code': 200 } } },
+  spans: [{ description: 'GET https://x.test/api/public/share/tok9?a=1', data: { 'http.url': '/share/tok9', 'http.query': 'a=1' } }],
+})
+assert.ok(!JSON.stringify(tx).includes('tok9'), `a token survived in a transaction: ${JSON.stringify(tx)}`)
+assert.ok(!JSON.stringify(tx).includes('next'), 'a query survived in a transaction')
+assert.equal(tx.contexts?.trace?.data?.['http.response.status_code'], 200, 'other attributes kept')
+assert.equal(tx.spans?.[0]?.description, 'GET https://x.test/api/public/share/[token]')
+for (const e of [{ statusCode: 401 }, { statusCode: 404 }, { status: 409 }, { statusCode: 302 }]) assert.equal(isClientError(e), true, JSON.stringify(e))
+for (const e of [{ statusCode: 500 }, { status: 503 }, new Error('x'), null, 'x', {}]) assert.equal(isClientError(e), false, JSON.stringify(e))
+assert.equal(scrubError({ request: { url: '/api/stats' } }, { originalException: Object.assign(new Error('Log in to continue.'), { statusCode: 401 }) }), null, '4xx dropped')
+assert.deepEqual(scrubError({ request: { url: '/share/t?x=1' } }, { originalException: new Error('boom') }), { request: { url: '/share/[token]' } }, 'errors kept, scrubbed')
+// A model without a price (503 MODEL_UNPRICED) or a missing provider key (503 MODEL_NOT_CONFIGURED) is a configuration state, not a
+// crash: dropped on both sides, however the code arrives.
+for (const code of ['MODEL_UNPRICED', 'MODEL_NOT_CONFIGURED']) {
+  const state = Object.assign(new Error('AI isn’t available right now.'), { statusCode: 503, statusMessage: code, data: { code } })
+  for (const e of [state, { statusCode: 503, data: { code } }, { statusCode: 503, data: { statusMessage: code } }]) {
+    assert.equal(isConfigState(e), true, JSON.stringify(e))
+    assert.equal(scrubError({ request: { url: '/api/images' } }, { originalException: e }), null, `${code} dropped`)
+  }
+}
+for (const e of [Object.assign(new Error('x'), { statusCode: 503, statusMessage: 'MODEL_UNAVAILABLE' }), { statusCode: 500 }, new Error('MODEL_UNPRICED'), null, 'MODEL_UNPRICED', {}]) assert.equal(isConfigState(e), false, String(JSON.stringify(e)))
+assert.ok(scrubError({ request: { url: '/api/images' } }, { originalException: Object.assign(new Error('x'), { statusCode: 503, statusMessage: 'MODEL_UNAVAILABLE' }) }), 'other 503s are still reported')
+console.log('ok  events: request and user reduced, 3xx/4xx and a model without a price or key (MODEL_UNPRICED, MODEL_NOT_CONFIGURED) dropped')
+
+// 5. Data collection (every category the installed SDK's types know, off)
+// @sentry/core is not a direct dependency: find the copy @sentry/nuxt uses.
+const nuxtSdk = realpathSync(new URL('../node_modules/@sentry/nuxt', import.meta.url))
+const core = dirname(createRequire(join(nuxtSdk, 'package.json')).resolve('@sentry/core/package.json'))
+const types = readFileSync(join(core, 'build/types/types/datacollection.d.ts'), 'utf8')
+const known = [...types.matchAll(/^\s{4}(\w+)\?:/gm)].map(m => m[1]).filter(k => k !== 'frameContextLines' && k !== 'request' && k !== 'response' && k !== 'document' && k !== 'variables' && k !== 'inputs' && k !== 'outputs')
+for (const k of known) assert.ok(k in DATA_COLLECTION, `dataCollection.${k} is not set: the installed SDK collects it by default`)
+const d = DATA_COLLECTION
+assert.equal(d.userInfo, false); assert.equal(d.cookies, false); assert.deepEqual(d.httpBodies, []); assert.equal(d.urlQueryParams, false)
+assert.deepEqual(d.httpHeaders, { allow: ['user-agent'] }); assert.equal(d.stackFrameVariables, false); assert.equal(d.databaseQueryData, false)
+assert.deepEqual(d.genAI, { inputs: false, outputs: false }); assert.deepEqual(d.mcp, { inputs: false, outputs: false })
+const opts = sentryOptions('staging', BROWSER_DSN)
+assert.equal(opts.tracesSampleRate, 0.1); assert.equal(opts.sampleRate, 1); assert.equal(opts.traceLifecycle, 'static')
+for (const k of ['replaysSessionSampleRate', 'replaysOnErrorSampleRate', 'profilesSampleRate', 'sendDefaultPii']) assert.ok(!(k in opts), `${k} must not be set`)
+console.log(`ok  data collection: ${known.length} categories off, no replay or profiling`)

@@ -1,16 +1,28 @@
 interface Body {
   decision: 'accept' | 'correct_and_accept' | 'reject'
   rationale?: string
-  // time_from / time_to: story time like "D2 14:30" or a whole day "D2" (both empty = no time); sent only to change it.
+  // time_from / time_to: story time like "D2 14:30" or a whole day "D2", or a date in the project's story calendar (both empty =
+  // no time); sent only to change it.
   // value: a detail's answer ("<detail>_is"); the object box is read the same way for a detail.
   corrected?: { statement?: string, subject?: string, predicate?: string, object?: string | null, value?: string, time_from?: string, time_to?: string, precision?: string }
+  // The fingerprint of the calendar the client converted corrected times with: the candidate's timeline's (calendarVersion; 409
+  // CALENDAR_CHANGED if stale). timeline_id: the timeline the form showed the candidate on (409 when it moved since).
+  calendar_version?: string
+  timeline_id?: string
 }
 
 export default defineEventHandler(async (event) => {
   requireHuman(event)
   const id = getRouterParam(event, 'id')!
   const body = await readObject<Body>(event)
+  // A time the form converted with a calendar that has since changed is refused before anything (an audit row included) is written.
+  const sent = (body.corrected && typeof body.corrected === 'object' ? body.corrected : {}) as Record<string, unknown>
+  const sentTimes = body.decision !== 'reject' && [sent.time_from, sent.time_to].some(t => typeof t === 'string' && t.trim() !== '')
   const fact = getFact(id)
+  // Corrected times are typed in the calendar of the candidate's timeline (its override ?? its document's ?? main).
+  const cals = calendars()
+  const onTimeline = cals.timelineOf(fact)
+  const cal = requireCalendarVersion(body.calendar_version, sentTimes, cals.of(onTimeline), { sent: body.timeline_id, current: onTimeline, name: timelineView().name(onTimeline) })
   if (fact.status !== 'pending')
     throw createError({ statusCode: 409, statusMessage: 'INVALID_STATE_TRANSITION', message: `Candidate is already ${fact.status}.` })
   const rationale = optText(body.rationale, 'Rationale', 2000) || null
@@ -41,8 +53,8 @@ export default defineEventHandler(async (event) => {
   const corrected = { statement: field('statement', 500), subject: field('subject', 80), predicate: field('predicate', 60), object: field('object', 80), value: field('value', 200) ?? undefined } as Body['corrected'] & { time?: StoryTimeFields }
   const { time_from, time_to, precision } = c as Record<string, unknown>
   if (time_from !== undefined || time_to !== undefined) {
-    const range = parseStoryRange(optText(time_from, 'From', 40), optText(time_to, 'Until', 40))
-    if (range.bad) throw createError({ statusCode: 400, statusMessage: 'BAD_TIME', message: 'Story time must be like D2 14:30, or a whole day like D-3650.' })
+    const range = parseCalendarRange(optText(time_from, 'From', 80), optText(time_to, 'Until', 80), cal)
+    if (range.bad) throw createError({ statusCode: 400, statusMessage: 'BAD_TIME', message: badTimeMessage(cal) })
     if (range.from != null && range.to != null && range.to < range.from) throw createError({ statusCode: 400, statusMessage: 'BAD_TIME', message: 'Until must be after From.' })
     const p = range.from == null && range.to == null ? null : precision === 'approximate' ? 'approximate' : 'exact'
     corrected.time = { t_from: range.from, t_to: range.to, time_label: timeLabel(range.from, range.to, p, range.day), precision: p }

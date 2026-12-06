@@ -38,7 +38,10 @@ function readingPositions(facts: ReturnType<typeof listFacts>) {
 
 // Accepted canon only. No supporting facts -> unknown. Model offline -> sources only, never an invented answer.
 // limit: how many matching facts are kept (the answer reads the top 5; the follow-up check looks wider).
-export async function askCanon(question: string, opts: { audit: boolean, retrievalOnly?: boolean, limit?: number } = { audit: true }) {
+// timeline: answer from what that timeline sees (server/utils/timelines.ts). With none named in a project that has timelines, a
+// where-question whose best fact differs between timelines is answered per timeline (by_timeline, main first); the top-level
+// answer is then main's.
+export async function askCanon(question: string, opts: { audit: boolean, retrievalOnly?: boolean, limit?: number, timeline?: string } = { audit: true }): Promise<CanonAnswer> {
   const names = nameWords()
   const qTerms = [...new Set(terms(question, names))]
   const qWords = qTerms.filter(t => !isTimeToken(t))
@@ -47,13 +50,15 @@ export async function askCanon(question: string, opts: { audit: boolean, retriev
   // A fact qualifies only through a word of the question it contains exactly (case aside: a name or any content word); word
   // forms (stem) then count towards the match and the ranking, never on their own ("Lens?" doesn't find "Len", nor
   // "Evening?" "even").
-  const canon = listFacts(`status = 'canon'`)
+  const view = timelineView()
+  const all = listFacts(`status = 'canon'`)
+  const canon = opts.timeline && !view.none ? all.filter(f => view.visibleFrom(opts.timeline!, f)) : all
   // "Where is Maia?" names only Maia, so every fact about her ties. A where-question gives facts that place someone a point,
   // and ties go to the fact told latest in reading order (the timeline's): that is where the story last left them. Other
   // questions keep canon order on a tie.
   const where = /(?<![\p{L}\p{N}])where(?![\p{L}\p{N}])/iu.test(question)
-  const told = where ? readingPositions(canon) : null
-  const scored = canon
+  const told = where ? readingPositions(all) : null
+  const rank = (facts: typeof canon) => facts
     .map((f) => {
       const text = `${f.statement} ${f.subject} ${f.object ?? ''} ${f.evidence.map(e => e.quote).join(' ')}`
       const hay = new Set(terms(text, names))
@@ -65,11 +70,30 @@ export async function askCanon(question: string, opts: { audit: boolean, retriev
     .filter(s => s.anchored && s.words >= Math.min(2, qWords.length))
     .sort((a, b) => b.score - a.score || (told ? (told.get(b.fact.id) ?? -1) - (told.get(a.fact.id) ?? -1) : 0))
     .slice(0, opts.limit ?? 5)
-  const model = modelInfo()
+  const scored = rank(canon)
+  const model = modelInfo('answer')
+  // "Where is Mira?" in a branched story: when the timelines leave her in different places, each timeline gets its own answer.
+  if (where && !opts.timeline && !view.none && !opts.retrievalOnly && scored.length) {
+    const tops = [MAIN, ...view.rows.map(r => r.id)].map(t => ({ t, top: rank(canon.filter(f => view.visibleFrom(t, f)))[0]?.fact.id ?? null }))
+    if (new Set(tops.map(x => x.top)).size > 1) {
+      const byTimeline: TimelineAnswer[] = []
+      for (const { t, top } of tops) {
+        if (!top) continue
+        const r = await askCanon(question, { audit: false, limit: opts.limit, timeline: t })
+        byTimeline.push({ timeline_id: t, timeline_name: view.name(t), status: r.status, answer: r.answer, cited: r.cited, model_error: r.model_error, model_error_code: r.model_error_code })
+      }
+      const head = byTimeline.find(b => b.timeline_id === MAIN) ?? byTimeline[0]!
+      const traceId = newId('trc')
+      if (opts.audit)
+        audit('qa.asked', 'question', traceId, { question, status: head.status, fact_ids: byTimeline.flatMap(b => b.cited.map(f => f.id)), model_id: model.id, by_timeline: byTimeline.map(b => ({ timeline_id: b.timeline_id, status: b.status, fact_ids: b.cited.map(f => f.id) })) })
+      return { question, status: head.status, answer: head.answer, cited: head.cited, model, trace_id: traceId, model_error: head.model_error, model_error_code: head.model_error_code, by_timeline: byTimeline }
+    }
+  }
   const traceId = newId('trc')
 
   let modelError: string | null = null
-  let result: { status: 'supported' | 'source_only' | 'unknown', answer: string | null, cited: typeof scored[number]['fact'][] }
+  let modelErrorCode: string | null = null
+  let result: { status: 'supported' | 'source_only' | 'unknown', answer: string | null, cited: CanonFact[] }
   if (!scored.length) {
     result = { status: 'unknown', answer: null, cited: [] }
   } else if (opts.retrievalOnly) {
@@ -82,13 +106,24 @@ export async function askCanon(question: string, opts: { audit: boolean, retriev
         : model.mode === 'mock' ? { status: 'source_only', answer: null, cited: scored.map(s => s.fact) }
         : { status: 'unknown', answer: null, cited: [] }
     } catch (e) {
-      modelError = (e as Error).message
+      modelError = plainOf(e) // stored in conversation parts and read by agents: the member wording
+      modelErrorCode = (e as { statusMessage?: string }).statusMessage ?? null
       result = { status: 'source_only', answer: null, cited: scored.map(s => s.fact) }
     }
   }
   if (opts.audit)
     audit('qa.asked', 'question', traceId, { question, status: result.status, fact_ids: result.cited.map(f => f.id), model_id: model.id })
-  return { question, ...result, model, trace_id: traceId, model_error: modelError }
+  return { question, ...result, model, trace_id: traceId, model_error: modelError, model_error_code: modelErrorCode,
+    ...(opts.timeline && !view.none && { timeline_id: opts.timeline, timeline_name: view.name(opts.timeline) }) }
+}
+type CanonFact = ReturnType<typeof listFacts>[number]
+export interface TimelineAnswer {
+  timeline_id: string, timeline_name: string, status: 'supported' | 'source_only' | 'unknown', answer: string | null, cited: CanonFact[]
+  model_error: string | null, model_error_code: string | null
+}
+export interface CanonAnswer {
+  question: string, status: 'supported' | 'source_only' | 'unknown', answer: string | null, cited: CanonFact[], model: ReturnType<typeof modelInfo>
+  trace_id: string, model_error: string | null, model_error_code: string | null, timeline_id?: string, timeline_name?: string, by_timeline?: TimelineAnswer[]
 }
 
 // Ask in a conversation: the same grounded answer (askCanon), plus follow-up questions. A question that names nobody but says
@@ -114,23 +149,24 @@ export function askedAbout(question: string, who: string) {
 export type ConversationAsk =
   | { kind: 'answer', asked_as: string | null, result: Awaited<ReturnType<typeof askCanon>> }
   | { kind: 'followup', question: string, options: string[], about: string }
-export async function askCanonInConversation(question: string, opts: { entityIds: string[], history: string[] }): Promise<ConversationAsk> {
+export async function askCanonInConversation(question: string, opts: { entityIds: string[], history: string[], timeline?: string }): Promise<ConversationAsk> {
+  const on = { audit: true, timeline: opts.timeline }
   const pronoun = PRONOUN.exec(question)?.[0]
   const people = pronoun ? cast() : []
-  if (!pronoun || people.some(p => mentions(question, p.names))) return { kind: 'answer', asked_as: null, result: await askCanon(question) }
+  if (!pronoun || people.some(p => mentions(question, p.names))) return { kind: 'answer', asked_as: null, result: await askCanon(question, on) }
   let sight = people.filter(p => opts.entityIds.includes(p.id))
   for (const text of opts.history) {
     if (sight.length) break
     sight = people.filter(p => mentions(text, p.names))
   }
   if (!sight.length) {
-    const found = (await askCanon(question, { audit: false, retrievalOnly: true, limit: 20 })).cited
+    const found = (await askCanon(question, { audit: false, retrievalOnly: true, limit: 20, timeline: opts.timeline })).cited
     sight = [...new Set(found.flatMap(f => people.filter(p => p.names.some(n => normName(n) === normName(f.subject)))))]
-    if (sight.length < 2) return { kind: 'answer', asked_as: null, result: await askCanon(question) }
+    if (sight.length < 2) return { kind: 'answer', asked_as: null, result: await askCanon(question, on) }
   }
   if (sight.length === 1) {
     const asked = askedAbout(question, sight[0]!.name)
-    return { kind: 'answer', asked_as: asked, result: await askCanon(asked) }
+    return { kind: 'answer', asked_as: asked, result: await askCanon(asked, on) }
   }
   return { kind: 'followup', question: `Who do you mean by “${pronoun.toLowerCase()}”?`, options: sight.slice(0, 4).map(p => p.name), about: question }
 }

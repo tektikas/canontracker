@@ -1,10 +1,20 @@
 import { createHash } from 'node:crypto'
 import { asDetail } from '../../shared/utils/detail.ts'
 import type { Turn, Wav } from './audio'
+import { effortFor, modelFor, overrideMark, promptOverride, type ModelPurpose } from './settings.ts'
+import { refreshIfUnpriced } from './price-refresh.ts'
+import { caller, estimateTokens, METER_COLUMNS, meterRequest, meterUsage, meterValues, providerTokens, withMeter } from './usage.ts'
+import { holdForCall, settleCall, type Need } from './wallet.ts'
+import { LANGUAGE_RULES, withLanguage } from './language.ts'
+import { cleanRewordings } from '../../shared/utils/language.ts'
+import { groundCalendarSuggestion, type GroundedSuggestion, type SuggestionQuote } from '../../shared/utils/calendar-suggestion.ts'
+import { calendarPrompt, calendarText, DAYS, toDayLabel, type StoryCalendar } from '../../shared/utils/story-calendar.ts'
 
 // All model calls go through here. MODEL_MODE=mock replays recorded fixture output;
 // MODEL_MODE=meta calls the Meta Model API (OpenAI-compatible). The key never leaves the server.
-// Every call, mock or live, is written to model_calls so the UI can show what the model was asked and with which sources.
+// Every call, mock or live, is written to model_calls so the UI can show what the model was asked and with which sources,
+// and what it used and cost, for which studio and person (server/utils/usage.ts). The base URL is NUXT_META_BASE_URL: the
+// Meta Model API directly, or our aiproxy (OpenAI-compatible, same paths) in staging (production once verified).
 
 export interface CandidateDraft {
   kind: string, subject: string, predicate: string, object?: string | null, value?: string | null, statement: string, quote: string
@@ -16,70 +26,126 @@ export interface CandidateDraft {
 
 export interface RuleViolation { fact_id: string, rationale: string, confidence: number }
 
-export const PROMPT_VERSIONS = { extract: 'extract-v6', answer: 'answer-v2', rule_check: 'rule-check-v3', image: 'image-v1', research: 'research-v1', continuity: 'continuity-v1', critic: 'critic-v2', transcribe: 'transcribe-v1' } as const
+// v9/v4/v4/v3/v3/v4 (c138, c147): every text prompt ends with the project's language rule (server/utils/language.ts): the
+// human-readable fields in the project's language, names, quotes and the structured fields as they were.
+// extract-v10 (c171, prompt B of the c170 study): read the whole document, keep only continuity-relevant facts, one candidate
+// per fact, leave out what the document marks as not decided, at most 20 candidates (EXTRACT_CAP, enforced in code too).
+export const PROMPT_VERSIONS = { extract: 'extract-v10', answer: 'answer-v5', rule_check: 'rule-check-v4', image: 'image-v1', research: 'research-v2', continuity: 'continuity-v3', critic: 'critic-v4', transcribe: 'transcribe-v1' } as const
+/** Prompts that are not a purpose of their own (they run on a purpose's model and wallet, and record this version). */
+export const OTHER_PROMPT_VERSIONS = { reword: 'reword-v1', calendar: 'calendar-v1', entity: 'entity-from-doc-v1' } as const
 
 // A bundled sample's load replays its recording even on a live server (the request sets event.context.sampleReplay): the
 // recordings are what the samples are, loading them takes seconds instead of minutes of model calls, and the trace says
 // mock:recorded-fixtures. Everything after the load (your own documents, scans, Ask, research) runs live.
 const sampleReplay = () => { try { return !!useEvent().context.sampleReplay } catch { return false } }
-export function modelInfo() {
-  const { modelMode, modelId } = useRuntimeConfig()
-  return modelMode === 'meta' && !sampleReplay()
-    ? { mode: 'meta', id: modelId, label: `${modelId === 'muse-spark-1.3' ? 'Muse Spark 1.3' : modelId} via Meta Model API` }
-    : { mode: 'mock', id: 'mock:recorded-fixtures', label: 'AI' }
+// purpose: whose model a live call uses (site settings, server/utils/settings.ts; default extraction's, the label /api/me shows).
+export function modelInfo(purpose: ModelPurpose = 'extract') {
+  const { modelMode } = useRuntimeConfig()
+  if (modelMode !== 'meta' || sampleReplay()) return { mode: 'mock', id: 'mock:recorded-fixtures', label: 'AI' }
+  const modelId = modelFor(purpose)
+  return { mode: 'meta', id: modelId, label: `${modelId === 'muse-spark-1.3' ? 'Muse Spark 1.3' : modelId} via Meta Model API` }
 }
+
+// A site admin's system prompt override is used only on live calls (recorded output is what it is), and marks the prompt
+// version "+o<hash8>" so traces, critic opinions, research notes and /metrics never pass an overridden prompt off as the code's.
+const overrideInUse = (purpose: string) => (modelInfo().mode === 'meta' ? promptOverride(purpose) : undefined)
+// Recorded output (samples, guest demos, gold sets) was made with older prompts and replays as recorded, so a replay never claims
+// the new prompt (c171). A replayed extraction records the version its set's recording names (recordedVersion: the
+// candidates.json note, e.g. Sherlock extract-v4, Oz and Alice extract-v5); a recording that names none falls back to this,
+// the version replays were traced with before extract-v10.
+const RECORDED_VERSIONS: Partial<Record<keyof typeof PROMPT_VERSIONS, string>> = { extract: 'extract-v9' }
+export function promptVersion(purpose: keyof typeof PROMPT_VERSIONS) {
+  if (modelInfo().mode !== 'meta') return RECORDED_VERSIONS[purpose] ?? PROMPT_VERSIONS[purpose]
+  const o = overrideInUse(purpose)
+  return `${PROMPT_VERSIONS[purpose]}${o ? overrideMark(o) : ''}`
+}
+export const systemPrompt = (purpose: keyof typeof PROMPT_VERSIONS, code: string) => overrideInUse(purpose) ?? code
+/** The reasoning effort a live chat call sends for a purpose (undefined: none, the model's own default). */
+const liveEffort = (purpose: ModelPurpose) => (modelInfo().mode === 'meta' ? effortFor(purpose) || undefined : undefined)
 
 // Images have no recorded fallback: in mock mode there is simply no image model.
 export function imageModelInfo() {
-  const { modelMode, imageModelId } = useRuntimeConfig()
+  const { modelMode } = useRuntimeConfig()
+  const imageModelId = modelFor('image')
   return { live: modelMode === 'meta', id: imageModelId, label: `${imageModelId === 'muse-image-1.0' ? 'Muse Image 1.0' : imageModelId} via Meta Model API` }
 }
 
 async function traced<T>(
   purpose: keyof typeof PROMPT_VERSIONS, target: { type: string, id: string }, inputRefs: string[], input: string | null,
-  fn: () => Promise<T>, summarize: (r: T) => string, modelId = modelInfo().id, effort: string | null = null,
+  fn: () => Promise<T>, summarize: (r: T) => string, modelId = modelInfo(purpose).id, effort: string | null = null,
+  need: Need | false = { input_chars: input?.length ?? 0 }, promptVersionOf: string | null = null,
 ): Promise<T> {
+  // The AI wallet (server/utils/wallet.ts): a live call paid by the studio is checked and reserved before it runs (a refusal
+  // throws here, nothing is called or recorded) and settled at its real cost once its row is written. need: what it is expected
+  // to use, for the reservation; false = the call makes no provider request (a note in the trace).
+  // A call the wallet can't cost gets the AI connections' model lists refreshed first (price-refresh.ts), so a newly allowed model
+  // or a newly sent price is used instead of refused.
+  if (need !== false) await refreshIfUnpriced(modelId, caller().studio_id, need)
+  const hold = need === false ? null : holdForCall(purpose, modelId, need)
   const started = Date.now()
-  const record = (status: string, summary: string | null, error: string | null) =>
-    useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
-      latency_ms, output_summary, error, created_at, project_id, effort) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(newId('mc'), purpose, modelId, PROMPT_VERSIONS[purpose], target.type, target.id, JSON.stringify(inputRefs), input,
-        status, Date.now() - started, summary, error, now(), pid(), effort)
+  const version = promptVersionOf ?? promptVersion(purpose)
+  // Every provider request fn makes adds its usage to this call's meter (chatJson, generateImages, transcribeChunk); recorded
+  // output (a mock: model id) made none and costs nothing. A request that failed after its reply (bad JSON) still counts.
+  const metered = withMeter(fn)
+  const record = (status: string, summary: string | null, error: string | null) => {
+    const usage = meterUsage(metered.meter, modelId.startsWith('mock:'))
+    const id = newId('mc')
+    try {
+      useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
+      latency_ms, output_summary, error, created_at, project_id, effort, tokens, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, purpose, modelId, version, target.type, target.id, JSON.stringify(inputRefs), input,
+        status, Date.now() - started, summary, error, now(), pid(), effort,
+        usage.input_tokens != null ? usage.input_tokens + (usage.output_tokens ?? 0) : null, ...meterValues(modelId, usage))
+    } finally {
+      settleCall(hold, id, modelId, usage)
+    }
+  }
   try {
-    const result = await fn()
+    const result = await metered.run()
     record('ok', summarize(result), null)
     return result
   } catch (e) {
-    record('failed', null, (e as Error).message)
+    record('failed', null, (e as { detail?: string }).detail ?? (e as Error).message)
     throw e
   }
 }
 
 export function apiKey() {
   const { metaApiKey } = useRuntimeConfig()
-  if (!metaApiKey)
-    throw createError({ statusCode: 503, statusMessage: 'MODEL_NOT_CONFIGURED', message: 'The AI provider key is not set (NUXT_META_API_KEY).' })
+  if (!metaApiKey) {
+    console.error('[model] NUXT_META_API_KEY is not set')
+    throw notConfiguredError('model')
+  }
   return metaApiKey
 }
 
 // One plain sentence for every way a Meta Model API call can fail. Never falls back to recorded output.
+// The provider's own words (status, error code, its message, a socket error) are for a site admin (operator-text.ts): everyone
+// else gets what happened in a sentence (busy, too slow, not available). The full text stays on the error as `detail`, which the
+// model_calls trace records; it is not one of the fields a response carries.
 export function apiFailure(
   e: { statusCode?: number, data?: { error?: { code?: string, message?: string }, detail?: string }, name?: string, message: string, cause?: { code?: string } },
   what = 'Model call failed', after = 'Nothing was replaced with recorded output.',
 ) {
   const code = e.data?.error?.code, detail = (e.data?.error?.message ?? e.data?.detail)?.replace(/\.$/, '')
+  const timedOut = e.name === 'TimeoutError' || /timeout|aborted/i.test(e.message)
   const why = e.statusCode === 402 ? 'billing is not set up for this AI provider key (402)'
     : e.statusCode === 401 || e.statusCode === 403 ? `the AI provider rejected the key (${e.statusCode})`
     : e.statusCode === 429 ? 'rate limited by the AI provider (429)'
-    : !e.statusCode ? (e.name === 'TimeoutError' || /timeout|aborted/i.test(e.message) ? 'the AI provider timed out' : `could not reach the AI provider (${e.cause?.code ?? e.message})`)
+    : !e.statusCode ? (timedOut ? 'the AI provider timed out' : `could not reach the AI provider (${e.cause?.code ?? e.message})`)
     : `AI provider error ${e.statusCode}`
-  return createError({ statusCode: 503, statusMessage: 'MODEL_UNAVAILABLE', message: `${what}: ${why}${code || detail ? ` — ${[code, detail].filter(Boolean).join(': ')}` : ''}. ${after}` })
+  const plain = e.statusCode === 429 ? 'the AI service is busy right now. Try again in a minute'
+    : !e.statusCode && timedOut ? 'the AI service took too long to answer'
+    : e.statusCode === 400 || e.statusCode === 404 || e.statusCode === 422 ? 'the AI service couldn’t handle this request'
+    : 'the AI service isn’t available right now'
+  const full = `${what}: ${why}${code || detail ? ` — ${[code, detail].filter(Boolean).join(': ')}` : ''}. ${after}`
+  return operatorError({ statusCode: 503, statusMessage: 'MODEL_UNAVAILABLE', plain: `${what}: ${plain}. ${after}`, detail: full })
 }
 
 // schema: a JSON schema the output is constrained to (response_format json_schema); the reply is still parsed and validated.
 // reasoningEffort: sent as reasoning_effort (Muse defaults to "high" without it; "none" is refused with json_schema).
 // onUsage: the reply's token usage, for the model_calls trace.
-export interface ChatUsage { completion_tokens?: number, completion_tokens_details?: { reasoning_tokens?: number } }
+export interface ChatUsage { prompt_tokens?: number, completion_tokens?: number, completion_tokens_details?: { reasoning_tokens?: number } }
 async function chatJson(system: string, user: string, opts: { schema?: { name: string, schema: object }, model?: string, reasoningEffort?: string, onUsage?: (u: ChatUsage) => void } = {}) {
   const { metaBaseUrl, modelId } = useRuntimeConfig()
   const res = await $fetch<{ choices: { message: { content: string } }[], usage?: ChatUsage }>(`${metaBaseUrl}/chat/completions`, {
@@ -94,6 +160,9 @@ async function chatJson(system: string, user: string, opts: { schema?: { name: s
   }).catch((e) => { throw apiFailure(e) })
   if (res.usage) opts.onUsage?.(res.usage)
   const text = res.choices?.[0]?.message?.content ?? ''
+  // No usage block: estimated from what was sent and received (chars/4) and flagged, never recorded as free.
+  const used = providerTokens(res.usage)
+  meterRequest(used ?? { input_tokens: estimateTokens(system.length + user.length), output_tokens: estimateTokens(text.length), missing: true })
   try {
     return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
   } catch {
@@ -107,11 +176,14 @@ interface PromptFact { id: string, statement: string, subject: string, predicate
 
 // Facts as the model sees them: statement and quote as written, plus the structured subject/object analysis uses. After a
 // merge those carry the kept name while the wording may not, so the identity notes say which names a person decided are one entity.
-function factLines(facts: PromptFact[]) {
+// With a calendar picker (answers), a timed fact also gets its story time in its own timeline's calendar (calendars().forFact),
+// so answers say dates.
+function factLines(facts: (PromptFact & { time_label?: string | null })[], cal?: (f: PromptFact) => StoryCalendar) {
   const quote = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 order by rowid limit 1')
   return facts.map((f) => {
     const q = quote.get(f.id) as { quote: string } | undefined
-    return `[${f.id}] ${f.statement}\n  subject: ${f.subject}; predicate: ${f.predicate}; object: ${f.object ?? '-'}${q ? `\n  quote: "${q.quote}"` : ''}`
+    const time = cal && f.time_label ? `\n  time: ${calendarText(f.time_label, cal(f))}` : ''
+    return `[${f.id}] ${f.statement}\n  subject: ${f.subject}; predicate: ${f.predicate}; object: ${f.object ?? '-'}${time}${q ? `\n  quote: "${q.quote}"` : ''}`
   }).join('\n')
 }
 function identityNotes(facts: PromptFact[]) {
@@ -144,10 +216,17 @@ const recordedSources = () => sources ??= (async () => {
   }
   return map
 })()
-const recordedCandidates = async (text: string) => {
+const recordedCandidates = async (text: string) => (await recordedReplay(text))?.candidates
+// The recorded candidates for a sample's own text and the extraction prompt version its set's recording names (null: none named).
+const recordedReplay = async (text: string) => {
   const src = (await recordedSources()).get(sha(text))
-  return src && (src.candidates ?? (await useStorage('assets:server').getItem<Record<string, CandidateDraft[]>>(`${src.set}:candidates.json`))?.[src.filename])
+  if (!src) return undefined
+  const file = await useStorage('assets:server').getItem<Record<string, unknown>>(`${src.set}:candidates.json`)
+  const candidates = src.candidates ?? (file?.[src.filename] as CandidateDraft[] | undefined)
+  return candidates && { candidates, version: recordedVersion(file?._note) }
 }
+/** The extraction prompt a recording names in its note ("…, prompt extract-v5, …"), else null. */
+export const recordedVersion = (note: unknown) => (typeof note === 'string' ? /\bprompt (extract-v\d+)\b/.exec(note)?.[1] ?? null : null)
 
 // Recorded mode only has extraction output for the demo sets' own source texts.
 export async function hasRecordedExtraction(text: string) {
@@ -156,24 +235,26 @@ export async function hasRecordedExtraction(text: string) {
 
 // Live output is checked before it reaches the review queue: an item without the text fields a fact needs is dropped (and
 // counted in model_calls), a kind outside the six becomes "event" (located_at) or "claim". A story time that isn't
-// "D<day>" / "D<day> HH:MM" drops the whole item, with the raw time in model_calls: the time is part of what the fact claims
+// "D<day>" / "D<day> HH:MM" (or a date in the project's calendar, converted to one here) drops the whole item, with the raw time in model_calls: the time is part of what the fact claims
 // (where someone is *when*), so keeping it timeless would change its meaning, and a half-read fact never reaches review.
 // The quote itself is judged later, verbatim, by extractInto.
 const KINDS = ['character', 'location', 'relationship', 'event', 'rule', 'claim']
 export const NAME_TYPES = ['character', 'location', 'item', 'faction', 'event', 'other', 'none'] as const
 const nameType = (v: unknown) => (NAME_TYPES as readonly unknown[]).includes(v) ? v as string : null
 const field = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
-export function cleanCandidates(raw: unknown) {
+export function cleanCandidates(raw: unknown, cal: StoryCalendar = DAYS) {
   const list = Array.isArray(raw) ? raw : []
   const badTimes: string[] = []
   const kept = list.flatMap((c): CandidateDraft[] => {
     const subject = field(c?.subject), predicate = field(c?.predicate), statement = field(c?.statement), quote = typeof c?.quote === 'string' ? c.quote : ''
     if (!subject || !predicate || !statement || !quote.trim()) return []
     const kind = KINDS.includes(c.kind) ? c.kind : predicate === 'located_at' ? 'event' : 'claim'
-    const t = c.time && typeof c.time === 'object' ? { from: field(c.time.from) || undefined, to: field(c.time.to) || undefined } : null
+    const said = c.time && typeof c.time === 'object' ? { from: field(c.time.from), to: field(c.time.to) } : null
+    // A date in the project's calendar becomes its "D<day>" form here, the one form stored.
+    const t = said ? { from: toDayLabel(said.from, cal) || undefined, to: toDayLabel(said.to, cal) || undefined } : null
     // null / "" / {} (or only a precision) mean no time; anything else must parse.
     if ((c.time != null && c.time !== '' && !t) || ((t?.from || t?.to) && parseStoryRange(t.from, t.to).bad)) {
-      badTimes.push(JSON.stringify(t ? [t.from, t.to].filter(Boolean).join(' – ') : c.time))
+      badTimes.push(JSON.stringify(said ? [said.from, said.to].filter(Boolean).join(' – ') : c.time))
       return []
     }
     if (t?.to && t.to === t.from) delete t.to // a point in time, not a range
@@ -184,25 +265,28 @@ export function cleanCandidates(raw: unknown) {
   })
   return { kept, malformed: list.length - kept.length - badTimes.length, badTimes }
 }
-const dropNote = (d: { malformed: number, badTimes: string[] }) => [
+/** extract-v10: the most candidates one document's extraction stores; the prompt says it and the code keeps the model's first ones. */
+export const EXTRACT_CAP = 20
+const dropNote = (d: { malformed: number, badTimes: string[], overCap?: number }) => [
   d.malformed && `${d.malformed} malformed`,
+  d.overCap && `${d.overCap} over the cap of ${EXTRACT_CAP}`,
   d.badTimes.length && `${d.badTimes.length} with unreadable time ${d.badTimes.slice(0, 3).join(', ')}${d.badTimes.length > 3 ? ', …' : ''}`,
 ].filter(Boolean).join('; ')
 
 // document_kind (extract-v6): what the model read the document as, "story" (a chapter, scene, episode or script) or "reference"
 // (lore, character notes, an outline, worldbuilding); the importer sets the document's kind from it unless a person chose one.
 // Absent in recorded output (the recordings predate it) and when the model gives anything else.
-export type DocumentKindReading = 'story' | 'reference'
-export function extractCandidates(doc: { id: string, filename: string, title: string, text: string, names?: string[] }) {
-  let dropped = ''
-  return traced('extract', { type: 'document', id: doc.id }, [doc.id], null, async (): Promise<{ candidates: CandidateDraft[], document_kind?: DocumentKindReading }> => {
-    if (modelInfo().mode === 'mock') return { candidates: (await recordedCandidates(doc.text)) ?? [] }
-    const out = await chatJson(
-      `You extract narrative canon candidates from story documents (a game's lore and scripts, a series' episodes, a novel's chapters) for a canon tracker that keeps a story world consistent. Return only JSON {"document_kind":"story|reference","candidates":[...]}.
+// The code's system prompts. A site admin may override one (server/utils/settings.ts); systemPrompt() uses it on live calls.
+export const EXTRACT_PROMPT = `You extract narrative canon candidates from story documents (a game's lore and scripts, a series' episodes, a novel's chapters) for a canon tracker that keeps a story world consistent. Return only JSON {"document_kind":"story|reference","candidates":[...]}.
 document_kind: "story" when the document is the story's own text (a chapter, a scene, an episode or a script: what happens, told or performed), "reference" when it is material about the story (lore or worldbuilding notes, character sheets, an outline or synopsis, a glossary, a series bible).
 Each candidate: {"kind":"character|location|relationship|event|rule|claim","subject":"short entity name","subject_type":"character|location|item|faction|event|other|none","predicate":"snake_case verb","object":"entity name or null","object_type":"character|location|item|faction|event|other|none, or null when object is null","value":"number for measurable rules (e.g. travel minutes), the answer of a single-valued detail, or null","statement":"one plain sentence","quote":"EXACT verbatim substring of the document that supports it","time":{"from":"D<day> HH:MM","to":"D<day> HH:MM","precision":"exact|approximate"} or omitted,"confidence":0-1}.
 kind is exactly one of those six words (a "located_at" fact is kind "event").
-What to extract: facts a writer must keep consistent — who someone is, where someone is and when, what they do in the plot, relationships, world rules, travel times, what items and places do. In scenes, include each plot action a character takes (what they do, say or refuse, and when), because actions are what world rules are checked against. Skip mood, looks, scenery and trivia. One candidate per fact; do not restate the same fact twice.
+How to work: read the whole document first and decide what in it a writer must keep consistent later; then write candidates for those facts only. You are building a short list for a person who reviews every item, not a sentence-by-sentence summary of the text.
+What counts (continuity-relevant): who someone is (identity, role, name, age, origin); where someone is and when; plot events and state changes (someone arrives, leaves, dies, is hurt, learns something that changes what they do, changes side; something breaks, opens, is built or destroyed); relationships and how they change; world rules (what the world allows, forbids, costs or causes); single-valued details a later scene could contradict.
+What does not count: wording that only restates a sentence; mood, looks, scenery, atmosphere; passing gestures and movements with no consequence (someone stands up, walks to a panel, looks at a screen, keeps a phone at their ear); a line of dialogue, unless the line itself is a decision, an order, a claim the plot depends on, or reveals a fact; general real-world knowledge the text explains (how a machine or a physical process works in our world), unless the story makes it a rule of its own world.
+One fact, one candidate: merge everything the document says about one fact into one candidate, even when it says it in several places or several clauses; never write the same fact twice with different wording, tense or time precision. Traits of one thing that belong together and would be checked together (a creature's body plan, a place's layout) are one candidate; split only facts that could each be contradicted on their own later.
+Status: state as fact only what the document gives as true in the story. When the document marks material as not decided (a document or section labelled not canon, a proposal, an option, a suggestion, an open question, a draft idea, "TBD", or a marker such as [candidate] or [open]), leave it out, unless the document marks that item as the author's own decision; a list of possible options is never a fact about any one of them. What a character believes, guesses or says is that character's claim (the statement says so), not a fact about the world.
+Cap: at most 20 candidates per document. Most documents need far fewer: a short note may have 3, a long scene 10 to 15. When more than 20 facts qualify, keep the ones later scenes are most likely to contradict (identities, deaths and injuries, where people are, rules, relationships, events that change the situation). Never pad the list to reach a number.
 Quotes: copy one contiguous span character-for-character, keeping the document's capitalisation and punctuation. A quote never spans two paragraphs, never skips words and never joins separate sentences; when speech is broken by "she says" or similar, quote one side of it only. Prefer the single sentence that supports the fact.
 Names: subject and object are names or short nouns, never a clause or a sentence ("Drebber", not "the man was not old"). A character is named the way the story itself names them most often, the same way in every fact: often the first name without rank ("Captain Mara Vell" → "Mara"), or the surname when that is what the story uses ("Holmes"); keep a title that is part of the name everyone uses ("Old Tobin", "Mother Hale"). When a list of names this project already uses is given, reuse those exact names. A place is named as the text names it, without "the", and as the named place rather than a part of it ("Harbour Gate", not "the stairs of the Harbour Gate"). The object is a bare entity name.
 Name types: subject_type and object_type say what the name is, for the story's wiki. character = a person or creature with a name (or a named role the story treats as one, "the Lamplighter"); location = a named place; item = a named or unique object; faction = a group, regiment, family, order or company; event = a named event ("the Battle of Maiwand"); other = something else with its own identity. none = not a name at all: a description, a role, a substance, a body part, an activity or a common thing ("first-class chemist", "poisons", "his finger", "rooms with Watson", "violin-playing"). Give the same name the same type every time.
@@ -212,31 +296,66 @@ Predicates:
 - "rule": a law of the world that holds for anyone and that a story event could break (a curse, the cost of a ritual or magic, what a magical item or place does to people). kind "rule", predicate "rule", subject = the thing the rule is about, statement = the rule as written. Customs, opening hours, a character's habit, choice or order are claims, not rules.
 - Relationships (kind "relationship"): one predicate per bond, the same one every time it appears (e.g. "sworn_to"), with the same subject and object (for a two-way bond such as partners or siblings, the two names in alphabetical order). A bond that ended gets time.to = when it ended; a bond stated as active at a time gets time.from = that time.
 - "is" only with an object that says what the subject is (e.g. "keeper of the Solen Lighthouse").
-- Single-valued details: whenever the text states, even in passing, a detail that can have only one answer at a time — where someone's wound or scar is, eye or hair colour, age, first or full name, year or place of birth, who someone's spouse, landlord or employer is, whether someone is alive or dead, what a place or ship is called — make it its own candidate with predicate "<detail>_is" (snake_case, the plain general name of the detail: "wound_location_is", "first_name_is", "eye_colour_is", "spouse_is"), value = the answer in a few of the text's own words, object null, never "has" or "is". Examples: "the sabre cut on her left arm still ached" → {"kind":"character","subject":"Mara","predicate":"wound_location_is","value":"left arm","statement":"Mara's wound is in her left arm."}; "her husband, Tom Vell" → {"subject":"Mara","predicate":"spouse_is","value":"Tom Vell"}. Name the same detail the same way every time it comes up, so answers from different documents can be compared. A detail that changes during the story gets the time it holds. Never use "_is" for something that can have several answers at once (skills, friends, possessions). A state that something goes into during the story (an injury it takes, a voice it loses, a part that breaks, a mood) is an event with its time, not an "_is" detail; keep "_is" for a detail the text gives as simply how things are (where an old wound is, eye colour, a name).
-Time: only for facts that happen on a stated story day ("on Day 3", "D-3650"). Identities, traits, rules, background and daily routines ("every evening", "at eight each day") get no time. "D<day> HH:MM" when the text gives a clock time (precision "exact"). When it names only a part of the day ("at dusk", "around evening") use precision "approximate" with a range covering that part of the day. Otherwise use day-only "D<day>" (never 00:00-23:59, never a guessed range). Days before D1 are D0, D-1, D-3650 ….
-Do not invent facts. Figurative language ("my sister in all but blood") is NOT a literal relationship; skip it or give it low confidence.`,
-      `${doc.names?.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${doc.names.join('\n')}\n\n` : ''}Document: ${doc.title}\n\n${doc.text}`,
-      { reasoningEffort: String(useRuntimeConfig().extractReasoningEffort || 'low') },
+- Single-valued details: when the text states a detail that can have only one answer at a time — where someone's wound or scar is, eye or hair colour, age, first or full name, year or place of birth, who someone's spouse, landlord or employer is, whether someone is alive or dead, what a place or ship is called — make it its own candidate with predicate "<detail>_is" (snake_case, the plain general name of the detail: "wound_location_is", "first_name_is", "eye_colour_is", "spouse_is"), value = the answer in a few of the text's own words, object null, never "has" or "is". Examples: "the sabre cut on her left arm still ached" → {"kind":"character","subject":"Mara","predicate":"wound_location_is","value":"left arm","statement":"Mara's wound is in her left arm."}; "her husband, Tom Vell" → {"subject":"Mara","predicate":"spouse_is","value":"Tom Vell"}. Name the same detail the same way every time it comes up, so answers from different documents can be compared. A detail that changes during the story gets the time it holds. Never use "_is" for something that can have several answers at once (skills, friends, possessions). A state that something goes into during the story (an injury it takes, a voice it loses, a part that breaks, a mood) is an event with its time, not an "_is" detail; keep "_is" for a detail the text gives as simply how things are (where an old wound is, eye colour, a name).
+Time: only for facts that happen on a stated story day ("on Day 3", "D-3650"). Identities, traits, rules, background and daily routines ("every evening", "at eight each day") get no time. "D<day> HH:MM" when the text gives a clock time (precision "exact"). When it names only a part of the day ("at dusk", "around evening") use precision "approximate" with a range covering that part of the day. Otherwise use day-only "D<day>" (never 00:00-23:59, never a guessed range). Days before D1 are D0, D-1, D-3650 …. When a story calendar is given before the document, a date the text states in that calendar counts as a stated story day: write it as that date (or its D<day>), as the note says.
+The statement never repeats the time. When a candidate has a time, its statement says what happens without the story day or the clock time, in whatever language it is written ("Thomas finds the signal.", never "Thomas finds the signal on Day 3 at 08:00.", "Gün 0'da Thomas sinyali bulur." or "Thomas finds the signal (D3)."): the day and the clock go in time only. A calendar date the text gives ("on 12 March 2031") goes in time too, when a story calendar is given before the document, not in the statement. A time that is part of the fact itself stays in the statement and goes in value (the hour a ship departs; "the train leaves at nine" as a rule), and so does a time relative to another event ("two days after the crash"): that is not the candidate's own story time.
+Do not invent facts. Figurative language ("my sister in all but blood") is NOT a literal relationship; skip it or give it low confidence.`
+export const ANSWER_PROMPT = `Answer questions about a story using ONLY the numbered canon facts given. Return JSON {"answer": string or null, "fact_ids": [ids used]}.
+Each fact's subject and object are the canonical entity names; names listed under "Same entity" refer to one entity.
+Answer with what the facts state, citing every fact you use. A fact with a story time holds at that time: when the question names no time, answer with the times the facts give (for example "On day 4, Ilsa is at the mill at 06:00 and at the chapel at 12:00."). When the question names a time, use only facts that hold then.
+If no fact answers the question, return {"answer": null, "fact_ids": []}. Never guess and never use outside knowledge.`
+export const RULE_CHECK_PROMPT = `You check a story's world rule against its accepted facts. Return JSON {"violations":[{"fact_id":"...","breaks_rule":true,"rationale":"one sentence: what in the fact contradicts the rule","confidence":0-1}]}.
+Each fact's subject and object are the canonical entity names; names listed under "Same entity" refer to one entity.
+A fact breaks the rule only when the fact and the rule cannot both be true: the situation the rule covers happened (for example, the act it is about was done), and the fact shows something the rule says cannot follow. A fact that is consistent with the rule, that is about a time or case the rule does not cover, that only mentions the same thing, or that needs extra assumptions to clash is not a violation: leave it out. If you are unsure, leave it out.
+Return {"violations":[]} if none.`
+
+export type DocumentKindReading = 'story' | 'reference'
+// prompt_version: what the candidates' origin records (the live prompt, or a replay's recorded version), the same as the trace.
+export async function extractCandidates(doc: { id: string, filename: string, title: string, text: string, names?: string[] }) {
+  let dropped = ''
+  // The document's timeline calendar: the prompt says it, and dates the AI writes are read with it (server/utils/calendar.ts).
+  const cal = calendars().forDocument(doc.id)
+  const calendarNote = calendarPrompt(cal)
+  const replay = modelInfo().mode === 'mock' ? await recordedReplay(doc.text) : undefined
+  const version = replay?.version ?? promptVersion('extract')
+  // The prompt sent and the version recorded are read together, before any wait (the price refresh in traced() can await): a
+  // site admin saving an override meanwhile must not leave the trace naming another prompt than the one sent (c171r2).
+  const system = withLanguage(systemPrompt('extract', EXTRACT_PROMPT), 'extract')
+  const result = await traced('extract', { type: 'document', id: doc.id }, [doc.id], null, async (): Promise<{ candidates: CandidateDraft[], document_kind?: DocumentKindReading }> => {
+    if (modelInfo().mode === 'mock') return { candidates: replay?.candidates ?? [] }
+    const out = await chatJson(
+      system,
+      `${doc.names?.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${doc.names.join('\n')}\n\n` : ''}${calendarNote ? `${calendarNote}\n\n` : ''}Document: ${doc.title}\n\n${doc.text}`,
+      { model: modelFor('extract'), reasoningEffort: liveEffort('extract') || 'low' },
     )
-    const { kept, ...bad } = cleanCandidates(out.candidates)
-    dropped = dropNote(bad)
+    const { kept: clean, ...bad } = cleanCandidates(out.candidates, cal)
+    // The cap (c171): the model's first EXTRACT_CAP usable candidates, in its order; the cut is in the trace's dropped note.
+    const kept = clean.slice(0, EXTRACT_CAP)
+    dropped = dropNote({ ...bad, overCap: clean.length - kept.length })
     return { candidates: kept, ...((out.document_kind === 'story' || out.document_kind === 'reference') && { document_kind: out.document_kind as DocumentKindReading }) }
-  }, r => `${plural(r.candidates.length, 'candidate')}${r.document_kind ? `, read as ${r.document_kind}` : ''}${dropped ? ` (dropped: ${dropped})` : ''}`)
+  }, r => `${plural(r.candidates.length, 'candidate')}${r.document_kind ? `, read as ${r.document_kind}` : ''}${dropped ? ` (dropped: ${dropped})` : ''}`, undefined, liveEffort('extract') ?? null,
+  { input_chars: EXTRACT_PROMPT.length + LANGUAGE_RULES.extract('').length + doc.text.length + (doc.names ?? []).join('\n').length + calendarNote.length }, version)
+  return { ...result, prompt_version: version }
 }
 
 // Returns a null answer when the model is offline; the caller then shows related sources only.
-export function answerFromCanon(question: string, traceId: string, facts: PromptFact[]) {
-  const input = `Facts:\n${factLines(facts)}${identityNotes(facts)}`
+// answer-v3: v2's "if the facts do not fully support an answer, return null" made the model refuse a question without a
+// time ("Where is Mara?") whenever canon places her at several times; now it answers with the times, and stays null when no
+// fact answers (or none holds at the time asked).
+// answer-v5: each timed fact carries its story time in its timeline's calendar, so an answer says "12 March 2031", not "D1".
+export function answerFromCanon(question: string, traceId: string, facts: (PromptFact & { time_label?: string | null })[]) {
+  const cals = calendars()
+  const input = `Facts:\n${factLines(facts, f => cals.forFact(f))}${identityNotes(facts)}`
   return traced('answer', { type: 'question', id: traceId }, facts.map(f => f.id), input, async () => {
     if (modelInfo().mode === 'mock') return { answer: null as string | null, factIds: [] as string[] }
     const out = await chatJson(
-      `Answer questions about a story using ONLY the numbered canon facts given. Return JSON {"answer": string or null, "fact_ids": [ids used]}.
-Each fact's subject and object are the canonical entity names; names listed under "Same entity" refer to one entity.
-If the facts do not fully support an answer, return {"answer": null, "fact_ids": []}. Never use outside knowledge.`,
+      withLanguage(systemPrompt('answer', ANSWER_PROMPT), 'answer'),
       `${input}\n\nQuestion: ${question}`,
+      { model: modelFor('answer'), reasoningEffort: liveEffort('answer') },
     )
     return { answer: typeof out.answer === 'string' ? out.answer : null, factIds: Array.isArray(out.fact_ids) ? out.fact_ids as string[] : [] }
-  }, r => (r.answer ? `answer citing ${plural(r.factIds.length, 'fact')}` : 'no answer'))
+  }, r => (r.answer ? `answer citing ${plural(r.factIds.length, 'fact')}` : 'no answer'), undefined, liveEffort('answer') ?? null,
+  { input_chars: ANSWER_PROMPT.length + input.length + question.length })
 }
 
 // Semantic check: which accepted facts break a world rule? Model-suggested; a person decides.
@@ -256,16 +375,14 @@ export function checkRule(rule: PromptFact, facts: PromptFact[]) {
       })
     }
     const out = await chatJson(
-      `You check a story's world rule against its accepted facts. Return JSON {"violations":[{"fact_id":"...","breaks_rule":true,"rationale":"one sentence: what in the fact contradicts the rule","confidence":0-1}]}.
-Each fact's subject and object are the canonical entity names; names listed under "Same entity" refer to one entity.
-A fact breaks the rule only when the fact and the rule cannot both be true: the situation the rule covers happened (for example, the act it is about was done), and the fact shows something the rule says cannot follow. A fact that is consistent with the rule, that is about a time or case the rule does not cover, that only mentions the same thing, or that needs extra assumptions to clash is not a violation: leave it out. If you are unsure, leave it out.
-Return {"violations":[]} if none.`,
+      withLanguage(systemPrompt('rule_check', RULE_CHECK_PROMPT), 'rule_check'),
       input,
+      { model: modelFor('rule_check'), reasoningEffort: liveEffort('rule_check') },
     )
     const ids = new Set(facts.map(f => f.id))
     return (Array.isArray(out.violations) ? out.violations as (RuleViolation & { breaks_rule?: boolean })[] : [])
       .filter(v => ids.has(v.fact_id) && v.breaks_rule !== false).map(({ fact_id, rationale, confidence }) => ({ fact_id, rationale, confidence }))
-  }, r => plural(r.length, 'violation'))
+  }, r => plural(r.length, 'violation'), undefined, liveEffort('rule_check') ?? null, { input_chars: RULE_CHECK_PROMPT.length + input.length })
 }
 
 // The Critic: a second model reading of verified candidates before a person decides (server/utils/critic.ts builds the items).
@@ -281,7 +398,8 @@ export interface CriticItem extends PromptFact {
 const indent = (text: string) => text.split('\n').map(l => `    ${l}`).join('\n')
 type RecordedOpinion = Omit<CriticDraft, 'fact_id' | 'verdict' | 'reason'> & { verdict: string, reason: string }
 // NUXT_CRITIC_MODEL_ID: the Critic can run on another model than extraction (e.g. muse-wonder-1.0); empty = NUXT_MODEL_ID.
-export const criticModelId = () => { const c = useRuntimeConfig(); return modelInfo().mode === 'mock' ? modelInfo().id : (c.criticModelId || c.modelId) }
+// The site setting model.critic overrides both.
+export const criticModelId = () => modelInfo('critic').id
 const str = { type: 'string' }
 const orNull = { type: ['string', 'null'] }
 // Built on call, not at import: scripts import this file without Nuxt's auto-imports.
@@ -297,7 +415,7 @@ const criticSchema = () => ({ name: 'critic_opinions', schema: {
     },
   } } },
 } })
-const CRITIC_PROMPT = `You are the Critic: a second, careful reader of fact candidates that another model extracted from a story's source documents. A person decides on each candidate after reading your opinion; you change nothing.
+export const CRITIC_PROMPT = `You are the Critic: a second, careful reader of fact candidates that another model extracted from a story's source documents. A person decides on each candidate after reading your opinion; you change nothing.
 For each candidate you get its statement and structured fields, its quote (already checked to appear word for word in the passage), the passage it comes from (marked >>> <<<, with the paragraphs just around it for context such as the scene's place and day), and the accepted canon facts about the same names.
 Return only JSON {"opinions":[{"id":"<candidate id>","statement":"<the candidate's statement, copied exactly>","verdict":"keep|reject|needs_edit","reason":"figurative|not_stated|ambiguous_time_place|duplicate|wrong_subject|ok","duplicate_of":"<canon fact id> or null","explanation":"one short sentence about this candidate only","suggestion":{"statement":"...","subject":"...","predicate":"...","object":"... or null","time":"... or null"} or null}]} with one opinion per candidate, in the order given. Judge each candidate on its own: its explanation talks about its own statement and passage, never another candidate's.
 Keep is the normal verdict. Most candidates are fine. Flag one only for these reasons:
@@ -307,7 +425,7 @@ Keep is the normal verdict. Most candidates are fine. Flag one only for these re
 - wrong_subject (needs_edit): the fact is true of someone or something other than its subject or object.
 - ambiguous_time_place (needs_edit): the candidate's time or place is wrong, or more precise than the passage allows.
 needs_edit is only for a wrong structured field that conflict and impact checks read: subject, predicate, object (a person or place), time, or when a relationship ends. Its suggestion fixes that field and copies every other field exactly as the candidate has it. A field is wrong only when it names someone or something the fact is not about, or a time or place the passage contradicts; an object that is a party to the fact (the person a refusal answers, the other speaker in a dialogue, the place where it happens) is right. Never use needs_edit for wording, style, a predicate label that means the same, or a detail the statement adds or leaves out: if the fields are right, keep it.
-The suggestion's time uses the candidate's format: "D3 14:00", "D3" for some time that day, "D3 14:00 – D3 16:00" for a range, a leading "~ " when approximate, or null for no time. A suggestion never contains a quote. keep and reject have suggestion null; keep always has reason ok, and the other verdicts never do.
+The suggestion's time uses the candidate's format: "D3 14:00", "D3" for some time that day, "D3 14:00 – D3 16:00" for a range, a leading "~ " when approximate, or null for no time. A suggestion never contains a quote. A suggestion's statement says what happens without the story day or clock time its time field holds ("Thomas finds the signal.", not "Thomas finds the signal on Day 3."), in the language it is written; a time that is part of the fact itself, or relative to another event ("two days after the crash"), stays. keep and reject have suggestion null; keep always has reason ok, and the other verdicts never do.
 Do not flag:
 - paraphrase or wording; details the candidate leaves out;
 - which of the statement's parties is the object: when it names a person and a place or thing ("refuses the stranger" or "refuses the gate", "travels with her cousin" or "to the city"), either is right;
@@ -318,7 +436,7 @@ Do not flag:
 If you are unsure, keep it; the person still reads every candidate. Judge only from the passage, its context and the canon given; never use outside knowledge. Each subject and object is a canonical entity name; names listed under "Same entity" refer to one entity.`
 // A batch flag its rereads didn't confirm is stored as no opinion; this leaves the reason in the trace.
 export const noteCriticUnconfirmed = (factId: string, why: string) =>
-  traced('critic', { type: 'fact', id: factId }, [factId], null, async () => [] as CriticDraft[], () => `no opinion stored (${why})`, criticModelId())
+  traced('critic', { type: 'fact', id: factId }, [factId], null, async () => [] as CriticDraft[], () => `no opinion stored (${why})`, criticModelId(), null, false)
 // reasoning: the reasoning_effort sent on live calls (criticReasoning in critic.ts); it and the tokens used go in the trace.
 export function critiqueCandidates(items: CriticItem[], reasoning: string) {
   const asked = new Map(items.map(i => [i.id, { ...i, canon: new Set(i.canon.map(f => f.id)), text: [...i.before, i.passage, ...i.after].join('\n') }]))
@@ -349,13 +467,143 @@ export function critiqueCandidates(items: CriticItem[], reasoning: string) {
         return o ? [{ ...o, id: i.id, statement: i.statement }] : []
       }))).flat()
     } else {
-      raw = (await chatJson(CRITIC_PROMPT, input, { schema: criticSchema(), model: criticModelId(), reasoningEffort: reasoning, onUsage: (u) => { usage = u } })).opinions
+      raw = (await chatJson(withLanguage(systemPrompt('critic', CRITIC_PROMPT), 'critic'), input, { schema: criticSchema(), model: criticModelId(), reasoningEffort: reasoning, onUsage: (u) => { usage = u } })).opinions
     }
     const out = cleanOpinions(raw, asked)
     dropped = out.why
     softened = out.softened
     return out.kept
-  }, r => `${plural(r.length, 'opinion')} on ${plural(items.length, 'candidate')}${dropped.length ? ` (dropped ${dropped.length}: ${dropped.join(', ')})` : ''}${softened ? ` (${softened} wording-only edits read as keep)` : ''}${modelInfo().mode === 'mock' ? '' : ` · reasoning effort ${reasoning}${usage?.completion_tokens != null ? `, ${usage.completion_tokens} output tokens (${usage.completion_tokens_details?.reasoning_tokens ?? '?'} reasoning)` : ''}`}`, criticModelId(), modelInfo().mode === 'mock' ? null : reasoning)
+  }, r => `${plural(r.length, 'opinion')} on ${plural(items.length, 'candidate')}${dropped.length ? ` (dropped ${dropped.length}: ${dropped.join(', ')})` : ''}${softened ? ` (${softened} wording-only edits read as keep)` : ''}${modelInfo().mode === 'mock' ? '' : ` · reasoning effort ${reasoning}${usage?.completion_tokens != null ? `, ${usage.completion_tokens} output tokens (${usage.completion_tokens_details?.reasoning_tokens ?? '?'} reasoning)` : ''}`}`, criticModelId(), modelInfo().mode === 'mock' ? null : reasoning,
+  { input_chars: CRITIC_PROMPT.length + input.length, output_tokens: Math.max(2000, 1500 * items.length) })
+}
+
+// Rewording (server/utils/language.ts): pending candidates re-phrased, or canon wording proposed, in the project's language.
+// Only the statement is written; the structured fields and the quote are context. Runs on extraction's model and wallet (it
+// writes candidate text, as extraction does) and records prompt reword-v1, target type "reword". There is no recorded output:
+// in recorded mode it is refused before anything is called. cleanRewordings drops a statement that loses a name.
+export const REWORD_PROMPT = `You reword fact statements for a story's canon tracker into the project's language. Return only JSON {"statements":[{"id":"<the item's id>","statement":"<the statement in the project's language>"}]}, one per item given, with its id.
+Keep the meaning exactly: the same people, places and things, the same relation, time and details. Add nothing and drop nothing: never add a fact, a detail, a reason or a time the statement does not say. Each item's structured fields and quote are there so you read the statement right; do not add them to it.
+One plain sentence each, like the original. If a statement is already fully in the project's language, return it unchanged.`
+export interface RewordItem { id: string, statement: string, subject: string, predicate: string, object: string | null, value: string | null, time_label: string | null, quote: string | null }
+export function rewordStatements(items: RewordItem[], language: string, kind: 'pending' | 'canon', target: { type: string, id: string }) {
+  if (modelInfo('extract').mode === 'mock')
+    throw createError({ statusCode: 409, statusMessage: 'MODEL_OFFLINE', message: 'Rewording runs on the live AI model, which this workspace doesn’t use. Nothing was changed.' })
+  const input = items.map(i => [
+    `[${i.id}] ${i.statement}`,
+    `  subject: ${i.subject}; predicate: ${i.predicate}; object: ${i.object ?? '-'}; value: ${i.value ?? '-'}; time: ${i.time_label ?? '-'}`,
+    ...(i.quote ? [`  quote: "${i.quote}"`] : []),
+  ].join('\n')).join('\n\n')
+  let why: string[] = []
+  return traced('extract', target, items.map(i => i.id), input, async () => {
+    const out = await chatJson(`${REWORD_PROMPT}\n\n${LANGUAGE_RULES.reword(language)}`, `${kind === 'canon' ? 'Accepted canon' : 'Pending candidates'}:\n\n${input}`,
+      { model: modelFor('extract'), reasoningEffort: liveEffort('extract') || 'low' })
+    const r = cleanRewordings(out.statements, items)
+    why = r.why
+    return { statements: r.statements, dropped: r.why.length }
+  }, r => `${plural(r.statements.size, 'statement')} reworded in ${language} (${kind})${why.length ? ` (dropped ${why.length}: ${[...new Set(why)].join(', ')})` : ''}`,
+  undefined, liveEffort('extract') || 'low', { input_chars: REWORD_PROMPT.length + input.length, output_tokens: Math.max(2000, Math.ceil(input.length / 3)) }, OTHER_PROMPT_VERSIONS.reword)
+}
+
+// The calendar suggestion (server/utils/calendar-suggest.ts): on a project's first import the AI says which story calendar the
+// text's dates fit, with the sentences that show it; groundCalendarSuggestion keeps only what those sentences, checked word for
+// word against the stored version, say. A chat completion on extraction's model, wallet and routing (purpose extract: it
+// reads a source as extraction does), recorded as calendar-v1, target type "calendar". It writes no human text (names and
+// quotes are the source's own), so it has no language rule. Never in recorded mode: the caller asks only on a live server.
+export const CALENDAR_TEXT_MAX = 40_000
+export const CALENDAR_PROMPT = `You read the opening of a story's source text and say which story calendar fits the way the text states when things happen. Return only JSON:
+{"kind":"gregorian|custom|days","quotes":["<exact text>"],"start":"YYYY-MM-DD or null","months":[{"name":"<month name>","days":<days in it, or null>}],"start_day":<number or null>,"start_month":"<month name or null>","start_year":<number or null>,"era":"<era label or null>"}
+- gregorian: the text gives real-world calendar dates with a day, a month and a year ("12 March 2031", "March 12, 2031"). start = the earliest story date the text states, as YYYY-MM-DD. quotes: the sentences that give the dates, the one with start among them. months, start_day, start_month, start_year and era are empty/null.
+- custom: the text dates events in the world's own calendar: month names, years or an era of its own ("the 3rd of Frostmoon, Year 312 of the Second Moon"). months: the month names the text uses, in the calendar's order when the text gives it; days: a month's length only when the text states it, else null. start_day, start_month, start_year: the earliest date the text states in that calendar, null for any part it doesn't state. era: the label written after year numbers ("of the Second Moon", "AS"), else null. quotes: the sentences that name the months, the era and the dates. start is null.
+- days: anything else: no dates, days counted from the story's start ("on the third day", "the next morning"), clock times only, weekdays only, or a date without a year. quotes is empty and every other field empty/null.
+Each quote is copied character for character from the text: a whole sentence or a part of one, never shortened with "...", reworded or translated. Names stay exactly as the text writes them, in whatever language it is in. Never invent a month, an era, a year or a date the text doesn't give. If unsure, say days.`
+const calendarSchema = () => {
+  const orNull = (type: string) => ({ type: [type, 'null'] })
+  return { name: 'calendar_suggestion', schema: {
+    type: 'object', additionalProperties: false, required: ['kind', 'quotes', 'start', 'months', 'start_day', 'start_month', 'start_year', 'era'],
+    properties: {
+      kind: { type: 'string', enum: ['gregorian', 'custom', 'days'] }, quotes: { type: 'array', items: { type: 'string' } }, start: orNull('string'),
+      months: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'days'], properties: { name: { type: 'string' }, days: orNull('integer') } } },
+      start_day: orNull('integer'), start_month: orNull('string'), start_year: orNull('integer'), era: orNull('string'),
+    },
+  } }
+}
+export function suggestCalendarFromText(doc: { id: string, title: string, text: string }, verify: (quote: string) => SuggestionQuote | null, language?: string | null): Promise<GroundedSuggestion> {
+  const input = `Document: ${doc.title}\n\n${doc.text.slice(0, CALENDAR_TEXT_MAX)}`
+  const effort = liveEffort('extract') || 'low'
+  return traced('extract', { type: 'calendar', id: doc.id }, [doc.id], input, async () => {
+    const out = await chatJson(CALENDAR_PROMPT, input, { schema: calendarSchema(), model: modelFor('extract'), reasoningEffort: effort })
+    return groundCalendarSuggestion(out, verify, language)
+  }, (r) => {
+    const s = r.suggestion
+    if (!s) return `no calendar suggestion: ${r.why}`
+    return s.kind === 'gregorian' ? `suggested real dates, Day 1 = ${s.start} (${plural(s.quotes.length, 'verified quote')})`
+      : `suggested the world's own calendar: ${s.months.map(m => m.name).join(', ')}${s.era ? `, era "${s.era}"` : ''} (${plural(s.quotes.length, 'verified quote')})`
+  }, undefined, effort, { input_chars: CALENDAR_PROMPT.length + input.length, output_tokens: 2000 }, OTHER_PROMPT_VERSIONS.calendar)
+}
+
+// Create entity from a document (server/utils/entity-proposals.ts, c169): the AI reads one document and proposes ONE wiki page
+// (name, type, aliases, summary) with the facts the document states about it, each with a verbatim quote. A chat completion on
+// extraction's model, wallet and routing (purpose extract: it reads a source and writes candidates as extraction does), recorded
+// as entity-from-doc-v1, target type "entity_proposal". The facts are cleaned by cleanCandidates (story calendar included); the
+// caller checks every quote word for word against the stored version and keeps nothing else. Never in recorded mode (the
+// route refuses first): there is no recording of it.
+export const ENTITY_TEXT_MAX = 100_000
+export const ENTITY_PROMPT = `You read one source document of a story world (a game's lore or script, a series' episode, a novel's chapter, a character sheet or a worldbuilding note) and propose ONE wiki page for the entity the document is mainly about: a character, a place, a group, an item, an event or anything else with its own identity. A person reviews every fact before it becomes canon. Return only JSON {"name":"...","type":"<one of the type keys given>","aliases":["..."],"summary":"one or two plain sentences, or null","facts":[...]}.
+name: the entity's name the way the document names it most often. When a list of names this project already uses is given and the document means one of them, write that name exactly. type: exactly one of the type keys given (the closest one; "other" when none fits and it is given). aliases: other names, titles or spellings the document itself uses for this same entity; never a pronoun or a description; [] when there are none.
+facts: the facts the document states about this entity that a writer must keep consistent: who or what it is, where it is and when, what it does in the plot, its relationships, rules about it, single-valued details. Skip mood, looks and trivia. One fact per statement, at most 40. Each fact: {"kind":"character|location|relationship|event|rule|claim","subject":"short entity name","predicate":"snake_case verb","object":"entity name or null","object_type":"character|location|item|faction|event|other|none, or null when object is null","value":"the answer of a single-valued detail, a number for a measurable rule, or null","statement":"one plain sentence","quote":"EXACT verbatim substring of the document that supports it","time":{"from":"D<day> HH:MM","to":"D<day> HH:MM","precision":"exact|approximate"} or omitted}.
+Every fact is about the entity: its subject or its object is the entity's name exactly as in "name" (or one of its aliases). kind is exactly one of those six words (a "located_at" fact is kind "event").
+Quotes: copy one contiguous span character-for-character, keeping the document's capitalisation and punctuation. A quote never spans two paragraphs, never skips words and never joins separate sentences. Prefer the single sentence that supports the fact.
+Single-valued details (where a wound or scar is, eye colour, age, a full name, a spouse, an employer, alive or dead, what a place is called): predicate "<detail>_is" (snake_case, e.g. "wound_location_is"), value = the answer in a few of the text's own words, object null.
+Time: only for facts that happen on a stated story day ("on Day 3", "D-3650"): "D<day> HH:MM" when the text gives a clock time (precision "exact"), day-only "D<day>" otherwise; identities, traits, rules and routines get no time. When a story calendar is given before the document, a date the text states in that calendar counts as a stated story day. The statement never repeats the time: the day and the clock go in time only.
+Do not invent facts, names or quotes. Figurative language ("my sister in all but blood") is not a literal fact.`
+// `unquoted`: the names of facts the model gave without a quote (cleaning drops them), so the caller counts them as dropped.
+export interface EntityDraft { name: string, type: string, aliases: string[], summary: string | null, facts: CandidateDraft[], unquoted: { subject: string, object: string | null }[] }
+/** The AI's page proposal for one document version. `types`: the project's entity types; `names`: the names it already uses. */
+/** `ground`: the caller's check of the draft's facts (quotes word for word, about the entity, repeats among the verified ones),
+ * run inside the call's trace so its note counts the repeats it left out. */
+export function proposeEntity<G extends { repeats: number }>(doc: { id: string, title: string, text: string, names: string[] }, types: { key: string, one: string, many?: string }[], targetId: string, ground: (draft: EntityDraft) => G) {
+  const cal = calendars().forDocument(doc.id)
+  const calendarNote = calendarPrompt(cal)
+  const typeLines = types.map(t => `${t.key}: ${t.one}`).join('\n')
+  const text = doc.text.slice(0, ENTITY_TEXT_MAX)
+  const input = `Entity types (key: label):\n${typeLines}\n\n${doc.names.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${doc.names.join('\n')}\n\n` : ''}${calendarNote ? `${calendarNote}\n\n` : ''}Document: ${doc.title}\n\n${text}`
+  const effort = liveEffort('extract') || 'low'
+  let dropped = ''
+  return traced('extract', { type: 'entity_proposal', id: targetId }, [doc.id], null, async (): Promise<{ draft: EntityDraft, grounded: G } | null> => {
+    const out = await chatJson(withLanguage(ENTITY_PROMPT, 'entity'), input, { model: modelFor('extract'), reasoningEffort: effort })
+    const r = cleanEntityDraft(out, types, cal)
+    const grounded = r ? ground(r.draft) : null
+    dropped = r ? [dropNote(r.bad), r.draft.unquoted.length && `${r.draft.unquoted.length} without a quote`, grounded?.repeats && `${grounded.repeats} repeating another fact`].filter(Boolean).join('; ') : 'no entity name'
+    return r && grounded ? { draft: r.draft, grounded } : null
+  }, res => {
+    const r = res?.draft
+    return r ? `proposed ${r.type} "${r.name}" with ${plural(r.facts.length, 'fact')}${r.aliases.length ? ` and ${r.aliases.length} alias${r.aliases.length === 1 ? '' : 'es'}` : ''}${dropped ? ` (dropped: ${dropped})` : ''}` : `no entity proposed${dropped ? ` (${dropped})` : ''}`
+  },
+  undefined, effort, { input_chars: ENTITY_PROMPT.length + LANGUAGE_RULES.entity('').length + input.length, output_tokens: 4000 }, OTHER_PROMPT_VERSIONS.entity)
+}
+const textField = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+/** The model's answer as a proposal: a name (else nothing), a type from the project's types (by key or label, else "other",
+ * else the first type), aliases (names only, no repeats, not the name itself, at most 20), the facts cleaned like extraction's. */
+export function cleanEntityDraft(out: unknown, types: { key: string, one: string, many?: string }[], cal: StoryCalendar = DAYS) {
+  const o = (out && typeof out === 'object' ? out : {}) as Record<string, unknown>
+  const name = textField(o.name, 80)
+  if (!name) return null
+  const said = textField(o.type, 40).toLowerCase()
+  const type = types.find(t => t.key === said || t.one.toLowerCase() === said || t.many?.toLowerCase() === said)?.key
+    ?? (types.some(t => t.key === 'other') ? 'other' : types[0]?.key ?? 'other')
+  const aliases: string[] = []
+  for (const a of Array.isArray(o.aliases) ? o.aliases : []) {
+    const s = textField(a, 80)
+    if (s && normName(s) !== normName(name) && !aliases.some(x => normName(x) === normName(s)) && aliases.length < 20) aliases.push(s)
+  }
+  const summary = textField(o.summary, 1000) || null
+  // A fact with no quote can't be checked: counted as dropped (by the caller, when it is about the entity), never kept.
+  const raw = Array.isArray(o.facts) ? o.facts as Record<string, unknown>[] : []
+  const quoted = (c: Record<string, unknown>) => typeof c?.quote === 'string' && !!c.quote.trim()
+  const unquoted = raw.filter(c => c && typeof c === 'object' && !quoted(c) && textField(c.subject, 200))
+    .map(c => ({ subject: textField(c.subject, 200), object: textField(c.object, 200) || null }))
+  const { kept, ...bad } = cleanCandidates(raw.filter(quoted), cal)
+  return { draft: { name, type, aliases, summary, facts: kept, unquoted } as EntityDraft, bad }
 }
 
 // Muse Image via the OpenAI-style images endpoint. The success shape is not documented yet, so both data[].b64_json and
@@ -365,8 +613,13 @@ const MAX_IMAGE_BYTES = 20_000_000
 const MAX_B64_CHARS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const MAX_API_BYTES = 4 * (MAX_B64_CHARS + 1024) + 65_536
 export function generateImages(prompt: string, n: number, target: { type: string, id: string }) {
-  const { metaBaseUrl, imageModelId } = useRuntimeConfig()
-  const bad = (why: string) => createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: `Image generation failed: ${why}. No image was saved.` })
+  const { metaBaseUrl } = useRuntimeConfig()
+  const imageModelId = modelFor('image')
+  // `why` names the provider's own output (its model, a socket error): a site admin reads it, everyone else gets the plain line.
+  const bad = (why: string) => {
+    const full = `Image generation failed: ${why}. No image was saved.`
+    return operatorError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', plain: 'Image generation failed: the AI didn’t return a usable image. No image was saved.', detail: full })
+  }
   return traced('image', target, [target.id], prompt, async () => {
     const deadline = new AbortController()
     const timer = setTimeout(() => deadline.abort(new DOMException('Image generation timed out', 'TimeoutError')), IMAGE_DEADLINE_MS)
@@ -380,7 +633,7 @@ export function generateImages(prompt: string, n: number, target: { type: string
         if (e instanceof FetchRefused) throw bad(e.message)
         throw apiFailure(timedOut() ? { name: 'TimeoutError', message: 'timeout' } : e, 'Image generation failed', 'No image was saved.')
       })
-      let json: { data?: { b64_json?: unknown, url?: unknown }[], error?: { code?: string, message?: string }, detail?: string } | null = null
+      let json: { data?: { b64_json?: unknown, url?: unknown }[], usage?: unknown, error?: { code?: string, message?: string }, detail?: string } | null = null
       try {
         json = JSON.parse(res.body.toString('utf8'))
       } catch { /* judged below */ }
@@ -388,6 +641,8 @@ export function generateImages(prompt: string, n: number, target: { type: string
         throw apiFailure({ statusCode: res.status, data: json ?? undefined, message: `HTTP ${res.status}` }, 'Image generation failed', 'No image was saved.')
       if (!json) throw bad('Muse Image did not return JSON')
       if (!Array.isArray(json.data) || !json.data.length) throw bad('Muse Image returned no images')
+      // Billed per image the provider returned (extras included); its token counts, when it gives them, are recorded too.
+      meterRequest({ units: json.data.length, unit_kind: 'images', ...providerTokens(json.usage) })
       const images = await Promise.all(json.data.slice(0, n).map(async (d) => {
         let bytes: Buffer
         if (typeof d?.b64_json === 'string') {
@@ -407,7 +662,7 @@ export function generateImages(prompt: string, n: number, target: { type: string
       clearTimeout(timer)
       deadline.abort() // stops any download still running after a sibling failed
     }
-  }, r => `${plural(r.images.length, 'image')}${r.extra > 0 ? ` (Muse Image returned ${r.extra} more than asked; not kept)` : ''}`, imageModelId)
+  }, r => `${plural(r.images.length, 'image')}${r.extra > 0 ? ` (Muse Image returned ${r.extra} more than asked; not kept)` : ''}`, imageModelId, null, { images: n })
 }
 
 // Muse Voice Transcribe (dev.meta.ai/docs/speech-to-text): POST {base}/asr/transcribe, multipart with a `request` JSON part
@@ -416,8 +671,8 @@ export function generateImages(prompt: string, n: number, target: { type: string
 // an option: NUXT_TRANSCRIBE_MODE). Timestamps are per turn; there are no word timestamps.
 // NUXT_TRANSCRIBE_API=openai talks to an OpenAI-style /audio/transcriptions stand-in instead (a test bridge, not Muse).
 export function transcribeModelInfo() {
-  const { modelMode, transcribeModelId } = useRuntimeConfig()
-  return { live: modelMode === 'meta', id: modelMode === 'meta' ? transcribeModelId : 'mock:recorded-fixtures' }
+  const { modelMode } = useRuntimeConfig()
+  return { live: modelMode === 'meta', id: modelMode === 'meta' ? modelFor('transcribe') : 'mock:recorded-fixtures' }
 }
 
 // Sample recordings with a recorded transcript (server/assets/<set>/recordings.json): the audio's sha256 picks the entry,
@@ -436,10 +691,18 @@ const recordedRecordings = () => recordings ??= (async () => {
 export interface Transcript { turns: Turn[], duration_ms: number, session_ids: string[], mode: string }
 type MuseTranscript = { sessionId?: string, transcript?: string, audioDurationMs?: number, turns?: { startMs?: number, endMs?: number, transcript?: string, speaker?: string }[] }
 
+// Voice is billed by audio seconds: the provider's own duration, else the length of the WAV we sent (flagged as an estimate).
+const meterAudio = (providerMs: number | null, sentMs: number) =>
+  meterRequest({ units: (providerMs ?? sentMs) / 1000, unit_kind: 'audio_seconds', missing: providerMs == null })
+
 async function transcribeChunk(file: Buffer, durationMs: number, keywords: string[]): Promise<{ turns: Turn[], session_id: string | null }> {
-  const { metaBaseUrl, metaApiKey, transcribeBaseUrl, transcribeApiKey, transcribeModelId, transcribeMode, transcribeApi } = useRuntimeConfig()
+  const { metaBaseUrl, metaApiKey, transcribeBaseUrl, transcribeApiKey, transcribeMode, transcribeApi } = useRuntimeConfig()
+  const transcribeModelId = modelFor('transcribe')
   const key = transcribeApiKey || metaApiKey
-  if (!key) throw createError({ statusCode: 503, statusMessage: 'MODEL_NOT_CONFIGURED', message: 'The AI provider key is not set (NUXT_META_API_KEY).' })
+  if (!key) {
+    console.error('[model] NUXT_TRANSCRIBE_API_KEY and NUXT_META_API_KEY are not set')
+    throw notConfiguredError('model')
+  }
   const base = transcribeBaseUrl || metaBaseUrl
   const form = new FormData()
   const audio = new Blob([new Uint8Array(file)], { type: 'audio/wav' })
@@ -449,9 +712,10 @@ async function transcribeChunk(file: Buffer, durationMs: number, keywords: strin
     form.append('model', transcribeModelId)
     form.append('response_format', 'verbose_json')
     if (keywords.length) form.append('prompt', keywords.join(', '))
-    const r = await $fetch<{ text?: string, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
+    const r = await $fetch<{ text?: string, duration?: number, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
       method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}` },
     }).catch((e) => { throw fail(e) })
+    meterAudio(typeof r?.duration === 'number' ? r.duration * 1000 : null, durationMs)
     const segs = r.segments?.length ? r.segments : r.text ? [{ start: 0, end: durationMs / 1000, text: r.text }] : []
     return { turns: segs.map(s => ({ start_ms: Math.round(s.start * 1000), end_ms: Math.round(s.end * 1000), text: s.text, speaker: null })), session_id: null }
   }
@@ -460,8 +724,9 @@ async function transcribeChunk(file: Buffer, durationMs: number, keywords: strin
   const r = await $fetch<MuseTranscript>(`${base}/asr/transcribe`, {
     method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
   }).catch((e) => { throw fail(e) })
+  meterAudio(typeof r?.audioDurationMs === 'number' ? r.audioDurationMs : null, durationMs)
   if (!r || typeof r !== 'object' || (r.turns !== undefined && !Array.isArray(r.turns)))
-    throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Transcription failed: Muse Voice Transcribe did not return a transcript. No transcript was saved.' })
+    throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Transcription failed: the AI didn’t return a transcript. No transcript was saved.' })
   const turns = (r.turns ?? []).filter(t => typeof t?.transcript === 'string')
     .map(t => ({ start_ms: Number(t.startMs) || 0, end_ms: Number(t.endMs) || 0, text: t.transcript!, speaker: typeof t.speaker === 'string' ? t.speaker : null }))
   // PUSH_TO_TALK (or a single utterance) can come back without turns: the whole clip is then one turn.
@@ -489,5 +754,5 @@ export function transcribeAudio(wav: Wav & { sha256: string }, target: { type: s
       if (r.session_id) sessions.push(r.session_id)
     }
     return { turns, duration_ms: wav.duration_ms, session_ids: sessions, mode: useRuntimeConfig().transcribeMode }
-  }, r => `${plural(r.turns.length, 'turn')}, ${Math.round(r.duration_ms / 1000)} s of audio`, info.id)
+  }, r => `${plural(r.turns.length, 'turn')}, ${Math.round(r.duration_ms / 1000)} s of audio`, info.id, null, { audio_seconds: wav.duration_ms / 1000 })
 }

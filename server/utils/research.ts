@@ -4,8 +4,9 @@
 // matcher), so a source reads "verified" only when its words are on the page. The result is stored as a research note.
 // Nothing here becomes canon: promoting a note makes a pending candidate a person reviews.
 import { CALCULATORS } from './calculators/index'
-import { researchProfile, sourceHref } from '../../shared/utils/research'
-import type { ResearchCalculation, ResearchClaim, ResearchSource, Verdict } from '../../shared/utils/research'
+import { researchProfile, settledText, sourceHref } from '../../shared/utils/research'
+import type { ResearchCalculation, ResearchClaim, ResearchSource, SourceTally, Verdict, VerdictSettled } from '../../shared/utils/research'
+import type { AgentTool, Effort } from './agent'
 
 export interface ResearchInput {
   projectId: string
@@ -18,22 +19,29 @@ export interface ResearchInput {
   // The project's research profile. null: read it from the project.
   profile: Record<string, string> | null
 }
+// text: the AI's own words only (the answer, or the follow-up question), in the project's language. The verdict, its settlement
+// and the source counts are structured fields the UI and agents render as their own labels: no fixed sentence is mixed in.
 export interface ResearchResult {
   kind: 'answer' | 'followup'
   text: string
   noteIds?: string[]
   followup?: { question: string, options?: string[] }
+  verdict?: Verdict
+  why?: string
+  settled?: VerdictSettled | null
+  tally?: SourceTally
 }
 
 export interface ResearchNote {
-  id: string, question: string, answer: string, verdict: Verdict, why: string, claims: ResearchClaim[], sources: ResearchSource[]
+  id: string, question: string, answer: string, verdict: Verdict, why: string, settled: VerdictSettled | null, claims: ResearchClaim[], sources: ResearchSource[]
   calculations: ResearchCalculation[], searches: string[], model_id: string, prompt_version: string, recorded: number
   conversation_id: string | null, created_by: string, created_by_name: string, created_at: string, document_id: string | null
   pin_document_id: string | null, pin_passage_id: string | null, pin_quote: string | null, pinned_by_name: string | null, pinned_at: string | null
   pin_document_title: string | null, pin_line: number | null
 }
 
-const INSTRUCTIONS = `You are the research assistant inside CanonTracker, where writers and game teams build story worlds. You answer real-world questions (science, engineering, history, crime and forensics, geography, culture, anything) so a writer can judge what is real or plausible. You never answer about the writer's own story: that is their canon, not your job.
+// The code's system prompt; a site admin may override it (systemPrompt, server/utils/model.ts).
+export const RESEARCH_INSTRUCTIONS = `You are the research assistant inside CanonTracker, where writers and game teams build story worlds. You answer real-world questions (science, engineering, history, crime and forensics, geography, culture, anything) so a writer can judge what is real or plausible. You never answer about the writer's own story: that is their canon, not your job.
 
 How to work:
 - Use web_search to find reliable sources (agencies, universities, museums, encyclopedias, peer-reviewed work, primary records). Search more than once when one source isn't enough.
@@ -127,10 +135,11 @@ async function fetchPage(url: string): Promise<Page> {
 
 /** Fetches each cited page once and checks every quote on it, verbatim under typography folding. PDFs and other non-text
  * responses are marked "not text-checked": extracting PDF text needs a heavy dependency, so they are never called verified. */
-export async function checkSources(cited: { url: string, title: string, quote: string }[]): Promise<ResearchSource[]> {
-  const urls = [...new Set(cited.map(c => c.url))]
+export async function checkSources(cited: Cited[], projectId?: string): Promise<ResearchSource[]> {
+  const urls = [...new Set(cited.filter(c => !c.document).map(c => c.url))]
   const pages = new Map(await Promise.all(urls.map(async u => [u, await fetchPage(u)] as const)))
   return cited.map((c, i) => {
+    if (c.document) return { n: i + 1, url: '', title: c.title, ...checkReferenceSource(projectId ?? pid(), c.document, c.quote) }
     const page = pages.get(c.url)!
     const base = { n: i + 1, url: c.url, title: c.title, quote: c.quote }
     if ('notText' in page) return { ...base, status: 'not_checked' as const, reason: page.notText }
@@ -140,6 +149,56 @@ export async function checkSources(cited: { url: string, title: string, quote: s
       ? { ...base, status: 'verified' as const, reason: null }
       : { ...base, status: 'unverified' as const, reason: 'The quoted sentence is not on the page.' }
   })
+}
+
+// --- The project's reference documents (c168) -----------------------------------------------------------------------------
+// Documents a person set as reference (server/utils/document-role.ts): research material the team uploaded. Not canon, not the
+// web. A research run in a project that has them is offered search_reference (their latest versions, archived ones left out)
+// and may cite a passage as {"document": "<id>", "title", "quote"}; the quote is checked word for word in that document with
+// findQuotePassage, as a web quote is checked on its page. Canon mode never reads them (no evidence = unknown).
+const REF_RESULTS = 8
+const REF_TEXT = 1500
+const referencePassages = (projectId: string) => useDb().prepare(`select d.id document_id, d.title, d.name, p.id passage_id, p.start_line, p.end_line, p.text
+  from passages p join documents d on d.id = p.document_id
+  where d.project_id = ?1 and d.role = 'reference' and d.archived_at is null
+    and d.version = (select max(version) from documents x where x.project_id = ?1 and x.filename = d.filename) order by d.rowid, p.ordinal`)
+  .all(projectId) as { document_id: string, title: string, name: string, passage_id: string, start_line: number, end_line: number, text: string }[]
+const referenceCount = (projectId: string) => (useDb().prepare(`select count(distinct filename) n from documents where project_id = ? and role = 'reference' and archived_at is null`).get(projectId) as { n: number }).n
+
+/** The research agent's look into the project's reference documents: passages holding the most of the query's words. */
+export function referenceTool(projectId: string): AgentTool {
+  return {
+    name: 'search_reference',
+    description: 'Search the project\'s reference documents (research material the writing team uploaded; not canon, not the web) for passages. Returns up to 8 passages with the document id, title, lines and text. Cite a passage you use as {"document": "<document id>", "title": "<title>", "quote": "<one exact sentence from the passage>"}.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'A few words to look for' } }, required: ['query'], additionalProperties: false },
+    run: (args: { query?: unknown }) => {
+      const words = [...new Set(String(args.query ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3))].slice(0, 12)
+      if (!words.length) throw new Error('Give query: a few words (3 letters or more) to look for in the reference documents.')
+      const hits = referencePassages(projectId).map((p, i) => ({ p, i, score: words.filter(w => p.text.toLowerCase().includes(w)).length })).filter(h => h.score)
+        .sort((a, b) => b.score - a.score || a.i - b.i).slice(0, REF_RESULTS)
+      return {
+        result: { passages: hits.map(({ p }) => ({ document: p.document_id, title: p.title, file: p.name, lines: `${p.start_line}-${p.end_line}`, text: p.text.slice(0, REF_TEXT) })),
+          ...(!hits.length && { note: 'No reference passage holds these words. Try other words, or answer from the web.' }) },
+        assumptions: [],
+      }
+    },
+  }
+}
+
+/** A cited reference passage, checked: the document must be one of this project's reference documents (by id of any version, key
+ * or file name), and the quote word for word in its latest version. */
+export function checkReferenceSource(projectId: string, ref: string, quote: string): Omit<ResearchSource, 'n' | 'url' | 'title'> {
+  const db = useDb()
+  const key = (db.prepare('select filename from documents where project_id = ? and (id = ? or filename = ? or name = ?) order by version desc limit 1').get(projectId, ref, ref, ref) as { filename: string } | undefined)?.filename
+  const latest = key ? db.prepare('select id, role from documents where project_id = ? and filename = ? order by version desc limit 1').get(projectId, key) as { id: string, role: string } : undefined
+  const base = { kind: 'reference' as const, quote, document_id: latest?.id }
+  if (!latest || latest.role !== 'reference') return { ...base, status: 'unverified', reason: 'Not one of this project\'s reference documents.' }
+  if (!quote) return { ...base, status: 'unverified', reason: 'No quote was given for this source.' }
+  const passages = db.prepare('select id, text, start_line from passages where document_id = ? order by ordinal').all(latest.id) as { id: string, text: string, start_line: number }[]
+  const hit = findQuotePassage(passages, quote)
+  return hit
+    ? { ...base, quote: hit.quote, status: 'verified', reason: null, passage_id: hit.passage.id, line: hit.passage.start_line }
+    : { ...base, status: 'unverified', reason: 'The quoted sentence is not in that reference document.' }
 }
 
 // --- Limits ---------------------------------------------------------------------------------------------------------------
@@ -164,7 +223,11 @@ export function projectResearchProfile(projectId: string) {
   return researchProfile(row?.research_profile)
 }
 
-function composeInput(i: ResearchInput, profile: Record<string, string>) {
+const REFERENCE_NOTE = (n: number) => `This project has ${n} reference document${n === 1 ? '' : 's'}: research material the writing team uploaded (not canon, not the web). `
+  + 'Use search_reference when they may hold the answer. Cite a reference passage in a claim\'s sources as {"document": "<document id from search_reference>", "title": "<its title>", "quote": "<one exact sentence from that passage>"} instead of a url; '
+  + 'it counts as a source when the quote is word for word in the passage. Say so when the web and the team\'s reference disagree.'
+
+function composeInput(i: ResearchInput, profile: Record<string, string>, references = 0) {
   const p = Object.entries(profile).filter(([, v]) => v).map(([k, v]) => `${k.replace('_', ' ')}: ${k === 'field' ? RESEARCH_FIELDS[v as keyof typeof RESEARCH_FIELDS] ?? v : v}`)
   const history = i.history.slice(-8).map(h => `- ${h.role === 'user' ? h.author || 'user' : 'assistant'} (${h.mode}): ${h.text.slice(0, 1200)}`)
   const context = i.context.map(c => `- ${c.type} "${c.label}"${c.quote ? `: "${c.quote.slice(0, 1500)}"` : ''}`)
@@ -172,17 +235,22 @@ function composeInput(i: ResearchInput, profile: Record<string, string>) {
     p.length && `Research profile of this project:\n${p.join('\n')}`,
     history.length && `Earlier in this conversation:\n${history.join('\n')}`,
     context.length && `Attached by the asker:\n${context.join('\n')}`,
+    references && REFERENCE_NOTE(references),
     `Question: ${i.question}`,
   ].filter(Boolean).join('\n\n')
 }
 
-interface Draft { verdict: Verdict, answer: string, why: string, claims: { text: string, basis: string, tool: string | null, sources: { url: string, title: string, quote: string }[] }[] }
+// A cited source: a web page (url) or one of the project's reference documents (document: its id or file name, url '').
+type Cited = { url: string, title: string, quote: string, document?: string }
+interface Draft { verdict: Verdict, answer: string, why: string, claims: { text: string, basis: string, tool: string | null, sources: Cited[] }[] }
 
 function readDraft(v: Record<string, unknown>): Draft {
   const claims = (Array.isArray(v.claims) ? v.claims : []).slice(0, 20).flatMap((c) => {
     const text = str(c?.text, 600)
     if (!text) return []
-    const sources = (Array.isArray(c.sources) ? c.sources : []).slice(0, 4).flatMap((s: Record<string, unknown>) => {
+    const sources = (Array.isArray(c.sources) ? c.sources : []).slice(0, 4).flatMap((s: Record<string, unknown>): Cited[] => {
+      const document = str(s?.document, 200)
+      if (document) return [{ url: '', document, title: str(s.title, 300), quote: str(s.quote, 1200) }]
       const url = cleanUrl(str(s?.url, 2000))
       return url ? [{ url, title: str(s.title, 300), quote: str(s.quote, 1200) }] : []
     })
@@ -197,9 +265,9 @@ function readDraft(v: Record<string, unknown>): Draft {
 // Claims as stored: sources numbered once per (url, quote); a calculator claim only counts when this run called that tool;
 // a claim with neither is model knowledge, unverified. `cited` is what still has to be checked, in source-number order.
 function numberClaims(d: Draft, calcs: ResearchCalculation[]) {
-  const cited: { url: string, title: string, quote: string }[] = []
-  const ref = (s: { url: string, title: string, quote: string }) => {
-    let k = cited.findIndex(c => c.url === s.url && c.quote === s.quote)
+  const cited: Cited[] = []
+  const ref = (s: Cited) => {
+    let k = cited.findIndex(c => c.url === s.url && (c.document ?? '') === (s.document ?? '') && c.quote === s.quote)
     if (k === -1) k = cited.push(s) - 1
     return k + 1
   }
@@ -214,30 +282,29 @@ function numberClaims(d: Draft, calcs: ResearchCalculation[]) {
 }
 
 // The verdict shown is ours, not the model's word: "established" only when every claim has a verified source or a calculation
-// this run made. Otherwise it is shown as plausible but speculative, and the why says what is missing.
-export function settleVerdict(d: { verdict: Verdict, why: string }, claims: ResearchClaim[], sources: ResearchSource[]): { verdict: Verdict, why: string } {
-  if (d.verdict !== 'established') return d
+// this run made. Otherwise it is shown as plausible but speculative, with `settled` saying what is missing (counts; the UI words
+// it). why stays the AI's own text, in the project's language: no fixed sentence is prepended to it.
+export function settleVerdict(d: { verdict: Verdict, why: string }, claims: ResearchClaim[], sources: ResearchSource[]): { verdict: Verdict, why: string, settled: VerdictSettled | null } {
+  if (d.verdict !== 'established') return { verdict: d.verdict, why: d.why, settled: null }
   const weak = claims.filter(c => c.basis !== 'calculator' && !c.sources.some(k => sources[k - 1]?.status === 'verified')).length
-  if (claims.length && !weak) return d
-  const what = claims.length ? `${weak} of ${claims.length} claim${claims.length === 1 ? '' : 's'}` : 'The answer'
-  return { verdict: 'speculative', why: `Sources not verified: ${what} ${weak === 1 || !claims.length ? 'has' : 'have'} no verified source or calculation, so it is not shown as established.${d.why ? ` ${d.why}` : ''}` }
+  if (claims.length && !weak) return { verdict: d.verdict, why: d.why, settled: null }
+  return { verdict: 'speculative', why: d.why, settled: { weak, claims: claims.length } }
 }
 
 const VERDICT_TEXT: Record<Verdict, string> = { established: 'Established', speculative: 'Plausible but speculative', contradicts: 'Contradicts known science or history', unknown: 'Unknown' }
-function summaryText(n: { verdict: Verdict, answer: string, why: string, sources: ResearchSource[], claims: ResearchClaim[] }) {
+// What a research answer returns besides the AI's text: the verdict, its settlement, the counts behind it.
+function answerResult(id: string, n: { verdict: Verdict, answer: string, why: string, settled: VerdictSettled | null, sources: ResearchSource[], claims: ResearchClaim[] }): ResearchResult {
   const count = (s: string) => n.sources.filter(x => x.status === s).length
-  const tally = [count('verified') && `${count('verified')} verified`, count('unverified') && `${count('unverified')} unverified`, count('not_checked') && `${count('not_checked')} not text-checked`].filter(Boolean)
-  const model = n.claims.filter(c => c.basis === 'model').length
-  return [`${VERDICT_TEXT[n.verdict]}${n.why ? ` — ${n.why}` : ''}`, n.answer,
-    [tally.length ? `Sources: ${tally.join(', ')}.` : 'No sources.', model ? `${model} claim${model === 1 ? '' : 's'} from model knowledge, unverified.` : ''].filter(Boolean).join(' ')].join('\n\n')
+  return { kind: 'answer', text: n.answer, noteIds: [id], verdict: n.verdict, why: n.why, settled: n.settled,
+    tally: { verified: count('verified'), unverified: count('unverified'), not_checked: count('not_checked'), model_claims: n.claims.filter(c => c.basis === 'model').length } }
 }
 
-function storeNote(id: string, i: ResearchInput, n: { question: string, verdict: Verdict, answer: string, why: string, claims: ResearchClaim[], sources: ResearchSource[], calculations: ResearchCalculation[], searches: string[] }, model: { id: string, recorded: boolean }) {
+function storeNote(id: string, i: ResearchInput, n: { question: string, verdict: Verdict, answer: string, why: string, settled: VerdictSettled | null, claims: ResearchClaim[], sources: ResearchSource[], calculations: ResearchCalculation[], searches: string[] }, model: { id: string, recorded: boolean }) {
   tx(() => {
-    useDb().prepare(`insert into research_notes (id, question, answer, verdict, why, claims, sources, calculations, searches, model_id, prompt_version,
-      recorded, conversation_id, created_by, created_at, project_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, n.question, n.answer, n.verdict, n.why, JSON.stringify(n.claims), JSON.stringify(n.sources), JSON.stringify(n.calculations),
-        JSON.stringify(n.searches), model.id, PROMPT_VERSIONS.research, model.recorded ? 1 : 0, i.conversationId || null, access().user.id, now(), i.projectId)
+    useDb().prepare(`insert into research_notes (id, question, answer, verdict, why, settled, claims, sources, calculations, searches, model_id, prompt_version,
+      recorded, conversation_id, created_by, created_at, project_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, n.question, n.answer, n.verdict, n.why, n.settled ? JSON.stringify(n.settled) : null, JSON.stringify(n.claims), JSON.stringify(n.sources), JSON.stringify(n.calculations),
+        JSON.stringify(n.searches), model.id, model.recorded ? PROMPT_VERSIONS.research : promptVersion('research'), model.recorded ? 1 : 0, i.conversationId || null, access().user.id, now(), i.projectId)
     audit('research.created', 'research_note', id, {
       question: n.question, verdict: n.verdict, conversation_id: i.conversationId || null, model_id: model.id, recorded: model.recorded,
       sources: { verified: n.sources.filter(s => s.status === 'verified').length, total: n.sources.length }, calculations: n.calculations.map(c => c.name),
@@ -274,24 +341,29 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
   if (modelInfo().mode === 'mock') {
     const fixtures = (await useStorage('assets:server').getItem<Recorded[]>('research:recorded.json')) ?? []
     const rec = fixtures.find(f => normQ(f.question) === normQ(question))
-    if (!rec) return { kind: 'answer', text: 'Research runs on the live AI model, which isn’t switched on here, so nothing was looked up. Canon questions still work.' }
-    recordStep({ purpose: 'research', target, modelId: 'mock:recorded-fixtures', projectId: input.projectId, step: 0, tool: null, input: composeInput({ ...input, question }, profile),
+    if (!rec) return { kind: 'answer', text: 'Research needs the live AI, which isn’t available here, so nothing was looked up. Canon questions still work.' }
+    recordStep({ purpose: 'research', target, modelId: 'mock:recorded-fixtures', projectId: input.projectId, step: 0, tool: null, input: composeInput({ ...input, question }, profile, referenceCount(input.projectId)),
       status: 'ok', latency: 0, summary: `research answer (${rec.kind})`, error: null, tokens: null })
     if (rec.kind === 'followup') return { kind: 'followup', text: rec.followup!.question, followup: rec.followup }
     const calculations = (rec.calculations ?? []).map(c => runCalculator(c.name, c.args))
     const draft = readDraft(rec.draft ?? {})
     const { claims, cited } = numberClaims(draft, calculations)
-    const sources = cited.map((c, k) => ({ n: k + 1, ...c, ...(rec.sources?.[k] ?? { status: 'unverified' as const, reason: 'Not checked.' }) }))
+    // A web source replays its recorded check (no network); a reference passage is checked for real (it is in this project).
+    const sources = cited.map((c, k) => (c.document
+      ? { n: k + 1, url: '', title: c.title, ...checkReferenceSource(input.projectId, c.document, c.quote) }
+      : { n: k + 1, url: c.url, title: c.title, quote: c.quote, ...(rec.sources?.[k] ?? { status: 'unverified' as const, reason: 'Not checked.' }) }))
     const note = { question: title, ...draft, ...settleVerdict(draft, claims, sources), claims, sources, calculations, searches: rec.searches ?? [] }
     storeNote(id, input, note, { id: 'mock:recorded-fixtures', recorded: true })
-    return { kind: 'answer', text: summaryText(note), noteIds: [id] }
+    return answerResult(id, note)
   }
 
-  const run = await runAgent({ purpose: 'research', target, projectId: input.projectId, instructions: INSTRUCTIONS,
-    input: composeInput({ ...input, question }, profile), tools: CALCULATORS, webSearch: true, effort: 'high' })
+  // The project's reference documents, when it has any: one more tool and a note on how to cite them (the system prompt is unchanged).
+  const references = referenceCount(input.projectId)
+  const run = await runAgent({ purpose: 'research', target, projectId: input.projectId, instructions: withLanguage(systemPrompt('research', RESEARCH_INSTRUCTIONS), 'research', input.projectId),
+    input: composeInput({ ...input, question }, profile, references), tools: references ? [...CALCULATORS, referenceTool(input.projectId)] : CALCULATORS, webSearch: true, effort: effortFor('research') as Effort })
   const out = parseFinal(run.text)
   if (!out) {
-    recordStep({ purpose: 'research', target, modelId: modelInfo().id, projectId: input.projectId, step: run.steps, tool: null, input: null, status: 'failed', latency: 0,
+    recordStep({ purpose: 'research', target, modelId: modelInfo('research').id, projectId: input.projectId, step: run.steps, tool: null, input: null, status: 'failed', latency: 0,
       summary: null, error: 'The final message was not the JSON answer.', tokens: null })
     throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Research failed: the model did not return its answer in the expected form. Nothing was stored.' })
   }
@@ -301,7 +373,8 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     return { kind: 'followup', text: q, followup: { question: q, ...(options.length && { options }) } }
   }
   const draft = readDraft(out)
-  const calculations: ResearchCalculation[] = run.toolCalls
+  // Calculations are the calculators' calls only; a reference search is in the trace, and what it found is cited as a source.
+  const calculations: ResearchCalculation[] = run.toolCalls.filter(c => CALCULATORS.some(t => t.name === c.name))
   const { claims, cited } = numberClaims(draft, calculations)
   // Fallback when the JSON names no source at all: the pages the model cited along the way (annotations or URLs in its text)
   // are listed, unattached to any claim; with no quote they read "not verified".
@@ -310,10 +383,10 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
       const url = cleanUrl(c.url)
       if (url && !cited.some(x => x.url === url) && cited.length < 8) cited.push({ url, title: c.title, quote: '' })
     }
-  const sources = await checkSources(cited)
+  const sources = await checkSources(cited, input.projectId)
   const note = { question: title, answer: draft.answer, ...settleVerdict(draft, claims, sources), claims, sources, calculations, searches: run.searches }
-  storeNote(id, input, note, { id: modelInfo().id, recorded: false })
-  return { kind: 'answer', text: summaryText(note), noteIds: [id] }
+  storeNote(id, input, note, { id: modelInfo('research').id, recorded: false })
+  return answerResult(id, note)
 }
 
 // --- Reading notes -------------------------------------------------------------------------------------------------------
@@ -324,7 +397,7 @@ export function listResearchNotes(where = '1 = 1', ...params: (string | number)[
     left join documents d on d.id = r.pin_document_id left join passages p on p.id = r.pin_passage_id
     where r.project_id = ? and (${where}) order by r.rowid desc`).all(pid(), ...params) as Record<string, unknown>[]
   return rows.map(r => ({
-    ...r, claims: JSON.parse(r.claims as string), sources: JSON.parse(r.sources as string), calculations: JSON.parse(r.calculations as string),
+    ...r, settled: r.settled ? JSON.parse(r.settled as string) : null, claims: JSON.parse(r.claims as string), sources: JSON.parse(r.sources as string), calculations: JSON.parse(r.calculations as string),
     searches: JSON.parse(r.searches as string),
   })) as ResearchNote[]
 }
@@ -338,14 +411,15 @@ export function getResearchNote(id: string) {
 // The read-only document a promoted note's facts cite: the note as written, made once, in the Library's "Research" folder.
 // Its text never changes (a note is never edited), so the citation stays verbatim.
 export function researchDocumentText(n: ResearchNote) {
-  const label = (s: ResearchSource) => s.status === 'verified' ? 'quote verified on the page' : s.status === 'not_checked' ? 'not text-checked' : 'quote not verified'
+  const label = (s: ResearchSource) => s.status === 'verified' ? (s.kind === 'reference' ? 'quote verified in the document' : 'quote verified on the page') : s.status === 'not_checked' ? 'not text-checked' : 'quote not verified'
   const basis = (c: ResearchClaim) => c.basis === 'calculator' ? ` (calculated: ${c.tool})` : c.basis === 'model' ? ' (model knowledge, unverified)' : c.sources.length ? ` [${c.sources.join(', ')}]` : ''
   return [
     `# Research: ${n.question}`, '',
-    `Verdict: ${VERDICT_TEXT[n.verdict]}.${n.why ? ` ${n.why}` : ''}`, '',
+    `Verdict: ${VERDICT_TEXT[n.verdict]}.${n.settled ? ` ${settledText(n.settled)}` : ''}`, '',
+    ...(n.why ? [n.why, ''] : []),
     n.answer, '',
     ...(n.claims.length ? ['## Claims', '', ...n.claims.flatMap(c => [`${c.text}${basis(c)}`, ''])] : []),
-    ...(n.sources.length ? ['## Sources', '', ...n.sources.flatMap(s => [`[${s.n}] ${s.title || s.url} — ${s.url} (${label(s)})`, '', ...(s.quote ? [`"${s.quote}"`, ''] : [])])] : []),
+    ...(n.sources.length ? ['## Sources', '', ...n.sources.flatMap(s => [`[${s.n}] ${s.title || s.url} — ${s.kind === 'reference' ? 'the project\'s reference document' : s.url} (${label(s)})`, '', ...(s.quote ? [`"${s.quote}"`, ''] : [])])] : []),
     ...(n.calculations.length ? ['## Calculations', '', ...n.calculations.filter(c => !c.error).flatMap(c => [`${c.name}(${JSON.stringify(c.args, null, 1).replace(/\n\s*/g, ' ')}) = ${JSON.stringify(c.result, null, 1).replace(/\n\s*/g, ' ')}`, ''])] : []),
     `Research note ${n.id}, ${n.created_at.slice(0, 10)}. Outside research, not canon until a person accepts a fact citing it.`,
     '',

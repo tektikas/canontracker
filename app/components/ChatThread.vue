@@ -12,9 +12,11 @@ const chat = useChat()
 const page = useChatPage()
 const me = useMe()
 const meId = computed(() => me.value?.user?.id)
+// "How was this made?" opens Agent activity, which is for site admins only: nobody else gets the link.
+const siteAdmin = computed(() => !!me.value?.user?.site_admin)
 
 interface Message {
-  id: string, role: 'user' | 'assistant', mode: ChatMode, text: string, created_at: string, reply_to: string | null, pending: boolean
+  id: string, role: 'user' | 'assistant', mode: ChatMode, text: string, created_at: string, reply_to: string | null, pending: boolean, timeline_id?: string | null
   author: { id: string, name: string }, context: ChatChip[], parts: Record<string, any>[]
 }
 interface Thread { conversation: { id: string, title: string, mode: ChatMode, updated_at: string, created_by_name: string, created_at: string }, messages: Message[] }
@@ -59,6 +61,10 @@ onBeforeUnmount(() => clearInterval(poll))
 
 // Composer. Chips: a quoted selection (Research this) and what the current page is about; each can be removed.
 const text = ref('')
+// Canon mode on one timeline (server/utils/timelines.ts): '' = none chosen (a where-question the timelines answer differently
+// then comes back per timeline). The picker shows only in a project with branches.
+useTimelines()
+const askTimeline = ref('')
 const sending = ref(false)
 const outgoing = ref<{ text: string, mode: ChatMode, context: ChatChip[], check: boolean } | null>(null)
 const removed = ref<string[]>([])
@@ -99,7 +105,8 @@ async function send(t = text.value, check = false) {
   if (!t || sending.value) return
   const mode = chat.value.mode
   const context = chips.value
-  const body = { text: t, mode, context: context.map(({ type, id, quote }) => ({ type, id, quote })), ...(check && { action: 'continuity' }) }
+  const body = { text: t, mode, context: context.map(({ type, id, quote }) => ({ type, id, quote })), ...(check && { action: 'continuity' }),
+    ...(mode === 'canon' && askTimeline.value && { timeline: askTimeline.value }) }
   sending.value = true
   error.value = ''
   text.value = ''
@@ -147,6 +154,9 @@ function scrollEnd() {
 }
 
 const messages = computed(() => data.value?.messages ?? [])
+// An answer refused for the studio's AI balance (OUT_OF_CREDIT…): the wallet is read again, so its notice and the meter update.
+const walletCodes = computed(() => messages.value.flatMap(m => m.parts.map(p => p.model_error_code ?? p.code)).filter(Boolean).length)
+watch(walletCodes, () => { for (const m of messages.value.slice(-2)) for (const p of m.parts) noteWalletError(p.model_error_code ?? p.code) })
 const continued = computed(() => new Set(messages.value.map(m => m.reply_to)))
 // Only the latest answer shows its sources open on the page; earlier ones fold so the conversation stays readable.
 const lastAnswer = computed(() => messages.value.findLast(m => m.role === 'assistant')?.id)
@@ -165,6 +175,8 @@ const MODES = [
 ]
 const modeHint = computed(() => MODES.find(m => m.value === chat.value.mode)!.hint)
 const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type === 'conflict' ? 'conflicts' : c.quote ? 'quote' : 'file')
+// A research answer's verdict (a field; the AI's text has no verdict words in it).
+const verdictOf = (v: string) => VERDICTS[v as keyof typeof VERDICTS]
 </script>
 
 <template>
@@ -181,6 +193,7 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
             <b>{{ m.author.id === meId ? 'You' : m.author.name }}</b>
             <span class="faint" :title="dateTime(m.created_at)">{{ timeAgo(m.created_at) }}</span>
             <span v-if="m.mode === 'research'" class="mode-tag research"><UiIcon name="research" :size="12" />Research</span>
+            <TimelineChip v-if="m.timeline_id" :id="m.timeline_id" />
           </div>
           <p class="bubble">{{ m.text }}</p>
           <ul v-if="m.context.length" class="chips sent" aria-label="Attached">
@@ -199,9 +212,23 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
                 <UiBadge :tone="statusOf(p).tone" dot>{{ statusOf(p).label }}</UiBadge>
               </div>
               <p v-if="p.asked_as" class="small muted asked">Asked as “{{ p.asked_as }}”</p>
+              <p v-if="p.timeline_name" class="small muted asked">Read from what {{ p.timeline_name }} sees</p>
               <p v-if="p.answer" class="answer-text">{{ p.answer }}</p>
               <p v-if="p.model_error" class="notice bad" role="alert">{{ p.model_error }} The related facts below were found by keyword match, not by the AI.</p>
               <p v-else-if="!p.answer" class="verdict-text">{{ statusOf(p).text }}</p>
+              <!-- A where-question in a project with branches whose timelines place someone differently: one answer per timeline
+                   (server/utils/qa.ts askCanon), main first; the answer above is the main timeline's. -->
+              <div v-if="p.by_timeline?.length" class="by-tl" data-test="by-timeline">
+                <p class="small muted">The timelines differ here:</p>
+                <div v-for="b in p.by_timeline" :key="b.timeline_id" class="tl-answer">
+                  <span class="tl-name small"><UiIcon :name="b.timeline_id === 'main' ? 'outline' : 'branch'" :size="12" />{{ b.timeline_name }}</span>
+                  <p class="small">{{ b.answer ?? statusOf(b).text }}</p>
+                  <details v-if="b.cited.length" class="cited">
+                    <summary class="small">Sources <span class="faint">{{ b.cited.length }}</span></summary>
+                    <div v-for="f in b.cited" :key="f.id" class="cited-fact"><FactSummary :fact="f" sources /></div>
+                  </details>
+                </div>
+              </div>
               <details v-if="p.cited.length" class="cited" :open="!contained && m.id === lastAnswer">
                 <summary class="small">{{ p.status === 'supported' ? 'Sources' : 'Related accepted facts' }} <span class="faint">{{ p.cited.length }}</span></summary>
                 <div v-for="f in p.cited" :key="f.id" class="cited-fact">
@@ -209,19 +236,25 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
                   <FactSummary :fact="f" sources />
                 </div>
               </details>
-              <span class="small faint model">AI · <NuxtLink :to="`/agents/runs?run=${p.trace_id}`">How was this made?</NuxtLink></span>
+              <span class="small faint model">AI<template v-if="siteAdmin"> · <NuxtLink :to="`/agents/runs?run=${p.trace_id}`">How was this made?</NuxtLink></template></span>
             </div>
 
             <div v-else-if="p.type === 'research'" class="from research">
-              <div class="from-head"><span class="from-label"><UiIcon name="research" :size="14" />From research — outside sources, not canon</span></div>
+              <div class="from-head">
+                <span class="from-label"><UiIcon name="research" :size="14" />From research — outside sources, not canon</span>
+                <UiBadge v-if="p.verdict" :tone="verdictOf(p.verdict).tone">{{ verdictOf(p.verdict).label }}</UiBadge>
+              </div>
               <p class="answer-text">{{ p.text }}</p>
+              <p v-if="p.settled" class="small muted">Not shown as established: {{ settledText(p.settled) }}</p>
+              <p v-if="p.why" class="small muted"><b>{{ p.settled ? 'The AI’s reason for “established”' : `Why ${verdictOf(p.verdict).label.toLowerCase()}` }}:</b> {{ p.why }}</p>
+              <p v-if="p.tally" class="small faint">{{ tallyText(p.tally) }}</p>
               <NuxtLink v-for="id in p.note_ids" :key="id" :to="`/research/${id}`" class="small note-link">Open the research note: sources, calculations, promote</NuxtLink>
-              <NuxtLink v-for="id in p.note_ids" :key="`run-${id}`" :to="`/agents/runs?run=${id}`" class="small faint">How was this made?</NuxtLink>
+              <template v-if="siteAdmin"><NuxtLink v-for="id in p.note_ids" :key="`run-${id}`" :to="`/agents/runs?run=${id}`" class="small faint">How was this made?</NuxtLink></template>
             </div>
 
             <div v-else-if="p.type === 'continuity'" class="from canon continuity">
               <ContinuityReport v-if="p.report" :report="p.report" :compact="contained" />
-              <p v-else class="small muted">{{ p.summary }}</p>
+              <p v-else class="small muted">{{ p.summary ?? (p.counts ? continuityCountsText(p.counts) : '') }}</p>
             </div>
 
             <div v-else-if="p.type === 'followup'" class="from followup" :class="m.mode">
@@ -258,6 +291,7 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
           </button>
         </div>
         <span class="small faint mode-hint">{{ modeHint }}</span>
+        <TimelineFilter v-if="chat.mode === 'canon'" v-model="askTimeline" />
         <button
           v-if="chat.mode === 'canon'" type="button" class="quick" :disabled="!canCheck || sending"
           :title="canCheck ? 'Check the quoted words (or what you typed) against accepted canon: contradictions, with sources and suggested fixes' : 'Select words in a document, or type or paste a passage, to check it against canon'"
@@ -298,9 +332,9 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
 .msg.user.mine { justify-items: end; }
 .who { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .avatar { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--sunken); color: var(--muted); font-size: 10px; font-weight: 700; }
-.mine .avatar { background: var(--accent-soft); color: var(--accent); }
-.bubble { margin: 0; max-width: min(85%, 60ch); overflow-wrap: anywhere; white-space: pre-wrap; padding: var(--s-2) var(--s-3); border-radius: var(--r-lg); background: var(--raised); border: 1px solid var(--line); }
-.mine .bubble { background: var(--accent-soft); border-color: var(--line-strong); }
+.mine .avatar { background: var(--accent-soft); color: var(--accent-strong); }
+.bubble { margin: 0; max-width: min(85%, 60ch); overflow-wrap: anywhere; white-space: pre-wrap; padding: var(--s-2) var(--s-3); border-radius: var(--r-lg); background: var(--raised); border: 1px solid var(--line); line-height: 1.5; }
+.mine .bubble { background: var(--accent-soft); border-color: var(--action-edge); }
 .mode-tag { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-xs); font-weight: 600; }
 .mode-tag.research { color: var(--research); }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -310,26 +344,28 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
 .chip-x { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--faint); cursor: pointer; }
 .chip-x:hover { color: var(--ink); background: var(--line); }
 .answer { max-width: 80ch; }
-.from { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--r-lg); background: var(--raised); min-width: 0; }
+/* An answer is a margin note on the story: a 3px rule down the left edge (marigold = canon, plum = outside sources, dashed pencil = unknown), as on the landing. */
+.from { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-left: 3px solid var(--action-edge); border-radius: var(--r-md); background: var(--raised); min-width: 0; }
 .from-head { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; justify-content: space-between; }
-.from-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
-.from.canon { border-left-color: var(--accent); }
+.from-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 700; }
+.from.canon { border-left-color: var(--action-edge); }
 .from.canon .from-label { color: var(--accent); }
-.from.canon.neutral { border-left-style: dashed; background: var(--sunken); }
+.from.canon.neutral { border-left-color: var(--pencil); border-left-style: dashed; background: var(--sunken); }
+.from.canon.warn { border-left-color: var(--warn); }
 .from.research { border-left-color: var(--research); background: var(--research-soft); }
 .from.research .from-label { color: var(--research); }
-.from.followup { border-left-color: var(--accent); border-left-style: dotted; }
+.from.followup { border-left-color: var(--action-edge); border-left-style: dotted; }
 .from.followup.research { border-left-color: var(--research); }
 .from.followup .from-label { color: var(--muted); }
-.answer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .asked, .verdict-text { margin: 0; }
 .model { overflow-wrap: anywhere; }
-.cited summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+.cited summary { cursor: pointer; font-weight: 600; color: var(--muted); min-height: 28px; }
 .cited { display: grid; gap: var(--s-2); }
 .cited-fact { display: grid; gap: 6px; padding: var(--s-3); margin-top: var(--s-2); border-radius: var(--r-md); background: var(--sunken); }
 .options { display: flex; flex-wrap: wrap; gap: 6px; }
-.option { font: inherit; font-size: var(--text-sm); font-weight: 500; min-height: 34px; padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--raised); color: var(--ink); cursor: pointer; }
-.option:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.option { font: inherit; font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 500; min-height: 34px; padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--raised); color: var(--ink); cursor: pointer; }
+.option:hover:not(:disabled) { border-color: var(--action-edge); background: var(--accent-soft); }
 .thinking { display: flex; align-items: center; gap: var(--s-2); margin: 0; }
 .composer { display: grid; gap: var(--s-2); padding: var(--s-3) 0; background: var(--canvas); border-top: 1px solid var(--line); }
 .chat-thread:not(.contained) .composer { position: sticky; bottom: var(--bottom-nav-h, 0px); z-index: 5; }
@@ -338,11 +374,11 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
 .composer-top { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; }
 .modes { display: inline-flex; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--sunken); }
 .mode { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
-.mode[aria-checked="true"].canon { background: var(--raised); color: var(--accent); box-shadow: 0 0 0 1px var(--line); }
-.mode[aria-checked="true"].research { background: var(--raised); color: var(--research); box-shadow: 0 0 0 1px var(--line); }
+.mode[aria-checked="true"].canon { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), inset 0 -3px 0 var(--accent); }
+.mode[aria-checked="true"].research { background: var(--raised); color: var(--research); box-shadow: 0 0 0 1px var(--line), inset 0 -3px 0 var(--research); }
 .mode-hint { flex: 1 1 200px; min-width: 0; }
 .quick { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--raised); color: var(--ink); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; }
-.quick:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.quick:hover:not(:disabled) { border-color: var(--action-edge); background: var(--accent-soft); }
 .quick:disabled { opacity: 0.55; cursor: default; }
 .contained .quick { margin-left: auto; }
 .contained .mode-hint { display: none; }
@@ -353,4 +389,9 @@ const chipIcon = (c: ChatChip) => (c.type === 'entity' ? 'entities' : c.type ===
   .mode-hint { display: none; }
   .bubble { max-width: 92%; }
 }
+.by-tl { display: grid; gap: var(--s-2); margin: var(--s-2) 0; }
+.by-tl > p { margin: 0; }
+.tl-answer { border-left: 2px solid var(--accent); padding-left: var(--s-3); display: grid; gap: 2px; }
+.tl-answer p { margin: 0; }
+.tl-name { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--accent); }
 </style>

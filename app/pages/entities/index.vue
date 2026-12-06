@@ -79,8 +79,9 @@ async function create() {
 
 <template>
   <UiPageHeader title="Entities" description="A page for every character, place, item and faction. Names in accepted canon get a page automatically; add your own for anything canon doesn’t cover yet.">
-    <template v-if="editable && !creating && list.length" #actions>
-      <UiButton variant="primary" icon="plus" @click="creating = true">New entity</UiButton>
+    <template v-if="editable" #actions>
+      <UiButton v-if="me?.current" :to="`/settings/projects/${me.current.project.id}#entity-types`" icon="settings">Entity types</UiButton>
+      <UiButton v-if="editable && !creating && list.length" variant="primary" icon="plus" @click="creating = true">New entity</UiButton>
     </template>
   </UiPageHeader>
 
@@ -124,17 +125,16 @@ async function create() {
       </label>
       <div class="filter-row">
         <div v-if="searched.length" class="filters" role="group" aria-label="Filter by type">
-          <button type="button" class="f" :aria-pressed="!kind" @click="kind = ''">All <span>{{ searched.length }}</span></button>
+          <button type="button" class="choice" :aria-pressed="!kind" @click="kind = ''">All <span class="count">{{ searched.length }}</span></button>
           <template v-for="t in kinds" :key="t.key">
-            <button v-if="count(t.key) || kind === t.key" type="button" class="f" :aria-pressed="kind === t.key" @click="kind = kind === t.key ? '' : t.key">
-              <UiIcon :name="t.icon as IconName" :size="14" />{{ t.many }} <span>{{ count(t.key) }}</span>
+            <button v-if="count(t.key) || kind === t.key" type="button" class="choice" :aria-pressed="kind === t.key" @click="kind = kind === t.key ? '' : t.key">
+              <UiIcon :name="t.icon as IconName" :size="14" />{{ t.many }} <span class="count">{{ count(t.key) }}</span>
             </button>
           </template>
         </div>
         <label class="small sort">Sort
           <select v-model="sort" aria-label="Sort entities"><option value="facts">Most canon facts</option><option value="name">Name</option></select>
         </label>
-        <NuxtLink v-if="editable" :to="`/settings/projects/${me?.current?.project.id}#entity-types`" class="small manage"><UiIcon name="settings" :size="14" />Edit types</NuxtLink>
       </div>
     </div>
 
@@ -197,31 +197,26 @@ async function create() {
 .filters { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
 .sort { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); }
 .sort select { width: auto; min-height: 34px; }
-.manage { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
-.manage:hover { color: var(--accent); }
-.f { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--text-sm); color: var(--muted); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 12px; min-height: 34px; cursor: pointer; }
-.f span { color: var(--faint); }
 @media (max-width: 720px) {
   .filter-row { display: grid; justify-content: stretch; }
   .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)); padding: 0 var(--s-4); }
-  .f { flex: none; min-height: 44px; }
+  .choice { flex: none; }
 }
-.f:hover { color: var(--ink); }
-.f[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.f[aria-pressed=true] span { color: inherit; opacity: .8; }
 .none { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: baseline; }
-.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: currentColor; }
 .group { margin-bottom: var(--s-6); }
 .group h2 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-3); font-size: var(--text-md); }
+.group h2 { padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
 .group h2 svg { color: var(--tone, var(--muted)); }
 .group h2 .faint { font-weight: 500; font-size: var(--text-sm); }
 .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-3); }
-.card-link { display: flex; gap: var(--s-3); align-items: flex-start; height: 100%; padding: var(--s-3) var(--s-4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); color: var(--ink); text-decoration: none; transition: border-color var(--dur-1) var(--ease); }
+.card-link { display: flex; gap: var(--s-3); align-items: flex-start; height: 100%; padding: var(--s-3) var(--s-4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-panel); color: var(--ink); text-decoration: none; transition: border-color var(--dur-1) var(--ease); }
 .card-link:hover { border-color: var(--line-strong); color: var(--ink); }
-.card-link:hover .name { color: var(--accent); }
-.card-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-link:hover .name { text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.card-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .body { display: grid; gap: 2px; min-width: 0; }
-.name { font-weight: 600; overflow-wrap: anywhere; }
+.name { font: 600 var(--text-md)/1.3 var(--font-heading); overflow-wrap: anywhere; }
 .sum { font-size: var(--text-sm); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .meta { display: flex; flex-wrap: wrap; gap: 2px var(--s-3); font-size: var(--text-xs); color: var(--faint); margin-top: 2px; }
 .sum.fact { font-family: var(--font-story); }

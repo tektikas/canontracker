@@ -37,6 +37,8 @@ const RULE: Record<string, string> = {
   TRAVEL_TIME_TOO_SHORT: 'Too little travel time', RELATIONSHIP_AFTER_END: 'Relationship after it ended', ACTS_AFTER_DEATH: 'Acts after death',
   ATTRIBUTE_MISMATCH: 'Same detail, two answers',
 }
+// Story times in rule rationales, in the calendar of the recording's timeline (its own, else the project's).
+const calendar = useStoryCalendar(() => docs.value.find((d: Record<string, any>) => d.id === data.value?.recording?.id)?.timeline_id)
 </script>
 
 <template>
@@ -112,7 +114,7 @@ const RULE: Record<string, string> = {
                   <UiIcon name="conflicts" :size="16" />
                   <span>
                     <b>{{ x.with === 'canon' ? 'Contradicts canon' : 'Conflicts with another line in this take' }}: {{ RULE[x.rule] ?? x.rule }}</b> <UiBadge :tone="x.severity === 'hard' ? 'bad' : 'warn'">{{ x.severity }}</UiBadge><br>
-                    {{ x.rationale }}
+                    {{ calendar.label(x.rationale) }}
                     <span v-if="x.with === 'canon'" class="small muted">Said here: “{{ f.statement }}” · Canon: <NuxtLink :to="`/canon#${x.against.id}`">{{ x.against.statement }}</NuxtLink></span>
                     <span v-else class="small muted">Said here: “{{ f.statement }}” · Also said <ClipButton v-if="x.against.line" :doc-id="data.recording.id" :start="x.against.line.start_ms" :end="x.against.line.end_ms" :label="`at ${clockMs(x.against.line.start_ms ?? 0)}`" />: <NuxtLink :to="`/review?fact=${x.against.id}`">{{ x.against.statement }}</NuxtLink></span>
                   </span>
@@ -140,6 +142,7 @@ const RULE: Record<string, string> = {
 .rows { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: var(--s-2); }
 .row-item { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2) var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); }
 .row-item.flagged { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
+.row-item.flagged .ins { background: var(--bad-soft); text-decoration: underline wavy color-mix(in srgb, var(--bad) 70%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; }
 .row-item.take-flag { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }
 .cell { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .cell-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); min-height: 24px; }
@@ -147,8 +150,7 @@ const RULE: Record<string, string> = {
 .line.none { font-family: var(--font-ui); color: var(--faint); font-style: italic; }
 .missing .script .line, .outside .script .line { color: var(--muted); }
 .del { text-decoration: line-through; text-decoration-color: var(--bad); color: var(--muted); }
-.ins { background: color-mix(in srgb, var(--warn) 22%, transparent); border-radius: 2px; }
-.added .ins { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ins { background: var(--highlight); color: var(--ink); border-radius: 2px; }
 .facts { grid-column: 1 / -1; list-style: none; margin: 0; padding: var(--s-2) 0 0; border-top: 1px solid var(--line); display: grid; gap: var(--s-2); }
 .facts li { display: grid; gap: 4px; }
 .flag { display: flex; gap: var(--s-2); margin: 0; color: var(--ink); }

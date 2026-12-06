@@ -29,9 +29,13 @@ export default defineEventHandler(async (event) => {
   // background=1 (the web uploader): store each version and answer at once; extraction runs after (server/utils/extractions.ts).
   const background = field('background') === '1'
   // A whole book in one file is split into one document per chapter (shared/utils/manuscript.ts, importManuscript) unless
-  // keep_whole=1 ("Keep as one document" in the uploader; MCP sb_document import sends it unless asked to split).
+  // keep_whole=1 ("Keep as one document" in the uploader; MCP ct_document import sends it unless asked to split).
   // Only prose files split: a screenplay, dialogue or data file stays one document.
   const keepWhole = field('keep_whole') === '1' || !!target
+  // role: canon (default) or reference for new documents (server/utils/document-role.ts); a new version keeps its document's role.
+  // An agent's call (MCP ct_document import) asking for a role an existing document doesn't have is refused per file (409
+  // ROLE_CHANGE_ON_WEB); the web uploader's batch choice applies to new documents only.
+  const roleOpts = { role: cleanRole(field('role')), strictRole: !!event.context.mcpAccess }
   if (!parts.length) throw createError({ statusCode: 400, statusMessage: 'NO_FILES', message: 'Attach at least one file.' })
   const results = []
   // One bad file never undoes the others.
@@ -52,14 +56,15 @@ export default defineEventHandler(async (event) => {
       if (docx && p.type && ![DOCX_MIME, 'application/octet-stream', 'application/zip'].includes(p.type)) throw createError({ statusCode: 415, statusMessage: 'UNSUPPORTED_FILE', message: 'This is not a Word document (.docx).' })
       const { text, comments } = docx ? docxToText(p.data) : { text: p.data.toString('utf8'), comments: [] }
       const book = keepWhole || !/\.(md|markdown|txt|docx)$/i.test(filename) ? null : splitManuscript(text, filename)
-      if (book?.parts.length) results.push(await importManuscript(filename, book, folderId, comments))
+      if (book?.parts.length) results.push(await importManuscript(filename, book, folderId, comments, roleOpts))
       else {
-        const r = await importDocument(target?.name ?? filename, text, undefined, folderId, undefined, docx ? { original: p.data, comments } : undefined, undefined, background)
+        const r = await importDocument(target?.name ?? filename, text, undefined, folderId, undefined, docx ? { original: p.data, comments } : undefined, undefined, background, undefined, roleOpts)
         results.push(target ? { ...r, filename, as: target.name } : r)
       }
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode
-      results.push({ filename, status: 'error', error: (e as Error).message, ...(code && { code }) })
+      const reason = (e as { statusMessage?: string }).statusMessage
+      results.push({ filename, status: 'error', error: (e as Error).message, ...(code && { code }), ...(reason && code && { reason }) })
     }
   }
   return { results }

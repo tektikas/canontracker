@@ -1,7 +1,12 @@
 <script setup lang="ts">
 // Viewers read only; the server refuses their writes too (server/middleware/access.ts).
 const editor = computed(() => canEdit(useMe().value))
-const { data: conflicts, refresh } = await useFetch('/api/conflicts')
+// Timeline filter (server/utils/timelines.ts): only pairs that timeline can see. Shown once the project has a branch.
+const route = useRoute()
+const tlF = ref(typeof route.query.timeline === 'string' ? route.query.timeline : '')
+await useTimelines()
+const { branched } = useTimelineNames()
+const { data: conflicts, refresh } = await useFetch('/api/conflicts', { query: computed(() => ({ timeline: tlF.value || undefined })) })
 const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
 const fill = useFillAction()
 const scanning = ref(false)
@@ -17,8 +22,8 @@ const DECISIONS = [
   { value: 'false_positive', label: 'False alarm', cls: 'good' },
   { value: 'uncertain', label: 'Uncertain', cls: '' },
 ]
-const STATUS_TONE: Record<string, string> = { open: 'warn', confirmed: 'bad', false_positive: 'good', uncertain: 'neutral', resolved_by_merge: 'good' }
-const STATUS_LABEL: Record<string, string> = { open: 'Open', confirmed: 'Confirmed conflict', false_positive: 'False alarm', uncertain: 'Uncertain', resolved_by_merge: 'Resolved by merge' }
+const STATUS_TONE: Record<string, string> = { open: 'warn', confirmed: 'bad', false_positive: 'good', uncertain: 'neutral', resolved_by_merge: 'good', resolved_by_timeline: 'good' }
+const STATUS_LABEL: Record<string, string> = { open: 'Open', confirmed: 'Confirmed conflict', false_positive: 'False alarm', uncertain: 'Uncertain', resolved_by_merge: 'Resolved by merge', resolved_by_timeline: 'Resolved by timeline' }
 const SEV_LABEL = { hard: 'Hard · breaks canon', soft: 'Soft · worth a look' } as const
 const sevFilter = ref<'all' | 'hard' | 'soft'>('all')
 const sevSort = ref(true) // hard first
@@ -86,14 +91,15 @@ async function decide(id: string, decision: string) {
   refresh()
   refreshNuxtData('stats')
 }
+const calendar = useStoryCalendar() // example times in the project's calendar
 </script>
 
 <template>
-  <UiPageHeader title="Conflict candidates" description="Hard conflicts break canon; soft ones are worth a look. Narrow checks over accepted canon: timing, travel, relationships and details with two answers in code, world rules with the AI’s help. A hit is a possible conflict for you to judge. Deciding never edits canon.">
+  <UiPageHeader title="Conflict candidates" description="Checks accepted canon for timing, travel, relationship and detail clashes, plus story-rule breaks the AI finds. Each hit is a possible conflict for you to judge.">
     <template v-if="editor && conflicts?.length" #actions><UiButton variant="primary" data-tour="scan" :loading="scanning" @click="scan">{{ scanning ? 'Scanning…' : 'Scan canon' }}</UiButton></template>
   </UiPageHeader>
 
-  <p v-if="scanMsg" class="notice info" role="status">{{ scanMsg }}</p>
+  <p v-if="scanMsg" class="notice ok" role="status">{{ scanMsg }}</p>
   <p v-if="scanError" class="notice warn" role="alert">{{ scanError }}</p>
 
   <UiEmptyState v-if="!conflicts?.length && !stats?.canon" title="No canon to check yet" icon="conflicts">
@@ -101,6 +107,7 @@ async function decide(id: string, decision: string) {
     <template #actions><UiButton variant="primary" :icon="fill.icon" :to="fill.to">{{ fill.label }}</UiButton></template>
   </UiEmptyState>
   <UiEmptyState v-else-if="!conflicts?.length && stats?.last_scan" title="No conflicts found" icon="check">
+    Timing and travel checks need story times on facts (like {{ calendar.label('D3 10:00') }}). <NuxtLink to="/help/conflicts">How conflicts are found</NuxtLink>.
     The last scan checked {{ counted(stats.last_scan.facts, 'canon fact') }} on {{ dateTime(stats.last_scan.at) }}.
     <template v-if="stats.canon !== stats.last_scan.facts">Canon has {{ stats.canon }} facts now; scan again to check them.</template>
     <template v-if="editor" #actions><UiButton data-tour="scan" :loading="scanning" @click="scan">Scan again</UiButton></template>
@@ -118,9 +125,10 @@ async function decide(id: string, decision: string) {
         <select v-model="sevFilter" aria-label="Filter by severity"><option value="all">All severities</option><option value="hard">Hard only</option><option value="soft">Soft only</option></select>
       </label>
       <label class="small"><input v-model="sevSort" type="checkbox"> Hard first</label>
+      <TimelineFilter v-model="tlF" />
     </div>
     <p v-if="!shown.length" class="muted empty-note">
-      <template v-if="sevFilter !== 'all' && inView">No matching conflicts. <a href="#" @click.prevent="sevFilter = 'all'">Clear filter</a></template>
+      <template v-if="(sevFilter !== 'all' && inView) || tlF">No matching conflicts. <a href="#" @click.prevent="sevFilter = 'all'; tlF = ''">Clear filter</a></template>
       <template v-else>{{ view === 'open' ? 'Nothing left to judge. Scan again after canon changes.' : 'No decisions yet.' }}</template>
     </p>
 
@@ -132,6 +140,7 @@ async function decide(id: string, decision: string) {
             <UiBadge :tone="STATUS_TONE[c.status] as any" dot>{{ STATUS_LABEL[c.status] }}</UiBadge>
             <UiBadge v-if="c.origin === 'model'" tone="pencil">AI-suggested</UiBadge>
             <UiBadge v-else>Rule-based</UiBadge>
+            <TimelineChip v-if="branched" :id="c.timeline_id" />
             <UiBadge v-if="c.left.status !== 'canon' || c.right.status !== 'canon'" tone="warn">Outdated: a fact here was superseded</UiBadge>
           </div>
           <div class="conf" :title="`Confidence ${percent(c.confidence)}`">
@@ -156,8 +165,8 @@ async function decide(id: string, decision: string) {
           </form>
         </div>
         <footer v-if="c.status === 'open' && !editor" class="decide small muted">Open · waiting for an editor to decide.</footer>
-        <footer v-else-if="c.status === 'open'" class="decide">
-          <UiField label="Your rationale (required)" :error="state(c.id).error">
+        <footer v-else-if="c.status === 'open'" class="decide" @focusin="revealPanel($event.currentTarget)">
+          <UiField label="Your rationale (required)" hint="Write a short reason to enable these buttons." :error="state(c.id).error">
             <input v-model="state(c.id).rationale" type="text" placeholder="e.g. One source gives only an approximate time">
           </UiField>
           <div class="row">
@@ -167,6 +176,10 @@ async function decide(id: string, decision: string) {
         <footer v-else-if="c.status === 'resolved_by_merge'" class="decide small muted">
           <span>{{ c.decided_by_name ? `Closed by ${c.decided_by_name}’s merge${c.decided_via ? ` via agent “${c.decided_via}”` : ''}` : 'Closed by a merge' }}: {{ c.decision_rationale }}</span>
           <NuxtLink v-if="c.merge_audit_id" :to="`/audit#${c.merge_audit_id}`">See the merge in the audit trail</NuxtLink>
+        </footer>
+        <footer v-else-if="c.status === 'resolved_by_timeline'" class="decide small muted">
+          <span>{{ c.decided_by_name ? `Closed when ${c.decided_by_name} moved a timeline${c.decided_via ? ` via agent “${c.decided_via}”` : ''}` : 'Closed by a timeline move' }}: {{ c.decision_rationale }}</span>
+          <NuxtLink to="/audit">See the move in the audit trail</NuxtLink>
         </footer>
         <footer v-else class="decide small muted"><template v-if="c.decided_by_name">Decided by {{ c.decided_by_name }}<template v-if="c.decided_via"> via agent “{{ c.decided_via }}”</template> · </template>{{ c.decision_rationale }}</footer>
       </article>
@@ -179,7 +192,8 @@ async function decide(id: string, decision: string) {
 .sevbar label { display: flex; flex-direction: row; align-items: center; gap: var(--s-2); }
 .sevbar select { width: auto; }
 .sevbar input[type=checkbox] { width: auto; }
-.linklike { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.linklike:hover { text-decoration-color: currentColor; }
 .sev-change input[type=text] { flex: 1 1 14rem; }
 .notice { margin-bottom: var(--s-4); }
 .empty-note { margin: var(--s-5) 0; }
@@ -190,19 +204,28 @@ async function decide(id: string, decision: string) {
 /* Decided: the vermilion edge is for conflicts still waiting on someone. */
 .conflict.decided { border-left-color: var(--line-strong); }
 .head { display: flex; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; align-items: center; }
-h2 { margin: 0; font-size: var(--text-lg); }
-h3 { margin: 0 0 var(--s-2); font-size: var(--text-xs); color: var(--faint); font-weight: 600; }
-.clash { display: flex; gap: var(--s-2); margin: 0; padding: var(--s-3); background: var(--bad-soft); color: var(--ink); border-radius: var(--r-md); font-size: var(--text-sm); }
+h2 { margin: 0; font-size: 1.0625rem; }
+h3 { margin: 0 0 var(--s-2); font-family: var(--font-ui); font-size: var(--text-xs); color: var(--faint); font-weight: 600; letter-spacing: 0; }
+/* Why the two lines can't both be true: the editor's red-pencil note in the margin, as on the landing. */
+.clash { display: flex; gap: var(--s-2); margin: 0; padding: 2px 0 2px var(--s-3); border-left: 3px solid var(--bad); color: var(--ink); font-size: var(--text-base); }
+.soft .clash { border-left-color: var(--warn); }
+.soft .clash :deep(svg) { color: var(--warn); }
+.decided .clash { border-left-color: var(--line-strong); }
+.decided .clash :deep(svg) { color: var(--faint); }
 .clash :deep(svg) { color: var(--bad); flex: none; margin-top: 2px; }
 .conf { display: grid; gap: 4px; justify-items: end; }
 .meter { width: 120px; height: 4px; background: var(--sunken); border-radius: 2px; overflow: hidden; }
 .meter span { display: block; height: 100%; background: var(--ink); }
 .sides { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--s-3); align-items: start; }
 .sides section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s-3); min-width: 0; }
-.vs { align-self: center; color: var(--faint); font-size: var(--text-xs); font-weight: 600; }
+/* The two lines side by side with a red-pencil mark between them while someone still has to judge them. */
+.vs { align-self: center; display: grid; place-items: center; width: 30px; height: 30px; border: 1.5px solid var(--bad); border-radius: 50%; color: var(--bad); font-family: var(--font-heading); font-style: italic; font-size: var(--text-sm); font-weight: 600; }
+.soft .vs { border-color: var(--warn); color: var(--warn); }
+.decided .vs { border-color: var(--line-strong); color: var(--faint); }
 .decide { border-top: 1px solid var(--line); padding-top: var(--s-3); display: grid; gap: var(--s-3); }
 @media (max-width: 720px) {
   .sides { grid-template-columns: 1fr; }
+  .vs { justify-self: center; }
   .conf { justify-items: start; }
 }
 </style>

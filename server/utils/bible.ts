@@ -104,6 +104,7 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
     label = folder ? `Folder: ${folderPath(folder.id)}` : 'Folder (removed)'
   }
   const scopedIds = new Set(scoped.map(f => f.id))
+  const byId = new Map(scoped.map(f => [f.id, f]))
   const timed = (f: { t_from: number | null, t_to: number | null }) => f.t_from != null || f.t_to != null
 
   const openConflicts = on.has('conflicts')
@@ -127,12 +128,19 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
   }
   const owner = (f: { subject: string, object: string | null }) => [entOf(f.subject), entOf(f.object)].find(e => e && keys.has(e.id))
   const medium = mediumOf((db.prepare('select medium from projects where id = ?').get(pid()) as { medium: string }).medium)
-
+  // Timelines (server/utils/timelines.ts): with branches, the usual sections hold main's canon and each branch lists its own.
+  const view = timelineView()
+  // Story times as each timeline's calendar writes them (stored labels and rule rationales say "D<day>"; server/utils/calendar.ts):
+  // a fact in its own timeline's, a conflict in the calendar of the timeline its pair is seen from, a branch point in its parent's.
+  const cals = calendars(pid(), view)
+  const cal = cals.project
+  const branchOf = (f: { timeline_id: string }) => (view.none || f.timeline_id === MAIN ? null : view.name(f.timeline_id))
   const facts: BibleFact[] = used.map((f) => {
     const e = f.kind === 'rule' ? undefined : owner(f)
     return {
+      ...(!view.none && { timeline: branchOf(f) }),
       n: num.get(f.id)!, kind: f.kind, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object,
-      time_label: f.time_label, approximate: f.precision === 'approximate', t_from: f.t_from ?? f.t_to, version: f.version, sample: f.origin === 'sample',
+      time_label: calendarText(f.time_label, cals.forFact(f)), approximate: f.precision === 'approximate', t_from: f.t_from ?? f.t_to, version: f.version, sample: f.origin === 'sample',
       entity: e ? keys.get(e.id)! : null,
       citations: f.evidence.filter(ev => ev.verified).map(ev => ({
         quote: ev.quote, document: ev.document_title, file: ev.document_filename, folder: ev.document_folder, version: ev.document_version,
@@ -140,7 +148,7 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
       })),
     }
   })
-  const byFactEntity = (k: string) => (on.has('facts') ? facts.filter(f => f.entity === k && f.kind !== 'rule').map(f => f.n) : [])
+  const byFactEntity = (k: string) => (on.has('facts') ? facts.filter(f => f.entity === k && f.kind !== 'rule' && !f.timeline).map(f => f.n) : [])
   const names = new Map(used.map(f => [num.get(f.id)!, [entOf(f.subject), entOf(f.object)].map(e => (e ? keys.get(e.id) : undefined))]))
   const namedIn = (k: string) => (on.has('facts') ? facts.filter(f => f.kind !== 'rule' && f.entity !== k && names.get(f.n)!.includes(k)).map(f => f.n) : [])
 
@@ -180,10 +188,19 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
     // The project's types for the pages shown, in its order (a page whose type was removed keeps a readable label).
     types: [...new Set(shown.map(e => e.kind))].map(k => typeOf(types, k)),
     entities, facts,
-    other_facts: on.has('facts') ? facts.filter(f => f.kind !== 'rule' && !f.entity).map(f => f.n) : [],
-    rules: on.has('rules') ? facts.filter(f => f.kind === 'rule').map(f => f.n) : [],
-    timeline: on.has('timeline') ? facts.filter(f => f.t_from != null).sort((a, b) => a.t_from! - b.t_from!).map(f => f.n) : [],
-    conflicts: openConflicts.map(c => ({ rule: CONFLICT_RULE_LABEL[c.rule] ?? c.rule, model: c.origin === 'model', rationale: c.rationale, facts: [num.get(c.left_fact_id)!, num.get(c.right_fact_id)!] })),
+    other_facts: on.has('facts') ? facts.filter(f => f.kind !== 'rule' && !f.entity && !f.timeline).map(f => f.n) : [],
+    rules: on.has('rules') ? facts.filter(f => f.kind === 'rule' && !f.timeline).map(f => f.n) : [],
+    timeline: on.has('timeline') ? facts.filter(f => f.t_from != null && !f.timeline).sort((a, b) => a.t_from! - b.t_from!).map(f => f.n) : [],
+    time_note: cals.mixed ? `${calendarTimelineNote(cal)} These are the main timeline's dates (${CALENDAR_KINDS[cal.kind]}); a branch with a calendar of its own says so under Timelines.` : calendarTimelineNote(cal),
+    // A branch point reads in its parent's calendar (and in the branch's own when that differs); a branch with its own calendar names it.
+    ...(!view.none && { timelines: view.rows.map(r => ({
+      name: r.name, parent: view.name(r.parent_id ?? MAIN), branch_point: calendarText(r.branch_label, cals.of(r.parent_id)),
+      branch_point_own: calendarText(r.branch_label, cals.of(r.id)) !== calendarText(r.branch_label, cals.of(r.parent_id)) ? calendarText(r.branch_label, cals.of(r.id)) : null,
+      time_note: cals.own(r.id) ? `Its times use its own calendar: ${calendarSummary(cals.of(r.id))}` : null,
+      document: r.branch_document_id ? (db.prepare('select title from documents where id = ?').get(r.branch_document_id) as { title: string } | undefined)?.title ?? null : null,
+      facts: facts.filter(f => f.timeline === r.name && (f.kind === 'rule' ? on.has('rules') : on.has('facts') || (on.has('timeline') && f.t_from != null))).map(f => f.n),
+    })).filter(t => t.facts.length) }),
+    conflicts: openConflicts.map(c => ({ rule: CONFLICT_RULE_LABEL[c.rule] ?? c.rule, model: c.origin === 'model', rationale: calendarText(c.rationale, cals.forPair(byId.get(c.left_fact_id) ?? { id: c.left_fact_id }, byId.get(c.right_fact_id) ?? { id: c.right_fact_id })), facts: [num.get(c.left_fact_id)!, num.get(c.right_fact_id)!] })),
     sources: on.has('sources') ? [...docs.values()] : [],
   }
   return { bible, rows: new Map(shown.map(e => [keys.get(e.id)!, e])), cited: [...docs.values()].map(d => d.file) }
@@ -250,7 +267,7 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
     b.rules.forEach(factBlock)
   }
   if (b.timeline.length) {
-    out.push('## Timeline', '', '| Story time | Fact | Statement |', '|---|---|---|')
+    out.push('## Timeline', '', b.time_note ?? calendarTimelineNote(), '', '| Story time | Fact | Statement |', '|---|---|---|')
     for (const n of b.timeline) {
       const f = fact.get(n)!
       out.push(`| ${cell(f.time_label ?? '')}${f.approximate ? ' (approx.)' : ''} | ${n} | ${cell(f.statement)} |`)
@@ -261,6 +278,13 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
     out.push('## Open conflicts (not canon)', '', b.conflicts.length ? 'Flagged as possible clashes; nobody has judged them yet. Not canon: a conflict is a question for the team, not a decision.' : 'No open conflicts in this scope.', '')
     for (const c of b.conflicts) out.push(`- **${c.rule}**${c.model ? ' (model-suggested)' : ''}: ${c.facts.join(' and ')}. ${c.rationale}`)
     if (b.conflicts.length) out.push('')
+  }
+  if (b.timelines?.length) {
+    out.push('## Timelines', '', TIMELINES_INTRO, '')
+    for (const t of b.timelines) {
+      out.push(`### ${t.name}`, '', branchLine(t), '')
+      t.facts.forEach(factBlock)
+    }
   }
   // The timeline and conflicts refer to facts by number; any fact no other section gives in full is given here, with its quote.
   const extra = b.facts.map(f => f.n).filter(n => !shownElsewhere(b, n))
@@ -347,7 +371,7 @@ const esc = (s: string) => s.replace(XML_BAD, '').replace(/&/g, '&amp;').replace
 const xhtml = (title: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><meta charset="utf-8"/><title>${esc(title)}</title><link rel="stylesheet" href="style.css"/></head><body>${body}</body></html>`
-const EPUB_CSS = `body{font-family:serif;line-height:1.5}h1{margin:1.2em 0 .6em}h2{margin:1.4em 0 .2em}h3{margin:1em 0 .3em}.sub,.small{color:#4a4d55;font-size:.9em}.ed{font-size:.8em;font-weight:bold;text-transform:uppercase;color:#5a5f6b}.fact{margin:.8em 0}.n{font-size:.75em;color:#5d6068;margin-right:.5em}.lab{font-size:.8em;font-weight:bold;margin-right:.5em}aside p{font-size:.85em;margin:.2em 0}img.portrait{max-width:40%;float:right;margin:0 0 .5em 1em}.cover img{max-width:100%}`
+const EPUB_CSS = `body{font-family:Literata,Georgia,serif;line-height:1.6}h1,h2,h3{font-family:Literata,Georgia,serif;line-height:1.25;break-after:avoid}h1{margin:1.2em 0 .6em;padding-bottom:.25em;border-bottom:3px solid #d9980f}h2{margin:1.4em 0 .2em}h3{margin:1em 0 .3em}.sub,.small{color:#594d66;font-size:.9em}.ed{font-family:Figtree,Arial,sans-serif;font-size:.85em;font-weight:bold;color:#594d66}.fact{margin:.8em 0;padding-left:.7em;border-left:3px solid #d9980f}.n{font-family:Figtree,Arial,sans-serif;font-size:.75em;color:#6b5f75;margin-right:.5em}.lab{font-family:Figtree,Arial,sans-serif;font-size:.8em;font-weight:bold;margin-right:.5em}aside p{font-size:.85em;margin:.2em 0}img.portrait{max-width:40%;float:right;margin:0 0 .5em 1em}.cover img{max-width:100%}`
 
 export function bookEpub(book: Book, images: Map<string, { file: string, data: Buffer, mime: string }>, cover: { data: Buffer, mime: string } | null) {
   // Markdown emphasis becomes <em> / <strong>; the delimiters are not printed.

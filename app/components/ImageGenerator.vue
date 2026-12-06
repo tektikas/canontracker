@@ -53,12 +53,16 @@ const live = computed(() => !!data.value?.model.live)
 const bare = computed(() => live.value && prompt.value === data.value?.target.suggestion && prompt.value.split('\n').filter(Boolean).length <= 1)
 const sent = computed(() => composeImagePrompt(prompt.value, style.value, data.value?.art_style ?? ''))
 
-// The server's message is exact but technical; lead with a sentence a writer can act on and keep the rest under "Details".
+// A site admin gets the provider's own words from the server (operator-text.ts); everyone else already gets a sentence. Either way
+// lead with one a writer can act on and keep the rest under "Details".
 function plainError(raw: string) {
+  if (/It should be back shortly/.test(raw)) return { summary: raw, detail: '' } // the server's own plain line
   const sentence = /billing is not set up/.test(raw) ? 'Image generation isn’t available yet: billing for the AI service isn’t set up.'
     : /rejected the key|key is not set/.test(raw) ? 'Image generation isn’t available: the AI service didn’t accept this workspace’s key.'
-    : /rate limited/.test(raw) ? 'The AI service is busy right now. Wait a moment and try again.'
-    : /timed out/.test(raw) ? `The AI took longer than ${IMAGE_DEADLINE_MS / 1000} seconds, so CanonTracker stopped waiting.`
+    : /rate limited|is busy right now/.test(raw) ? 'The AI service is busy right now. Wait a moment and try again.'
+    : /isn’t available right now/.test(raw) ? 'Image generation isn’t available right now. It should be back shortly.'
+    : /couldn’t handle this request/.test(raw) ? 'The AI couldn’t draw that. Try a different description.'
+    : /timed out|took too long/.test(raw) ? `The AI took longer than ${IMAGE_DEADLINE_MS / 1000} seconds, so CanonTracker stopped waiting.`
     : /could not reach/.test(raw) ? 'CanonTracker couldn’t reach the AI service.'
     : /^(Image generation failed|Model call failed)/.test(raw) ? 'The AI didn’t return a usable image.'
     : ''
@@ -110,6 +114,7 @@ function uploadInstead() {
         </div>
         <button type="button" class="x" aria-label="Close" @click="close"><UiIcon name="close" /></button>
       </header>
+      <AiBlockedNotice v-if="live" feature="image generation" />
 
       <p v-if="loadError" class="notice bad pad" role="alert">{{ loadError }}</p>
 
@@ -210,17 +215,19 @@ fieldset:disabled textarea { background: var(--sunken); color: var(--muted); bor
 .tight { gap: var(--s-1); }
 .notice details p { margin: var(--s-1) 0 0; overflow-wrap: anywhere; }
 .notice details summary { cursor: pointer; }
-.linkish { justify-self: start; margin-top: calc(-1 * var(--s-2)); background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.linkish { justify-self: start; margin-top: calc(-1 * var(--s-2)); background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .group { display: grid; gap: var(--s-2); }
 .label { font-weight: 500; font-size: var(--text-sm); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick { position: relative; display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--canvas); font-size: var(--text-sm); color: var(--muted); cursor: pointer; }
+.pick { position: relative; display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-pill); background: var(--canvas); font-size: var(--text-sm); color: var(--muted); cursor: pointer; }
 .pick.num { min-width: 40px; justify-content: center; }
 .pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .pick:hover { color: var(--ink); }
-.pick.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.pick:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick.on { border-style: solid; border-color: var(--action-edge); background: var(--action); color: var(--action-ink); font-weight: 700; }
+.pick:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 fieldset:disabled .pick { cursor: not-allowed; color: var(--faint); }
+/* A chosen preset in a disabled form stays readable: ink on the sunken fill, solid ink edge. */
+fieldset:disabled .pick.on { background: var(--sunken); border-color: var(--ink); color: var(--ink); }
 .art { display: flex; flex-wrap: wrap; gap: 4px var(--s-2); align-items: baseline; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); }
 .sent summary { cursor: pointer; color: var(--muted); }
 .sent pre { margin: var(--s-2) 0 0; padding: var(--s-3); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-code); font-size: var(--text-xs); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }

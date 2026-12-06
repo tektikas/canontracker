@@ -1,3 +1,5 @@
+import { latestReleaseKey } from '../../../shared/utils/releases.ts'
+
 // "Try the demo": one click makes a guest account (no email of its own, no usable password, users.guest = 1), a "Demo studio"
 // it owns, signs it in like sign-up does, and gives it three sample projects. Unlike a normal demo load, these open with most
 // canon preloaded as sample canon, a conflict scan run and the gold set's rule change proposed (server/utils/guest.ts), so every
@@ -16,8 +18,8 @@ export default defineEventHandler(async (event) => {
   const studio = { id: newId('std'), name: 'Demo studio' }
   // 'guest' is not a scrypt hash, so no password ever matches it (verifySecret).
   tx(() => {
-    db.prepare(`insert into users (id, email, name, password_hash, created_at, guest) values (?, ?, ?, 'guest', ?, 1)`).run(id, user.email, user.name, now())
-    db.prepare('insert into studios values (?, ?, ?, ?)').run(studio.id, studio.name, id, now())
+    db.prepare(`insert into users (id, email, name, password_hash, created_at, guest, last_seen_release) values (?, ?, ?, 'guest', ?, 1, ?)`).run(id, user.email, user.name, now(), latestReleaseKey())
+    db.prepare('insert into studios (id, name, created_by, created_at) values (?, ?, ?, ?)').run(studio.id, studio.name, id, now())
     db.prepare(`insert into memberships values (?, ?, 'owner', ?)`).run(studio.id, id, now())
   })
   const copied = await guestTemplate().then(() => true, (e) => {
@@ -29,6 +31,6 @@ export default defineEventHandler(async (event) => {
   event.context.access = { user, project: db.prepare('select * from projects where id = ?').get(home.id) as unknown as ProjectRow, studio, role: 'owner' } satisfies Access
   audit('guest.created', 'user', id, { projects: projects.map(p => p.name), ms: Date.now() - started, copied })
   db.prepare('update users set last_project_id = ? where id = ?').run(home.id, id)
-  await setUserSession(event, { user: { id }, projectId: home.id, loggedInAt: now() })
+  await signIn(event, { user: { id }, projectId: home.id })
   return { id, project_id: home.id, projects }
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // details: only what sits under the statement (Canon's one-line rows already show the statement and its badges).
 const props = defineProps<{ fact: Record<string, any>, sources?: boolean, details?: boolean }>()
+const calendar = useStoryCalendar()
 // Facts a person added from a passage say so, apart from model-proposed ones: "Added by Ada from Harbor Night, line 12".
 const authored = computed(() => {
   if (props.fact.origin !== 'human') return ''
@@ -20,7 +21,7 @@ const outdatedWhy = computed(() => (props.fact.evidence ?? []).filter((e: Record
   <div class="fact">
     <div v-if="!details" class="row">
       <UiBadge :tone="fact.status === 'pending' ? 'pencil' : 'accent'">{{ fact.kind }}</UiBadge>
-      <UiBadge v-if="fact.time_label" :tone="fact.precision === 'approximate' ? 'warn' : 'neutral'" :title="fact.precision === 'approximate' ? 'Approximate time' : undefined">{{ fact.time_label }}</UiBadge>
+      <UiBadge v-if="fact.time_label" :tone="fact.precision === 'approximate' ? 'warn' : 'neutral'" :title="fact.precision === 'approximate' ? 'Approximate time' : undefined" class="when">{{ calendar.factLabel(fact) }}</UiBadge>
       <UiBadge v-if="fact.version > 1">v{{ fact.version }}</UiBadge>
       <UiBadge v-if="fact.recheck === 'outdated'" tone="bad" dot :title="`The quote this fact rests on changed in a newer version of its source (${outdatedWhy}). Re-check it.`">Evidence outdated</UiBadge>
       <UiBadge v-else-if="fact.recheck === 'unchanged'" tone="warn" title="Its source has a newer version; the quote reads the same there. Confirm to cite the newer version.">Source updated</UiBadge>
@@ -42,4 +43,5 @@ const outdatedWhy = computed(() => (props.fact.evidence ?? []).filter((e: Record
 .authored { display: flex; align-items: center; gap: 5px; color: var(--muted); }
 .authored svg { flex: none; color: var(--faint); }
 .fact-sources { display: grid; gap: var(--s-3); margin-top: 6px; }
+.when { white-space: normal; overflow-wrap: anywhere; } /* a calendar date range may be longer than the card */
 </style>

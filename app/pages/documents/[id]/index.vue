@@ -98,6 +98,8 @@ async function showNotes(passageId: string) {
 
 // A cover (uploaded or generated) is editorial: shown above the source, never written into it.
 const generator = ref<{ open: () => void }>()
+// Create entity from this document (c169): the AI's page proposal, sent to Review by the person.
+const fromDoc = ref<{ open: (d: { id: string, title: string }) => void }>()
 const undo = ref('')
 async function undoRemove() {
   const id = undo.value
@@ -254,6 +256,7 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     <UiPageHeader :title="doc.title">
       <span class="meta">
         <UiBadge><UiIcon :name="docKind(doc.kind).icon" :size="12" />{{ docKind(doc.kind).label }}</UiBadge>
+        <NuxtLink v-if="doc.role === 'reference'" :to="{ path: '/library', query: { role: 'reference' } }" title="Reference: searchable and read by Research, never sent to Review. Change it in the Library."><UiBadge>Reference</UiBadge></NuxtLink>
         <select v-if="doc.versions.length > 1" class="version-pick" aria-label="Version" :value="doc.id" @change="pickVersion(($event.target as HTMLSelectElement).value)">
           <option v-for="v in doc.versions" :key="v.id" :value="v.id">v{{ v.version }}{{ v.id === doc.latest.id ? ' · latest' : '' }} · {{ shortDate(v.imported_at) }}</option>
         </select>
@@ -285,13 +288,23 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <UiButton icon="history" :to="`/documents/${doc.id}/history`">History<template v-if="doc.versions.length > 1"> · {{ doc.versions.length }}</template></UiButton>
         <template v-if="editor">
           <UiButton v-if="latest" icon="refresh" :loading="reextracting" :title="'Run extraction again; new candidates go to review'" @click="reextract">Re-extract</UiButton>
+          <UiButton v-if="latest" icon="entities" title="The AI proposes one page (a character, place, group, item…) and its facts from this document; you choose what goes to Review" @click="fromDoc?.open({ id: doc.latest.id, title: doc.title })">Create entity</UiButton>
           <UiButton v-if="latest && !doc.recording" icon="review" :to="`/write?doc=${doc.latest.id}`">Edit</UiButton>
           <UiButton v-if="!doc.recording" icon="upload" :loading="versionBusy" title="Pick a file to save as the next version of this document, whatever its name" @click="versionInput?.click()">Upload new version</UiButton>
+          <!-- Phones: the empty cover slot gives way to this, so the story text starts higher. -->
+          <UiMenu v-if="!doc.cover" label="Add cover" class="cover-menu">
+            <template #trigger><UiIcon name="image" :size="16" />Add cover</template>
+            <template #default="{ close }">
+              <button type="button" class="menu-item" :disabled="coverBusy" @click="close(); coverInput?.click()"><UiIcon name="upload" :size="16" />Upload cover</button>
+              <button type="button" class="menu-item" :disabled="coverBusy" @click="close(); generator?.open()"><UiIcon name="image" :size="16" />Generate cover</button>
+            </template>
+          </UiMenu>
           <UiButton v-if="!doc.archived_at" icon="archive" variant="ghost" title="Hide from the Library, reading order and book exports. Canon citing it stays canon." @click="setArchived(true)">Archive</UiButton>
         </template>
       </template>
     </UiPageHeader>
     <ImageGenerator v-if="editor" :id="doc.id" ref="generator" type="document" @changed="coverChanged" />
+    <EntityFromDocument v-if="editor" ref="fromDoc" />
     <UndoToast v-if="undo" message="Cover removed. It stays in Images." @undo="undoRemove" @close="undo = ''" />
     <input v-if="editor" ref="coverInput" type="file" :accept="IMAGE_UPLOAD_TYPES.join(',')" hidden @change="onCoverPick">
     <input v-if="editor && !doc.recording" ref="versionInput" type="file" :accept="TEXT_ACCEPT" hidden aria-label="Upload new version" @change="uploadVersion">
@@ -322,7 +335,7 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <p v-if="coverError" class="field-error" role="alert">{{ coverError }}</p>
       </figcaption>
     </figure>
-    <div v-else-if="editor" class="cover-slot" :class="{ over: overCover }" v-on="coverDrop">
+    <div v-else-if="editor" class="cover-slot" :class="{ over: overCover, live: coverBusy || coverError }" v-on="coverDrop">
       <UiIcon name="image" :size="18" />
       <span class="small muted"><template v-if="overCover">Drop to use it as the cover</template><template v-else>No cover yet.<span class="hide-sm"> Drop an image here, or</span></template></span>
       <div v-if="!overCover" class="row">
@@ -376,8 +389,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     <div class="layout">
       <UiPanel class="doc">
         <ReaderTools :content="doc.content" :passages="doc.passages" :target="readerBox" />
-        <p v-if="annotate" class="small faint hint"><UiIcon name="canon" :size="14" />Select words to add a fact, an entity or a note, to research them or to check their continuity. <span class="hide-sm">Then press <kbd>F</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>R</kbd> or <kbd>C</kbd>.</span></p>
-        <p v-else class="small faint hint"><UiIcon name="research" :size="14" />Select words to research them or check their continuity. <span class="hide-sm">Then press <kbd>{{ keyLabel('reader.research') }}</kbd> or <kbd>{{ keyLabel('reader.continuity') }}</kbd>.</span></p>
+        <p v-if="annotate" class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="canon" :size="14" />Select words to add a fact, an entity or a note, to research them or to check their continuity. <span class="hide-sm">Then press <kbd>F</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>R</kbd> or <kbd>C</kbd>.</span></p>
+        <p v-else class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="research" :size="14" />Select words to research them or check their continuity. <span class="hide-sm">Then press <kbd>{{ keyLabel('reader.research') }}</kbd> or <kbd>{{ keyLabel('reader.continuity') }}</kbd>.</span></p>
         <div ref="readerBox">
           <PassageReader :doc="doc" :active="active" :quote="activeQuote" :annotate="annotate" research :notes="doc.notes" @saved="onSaved" @notes="showNotes" />
         </div>
@@ -437,8 +450,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
 .gap { margin-bottom: var(--s-4); }
 .gap svg { flex: none; margin-top: 2px; }
 .cover { position: relative; margin: 0 0 var(--s-4); padding: 0; overflow: hidden; }
-.cover.over, .cover-slot.over { outline: 2px dashed var(--accent); outline-offset: 2px; }
-.cover-drop { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s-2); background: color-mix(in srgb, var(--raised) 80%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; }
+.cover.over, .cover-slot.over { outline: 2px dashed var(--action-edge); outline-offset: 2px; }
+.cover-drop { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s-2); background: color-mix(in srgb, var(--raised) 80%, transparent); color: var(--accent-strong); font-weight: 600; pointer-events: none; }
 .cover-slot { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin: 0 0 var(--s-4); padding: var(--s-3) var(--s-4); border: 1px dashed var(--line-strong); border-radius: var(--r-lg); background: var(--pencil-soft); color: var(--faint); }
 .cover-slot .field-error { flex-basis: 100%; margin: 0; }
 .up-note { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 4px var(--s-2); align-items: center; margin: 0; color: var(--muted); }
@@ -454,7 +467,7 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
 .rec-info svg { vertical-align: -2px; }
 .rec .notice { margin: 0; }
 .layout { display: grid; gap: var(--s-4); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
-.doc { padding: var(--s-5) var(--s-4); align-self: stretch; }
+.doc { padding: var(--s-5) var(--s-4); align-self: stretch; background: var(--raised); }
 .hint { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 var(--s-3); padding-left: 10px; }
 .side { position: sticky; top: var(--s-5); max-height: calc(100vh - 2 * var(--s-5)); overflow-y: auto; padding-top: var(--s-2); }
 .side-tabs { margin-bottom: var(--s-3); }
@@ -478,5 +491,16 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
 @media (max-width: 720px) {
   .version-pick { min-height: 44px; }
   .doc { padding: var(--s-3) var(--s-2); }
+}
+/* "Add cover" is a quiet text button in the action row on phones only; wider screens keep the cover slot with its drop target. */
+.cover-menu { display: none; }
+.cover-menu :deep(.menu-trigger) { justify-content: center; gap: 6px; width: auto; min-height: 44px; padding: 6px 16px; border-radius: var(--r-pill); color: var(--muted); font-weight: 600; white-space: nowrap; }
+.cover-menu :deep(.menu-trigger:hover), .cover-menu :deep(.menu-trigger[aria-expanded=true]) { color: var(--ink); }
+.cover-menu :deep(.menu-pop .menu-item) { min-height: 44px; }
+@media (max-width: 640px) {
+  .cover-menu { display: block; }
+  .cover-slot:not(.live) { display: none; } /* it comes back while an upload runs or to show why one failed */
+  /* Once the document has facts or notes the reader knows what selecting does: the hint gives the text its room back. */
+  .hint.known { display: none; }
 }
 </style>

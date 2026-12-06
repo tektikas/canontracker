@@ -25,10 +25,10 @@ defineProps<{ section: Section, flip?: boolean, level?: 'h2' | 'h3' }>()
 .feat.flip .feat-copy { order: 2; }
 .feat.solo { grid-template-columns: minmax(0, 1fr); }
 .feat.solo .feat-copy { max-width: 68ch; }
-.feat-copy h2, .feat-copy h3 { font-size: var(--text-xl); letter-spacing: -0.02em; margin-bottom: var(--s-3); }
-.feat-copy p { color: var(--muted); font-size: 1rem; line-height: 1.6; margin: 0 0 var(--s-4); max-width: 60ch; }
+.feat-copy h2, .feat-copy h3 { font-size: var(--mk-h2); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; margin-bottom: var(--s-3); text-wrap: balance; }
+.feat-copy p { color: var(--muted); font-size: var(--mk-body); line-height: 1.6; margin: 0 0 var(--s-4); max-width: 60ch; }
 .feat-copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
-.feat-copy li { position: relative; padding-left: 22px; line-height: 1.5; }
+.feat-copy li { position: relative; padding-left: 24px; line-height: 1.5; font-size: var(--mk-body); }
 /* An ink tick, the same mark as an accepted fact. */
 .feat-copy li::before { content: ''; position: absolute; left: 2px; top: 0.45em; width: 10px; height: 6px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
 @media (max-width: 900px) {

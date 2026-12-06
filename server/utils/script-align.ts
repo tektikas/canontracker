@@ -3,7 +3,7 @@ import type { Fact, PassageRow } from './db'
 // Script vs recording: the transcript of a take aligned word by word with the script it was read from. Each script line is
 // kept (said as written), changed (some words differ), or missing (not said); spoken runs that belong to no line are added
 // (improvised). Facts the transcript's extraction found in changed or added lines are run through the same deterministic
-// rules as MCP sb_check_facts (dryRunRules) against accepted canon, and any hit is flagged on its line. Derived on read;
+// rules as MCP ct_check_facts (dryRunRules) against accepted canon, and any hit is flagged on its line. Derived on read;
 // nothing is stored, and the flagged facts are still pending candidates a person reviews.
 
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu

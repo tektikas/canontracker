@@ -1,0 +1,14 @@
+{
+  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations (scripts/brand/generate-art.mjs with ART_PROMPTS=scripts/brand/marketing-art-prompts.json)",
+  "page": "public/art/*.webp shown by the public site's marketing pages (c104): the use-case hero for novelists",
+  "model": "codex/gpt-image-2",
+  "background": "transparent",
+  "note": "Painted in the landing's warm gouache style, transparent so it sits on paper and on the dark theme; same file name and 400px size as the graphite spot it replaces. Optimised with ffmpeg: ffmpeg -i <src>.png -vf \"pad='max(iw,ih)':'max(iw,ih)':(ow-iw)/2:(oh-ih)/2:color=0x00000000,scale=400:400:flags=lanczos,format=yuva420p\" -c:v libwebp -quality 82 -compression_level 6 public/art/<name>.webp. Keep prompts short: the gateway times out on long ones. The output may be 1536x1024; pad it square before scaling (the filter above does).",
+  "assets": {
+    "novelists": {
+      "size": "1024x1024",
+      "prompt": "Warm painted gouache spot illustration, peach teal marigold. Isolated object on a fully transparent background, no backdrop, no table, no shadow, wide margins: a stack of manuscript pages tied with twine, a fountain pen on top, colourful paper tabs. No text, no people.",
+      "note": "The longer prompt in app-art-prompts.json timed out at the gateway (502) on every attempt on 28 Nov 2026, and a short one without the transparency clause returned a full painted backdrop. This one answers in about 15 s with real alpha (1536x1024 RGBA); three variants were generated, the second kept."
+    }
+  }
+}
