@@ -95,7 +95,7 @@ One request of each kind through the gateway with CanonTracker's client key, the
 | `/images/generations` (`muse-image-1.0`) | 200, one `b64_json` image | not run |
 | `/asr/transcribe` | 502 (no route); `/audio/transcriptions` 404 | 200, one turn with times |
 
-So text, continuity and images go through the gateway; research (`NUXT_SEARCH_*`) and voice (`NUXT_TRANSCRIBE_*`) go to Meta directly. `GET /responses/{id}` (the 504 → background fallback) is not listed by the gateway either: untested, since that path has never run live.
+So text, continuity and images go through the gateway; voice (`NUXT_TRANSCRIBE_*`) goes to Meta directly, and research's web search either goes to Meta (`NUXT_SEARCH_*`, the built-in tool) or, with `NUXT_SEARCH_API=aiproxy` (6 Dec 2026), runs as our own `web_search` function against the gateway's `POST /v1/search` (Brave; reply `{query, backend, key, ms, results: [{title, url, snippet}]}`, a `count` of 3 returned 5 results, `GET` is 405). `GET /responses/{id}` (the 504 → background fallback) is not listed by the gateway either: untested, since that path has never run live.
 
 ## Summary of suggestions
 

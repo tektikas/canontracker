@@ -16,9 +16,10 @@ create table model_catalogs (id text primary key, connection text not null, base
 `)
 let base = 'http://check.invalid/v1'
 let mode = 'meta'
+let extra: Record<string, string> = {}
 Object.assign(globalThis, {
   useDb: () => db,
-  useRuntimeConfig: () => ({ modelMode: mode, modelId: 'muse-spark-1.3', imageModelId: 'muse-image-1.0', transcribeModelId: 'muse-voice-transcribe-1.0', metaBaseUrl: base, metaApiKey: 'check-key' }),
+  useRuntimeConfig: () => ({ modelMode: mode, modelId: 'muse-spark-1.3', imageModelId: 'muse-image-1.0', transcribeModelId: 'muse-voice-transcribe-1.0', metaBaseUrl: base, metaApiKey: 'check-key', ...extra }),
   now: () => new Date().toISOString(),
   newId: (p: string) => `${p}_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
   createError: (o: { statusCode: number, statusMessage: string, message: string }) => Object.assign(new Error(o.message), o),
@@ -242,4 +243,12 @@ await refresh.refreshForModelSetting('price.muse-spark-1.2')
 assert.equal(asked, 1, 'G: a priced model or another setting: not asked')
 for (const p of ['extract', 'answer', 'rule_check', 'critic', 'research', 'continuity']) settings.resetSetting(`model.${p}`, actor)
 console.log('ok  G: saving an unpriced model asks the connection once')
+// H (c177b). A search connection is a connection of its own, unless research's web search runs through aiproxy's /search on the
+// main one (NUXT_SEARCH_API=aiproxy): then it is not listed and research's catalog is the main connection's.
+extra = { searchBaseUrl: 'https://search.invalid/v1', searchApiKey: 'search-key' }
+assert.deepEqual([cat.aiConnections().map(c => c.name), cat.purposeConnection('research').name], [['main', 'search'], 'search'], 'H: a search connection is its own')
+extra = { ...extra, searchApi: 'aiproxy' }
+assert.deepEqual([cat.aiConnections().map(c => c.name), cat.purposeConnection('research').name], [['main'], 'main'], 'H: searchApi=aiproxy: research uses the main connection')
+extra = {}
+console.log('ok  H: NUXT_SEARCH_API=aiproxy leaves the search connection out')
 server.close()

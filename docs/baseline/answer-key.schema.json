@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CanonTracker baseline answer key",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "author", "written_before_output", "documents", "held_back"],
+  "properties": {
+    "version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "author": { "type": "string", "minLength": 1 },
+    "written_before_output": { "const": true },
+    "notes": { "type": "string" },
+    "documents": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "filename", "sha256", "type", "state", "instructions", "must_have", "known_non_facts", "author_decisions"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "filename": { "type": "string", "minLength": 1, "description": "Path relative to this key file." },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "type": { "enum": ["works", "world", "research", "notes"] },
+          "state": { "enum": ["draft", "finished", "published", null] },
+          "instructions": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+          "must_have": { "type": "array", "minItems": 5, "maxItems": 10, "items": { "$ref": "#/$defs/item" } },
+          "known_non_facts": { "type": "array", "items": { "$ref": "#/$defs/nonFact" } },
+          "author_decisions": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Missing notes with no supporting passage; excluded from recall." }
+        }
+      }
+    },
+    "held_back": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "before", "after", "reason"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "before": { "type": "string", "minLength": 1 },
+          "after": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object", "additionalProperties": false, "required": ["id", "entity", "statement", "quote"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "entity": { "type": "string", "minLength": 1 },
+        "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "statement": { "type": "string", "minLength": 1 },
+        "quote": { "type": "string", "minLength": 8, "description": "Verbatim short quote or paragraph anchor in the source." },
+        "variants": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Equivalent statements authored before output, never contradictory alternatives." }
+      }
+    },
+    "nonFact": {
+      "type": "object", "additionalProperties": false, "required": ["id", "entity", "statement", "reason"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "entity": { "type": "string", "minLength": 1 },
+        "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "statement": { "type": "string", "minLength": 1 },
+        "variants": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

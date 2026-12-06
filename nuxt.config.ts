@@ -95,6 +95,10 @@ export default defineNuxtConfig({
     // set both to send runs that offer web search there; empty = NUXT_META_BASE_URL and NUXT_META_API_KEY (server/utils/agent.ts).
     searchBaseUrl: '', // NUXT_SEARCH_BASE_URL, e.g. https://api.meta.ai/v1
     searchApiKey: '', // NUXT_SEARCH_API_KEY
+    // NUXT_SEARCH_API=aiproxy: research's web search is a function tool the app runs against POST NUXT_META_BASE_URL/search (aiproxy's
+    // Brave search, main key); the run's every step goes to the main connection and the two search settings above are unused.
+    // Default `responses`: the Responses API's built-in web_search (shared/utils/search-api.ts, server/utils/agent.ts).
+    searchApi: 'responses', // NUXT_SEARCH_API
     criticModelId: '', // NUXT_CRITIC_MODEL_ID: the AI critic's model; empty = modelId
     criticEffort: 'low', // NUXT_CRITIC_EFFORT=off | low | high: candidates per AI critic call and per run (server/utils/critic.ts)
     extractReasoningEffort: '', // NUXT_EXTRACT_REASONING_EFFORT=minimal | low | medium | high; empty = low (Muse's own default, high, runs past the timeout on a whole chapter)

@@ -6,6 +6,7 @@ import { refreshIfUnpriced } from './price-refresh.ts'
 import { caller, estimateTokens, METER_COLUMNS, meterRequest, meterUsage, meterValues, providerTokens, withMeter } from './usage.ts'
 import { holdForCall, settleCall, type Need } from './wallet.ts'
 import { LANGUAGE_RULES, withLanguage } from './language.ts'
+import { liveModelLabel } from '../../shared/utils/model-label.ts'
 import { cleanRewordings } from '../../shared/utils/language.ts'
 import { groundCalendarSuggestion, type GroundedSuggestion, type SuggestionQuote } from '../../shared/utils/calendar-suggestion.ts'
 import { calendarPrompt, calendarText, DAYS, toDayLabel, type StoryCalendar } from '../../shared/utils/story-calendar.ts'
@@ -43,7 +44,7 @@ export function modelInfo(purpose: ModelPurpose = 'extract') {
   const { modelMode } = useRuntimeConfig()
   if (modelMode !== 'meta' || sampleReplay()) return { mode: 'mock', id: 'mock:recorded-fixtures', label: 'AI' }
   const modelId = modelFor(purpose)
-  return { mode: 'meta', id: modelId, label: `${modelId === 'muse-spark-1.3' ? 'Muse Spark 1.3' : modelId} via Meta Model API` }
+  return { mode: 'meta', id: modelId, label: liveModelLabel(modelId) }
 }
 
 // A site admin's system prompt override is used only on live calls (recorded output is what it is), and marks the prompt
@@ -67,7 +68,7 @@ const liveEffort = (purpose: ModelPurpose) => (modelInfo().mode === 'meta' ? eff
 export function imageModelInfo() {
   const { modelMode } = useRuntimeConfig()
   const imageModelId = modelFor('image')
-  return { live: modelMode === 'meta', id: imageModelId, label: `${imageModelId === 'muse-image-1.0' ? 'Muse Image 1.0' : imageModelId} via Meta Model API` }
+  return { live: modelMode === 'meta', id: imageModelId, label: liveModelLabel(imageModelId) }
 }
 
 async function traced<T>(

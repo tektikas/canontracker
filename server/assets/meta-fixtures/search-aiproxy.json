@@ -1,0 +1,44 @@
+{
+  "_note": "aiproxy POST /v1/search (Brave backend), recorded 2026-12-06 against the staging aiproxy with a CanonTracker client key. Request body {query, count}; Bearer key. Redacted: the top-level \"key\" field (the client key's label) is removed. count 3 was asked, 5 results came back, so the app caps results itself. GET is 405.",
+  "request": {
+    "method": "POST",
+    "path": "/search",
+    "body": {
+      "query": "Baker Street London history",
+      "count": 3
+    }
+  },
+  "status": 200,
+  "body": {
+    "query": "Baker Street London history",
+    "backend": "brave",
+    "ms": 535,
+    "results": [
+      {
+        "title": "Baker Street - Wikipedia",
+        "url": "https://en.wikipedia.org/wiki/Baker_Street",
+        "snippet": "A London County Council blue plaque commemorates Prime Minister William Pitt the Younger who lived at 120 Baker Street from 1803 to 1804."
+      },
+      {
+        "title": "Baker Street: the world's first Underground | London Transport Museum",
+        "url": "https://www.ltmuseum.co.uk/whats-on/hidden-london/baker-street",
+        "snippet": "When it opened on 10 January 1863 as part of the Metropolitan Railway, Baker Street was home to the launch of a revolutionary idea –…"
+      },
+      {
+        "title": "Guide to Baker Street: History, Architecture, Business and Tourism – London Office Buzz",
+        "url": "https://londonofficespace.com/buzz/baker-street-guide/",
+        "snippet": "The history of Baker Street underground station can be traced back to 1863, when the station was opened as part of the Metropolitan line."
+      },
+      {
+        "title": "Baker Street, London: Sherlock Holmes, and Secrets Beyond 221B – Arup K. Chatterjee",
+        "url": "https://arupkchatterjee.com/2025/08/10/baker-street-london-sherlock-holmes-and-secrets-beyond-221b/",
+        "snippet": "Established in 1755, notable residents include H.G. Wells and William Pitt the Younger."
+      },
+      {
+        "title": "Baker Street, London: A Historic Street Full of Character and Culture",
+        "url": "https://www.penang-traveltips.com/europe/uk/england/london/baker-street.htm",
+        "snippet": "It was originally developed by the builder William Baker, after whom the street is named."
+      }
+    ]
+  }
+}

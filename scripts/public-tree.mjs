@@ -20,10 +20,10 @@ export const DEFAULT_REDACTIONS = 'scripts/public-redactions.txt'
 export const EXCLUDE = [
   /^AGENTS\.md$/, /^CLAUDE\.md$/, /^\.forgejo\//, /^\.orka(\/|$)/, /^\.orka-evidence(\/|$)/, /^\.claude(\/|$)/,
   /^\.env(\.|$)/, /^deployment\/README\.md$/, /^deployment\/compose\.template\.yaml$/, /^deployment\/.*secret/i,
-  /^scripts\/public-redactions\.txt$/,
+  /^scripts\/public-redactions\.txt$/, /^docs\/internal\//,
 ]
 // What must never exist in the output, whatever the list says (.env.example is documentation, not a secret).
-const FORBIDDEN = [/^\.orka(\/|$)/, /^\.env(\.(?!example$)|$)/, /^deployment\/.*secret/i, /^\.forgejo(\/|$)/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^scripts\/public-redactions\.txt$/]
+const FORBIDDEN = [/^\.orka(\/|$)/, /^\.env(\.(?!example$)|$)/, /^deployment\/.*secret/i, /^\.forgejo(\/|$)/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^scripts\/public-redactions\.txt$/, /^docs\/internal\//]
 
 export function parseRules(text) {
   const rules = []

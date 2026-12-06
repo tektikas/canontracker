@@ -7,9 +7,14 @@
 // web_search is dropped from the tools and the calculators stay. Page opens (web_search_call action open_page) don't use the
 // search budget; their URLs become candidate sources. The last allowed step, or the last quarter of the time, tells the model
 // to answer (tool_choice can only be "auto" on the Meta API, so a tool call there ends the run with an error).
+// NUXT_SEARCH_API=aiproxy swaps the built-in web_search for our own function tool of the same name: the loop runs each call
+// against the main connection's POST /search (aiproxy's Brave search), the results go back as the function output, each query counts
+// against the same search budget and every query is a trace step. Everything else below is unchanged.
 // Commentary messages (phase "commentary": "I'll look up…") are progress notes, never part of the answer.
 // Every model step and every tool run is one model_calls row (step index, tool, args, result summary, latency, tokens), so a
 // trace can be shown, with each model step's usage and cost (server/utils/usage.ts). Live failures surface; there is no recorded fallback here.
+import { searchViaAiproxy } from '../../shared/utils/search-api.ts'
+import { sourceHref } from '../../shared/utils/research.ts'
 import { modelFor, type ModelPurpose } from './settings.ts'
 import { refreshIfUnpriced } from './price-refresh.ts'
 import { caller, estimateTokens, METER_COLUMNS, meterValues, NO_USAGE, providerTokens, REPLAY, type Usage } from './usage.ts'
@@ -30,6 +35,9 @@ export type Effort = keyof typeof EFFORT
 export interface AgentToolCall { name: string, args: Record<string, unknown>, result: unknown, assumptions: string[], error: string | null }
 export interface AgentRun {
   text: string, toolCalls: AgentToolCall[], searches: string[], citations: { url: string, title: string }[], steps: number, tokens: number
+  /** With NUXT_SEARCH_API=aiproxy: the addresses (https, no credentials) the run's successful searches returned, the only web pages
+   * it may cite; null on the built-in path, where the provider's own search and page opens are the candidates. */
+  searched: string[] | null
 }
 
 interface OutputItem {
@@ -112,10 +120,11 @@ async function responses(body: Record<string, unknown>, deadline: number, platfo
 // Web search (the Responses API's built-in web_search tool) runs only at the provider itself: an OpenAI-compatible gateway
 // may accept the tool without running it (aiproxy, 2026-12-01: no web_search_call, empty output). NUXT_SEARCH_BASE_URL and
 // NUXT_SEARCH_API_KEY send a run that offers web search there, every step of it; empty = NUXT_META_BASE_URL and its key.
+// With NUXT_SEARCH_API=aiproxy the search connection is not used at all: the whole run goes to the main one (see aiproxySearch).
 interface PlatformRoute { base: string, key: () => string }
 export function platformRoute(webSearch: boolean): PlatformRoute {
   const c = useRuntimeConfig()
-  if (webSearch && c.searchBaseUrl) {
+  if (webSearch && c.searchBaseUrl && !searchViaAiproxy(c)) {
     const key = String(c.searchApiKey || '')
     if (!key) {
       console.error('[agent] NUXT_SEARCH_API_KEY is not set')
@@ -124,6 +133,73 @@ export function platformRoute(webSearch: boolean): PlatformRoute {
     return { base: String(c.searchBaseUrl).replace(/\/$/, ''), key: () => key }
   }
   return { base: c.metaBaseUrl, key: apiKey }
+}
+
+// The function tool that stands for web search when NUXT_SEARCH_API=aiproxy.
+const SEARCH_TOOL = {
+  type: 'function', name: 'web_search',
+  description: 'Search the web. Returns up to 8 results, each with a title, a url and a snippet. A snippet is not the page: open nothing yourself, and quote only sentences you know are on the page.',
+  parameters: { type: 'object', properties: { query: { type: 'string', description: 'The words to search for' } }, required: ['query'], additionalProperties: false },
+}
+const SEARCH_RESULTS = 8
+const SEARCH_TIMEOUT_MS = 30_000
+interface SearchResult { title: string, url: string, snippet: string }
+const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+
+// One query to aiproxy's POST {base}/search (Brave; Bearer key = the main connection's, never in a URL, the trace or an error).
+// Not retried (every request is billed). One abort signal (the search's own 30 s, or the run's remaining time if less) stays
+// active through the body, which is read as a stream and capped (SEARCH_MAX_BYTES, a larger stated length refused before reading).
+// Only HTTP 200 counts. A non-200, a timeout, an oversized or unreadable body, or a body without a usable result list comes back as
+// `error`, our own fixed sentence (never the provider's words, so it is the same for everyone who reads the trace), which the
+// caller shows as a failed step. A result is kept only with an https address without credentials (sourceHref); one without is
+// dropped, and a non-empty list with none left is a failed step. Nothing is ever made up.
+const SEARCH_MAX_BYTES = 512 * 1024
+async function aiproxySearch(query: string, deadline: number, platform: PlatformRoute): Promise<{ results: SearchResult[], error: string | null }> {
+  const fail = (error: string) => ({ results: [] as SearchResult[], error })
+  const ms = deadline - Date.now()
+  if (ms <= 0) return fail('Search failed: the run is out of time.')
+  const signal = AbortSignal.timeout(Math.min(SEARCH_TIMEOUT_MS, ms))
+  let text = ''
+  try {
+    const res = await fetch(`${platform.base}/search`, { method: 'POST', signal, redirect: 'error',
+      headers: { 'Authorization': `Bearer ${platform.key()}`, 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ query, count: SEARCH_RESULTS }) })
+    if (res.status !== 200) {
+      await res.body?.cancel().catch(() => {})
+      return fail(`Search failed: the search service answered ${res.status}.`)
+    }
+    const tooBig = () => fail('Search failed: the search service sent too much data.')
+    if (Number(res.headers.get('content-length')) > SEARCH_MAX_BYTES) {
+      await res.body?.cancel().catch(() => {})
+      return tooBig()
+    }
+    const chunks: Uint8Array[] = []
+    let size = 0
+    const reader = res.body?.getReader()
+    for (;;) {
+      const part = await reader?.read()
+      if (!part || part.done) break
+      size += part.value.byteLength
+      if (size > SEARCH_MAX_BYTES) {
+        await reader!.cancel().catch(() => {})
+        return tooBig()
+      }
+      chunks.push(part.value)
+    }
+    text = new TextDecoder().decode(Buffer.concat(chunks))
+  } catch (e) {
+    if (signal.aborted || /timeout|abort/i.test(`${(e as Error).name} ${(e as { cause?: { name?: string } }).cause?.name}`)) return fail('Search failed: the search service took too long.')
+    return fail('Search failed: the search service could not be reached.')
+  }
+  let list: unknown
+  try { list = (JSON.parse(text) as { results?: unknown } | null)?.results } catch { /* not JSON */ }
+  if (!Array.isArray(list)) return fail('Search failed: the search service sent no result list.')
+  const results = list.flatMap((r: Record<string, unknown> | null): SearchResult[] => {
+    // Never truncate a URL: its prefix can name a different page from the search result.
+    const url = typeof r?.url === 'string' && r.url.length <= 2000 ? sourceHref(r.url) : ''
+    return url ? [{ title: clean(r?.title, 300), url, snippet: clean(r?.snippet, 600) }] : []
+  }).slice(0, SEARCH_RESULTS)
+  if (list.length && !results.length) return fail('Search failed: the search service sent no usable results.')
+  return { error: null, results }
 }
 
 const URL_IN_TEXT = /https?:\/\/[^\s<>"')\]]+/g
@@ -141,18 +217,22 @@ export async function runAgent(o: {
   // State: stateless replay (store: false). Every item the model produced (reasoning as encrypted content, searches,
   // calls, messages) goes back in `input` with our outputs; previous_response_id is never used (with this include it is a 400).
   const items: unknown[] = [{ role: 'user', content: o.input }]
-  const run: AgentRun = { text: '', toolCalls: [], searches: [], citations: [], steps: 0, tokens: 0 }
-  const search = o.webSearch ? [{ type: 'web_search' }] : []
+  const run: AgentRun = { text: '', toolCalls: [], searches: [], citations: [], steps: 0, tokens: 0, searched: null }
+  const viaProxy = o.webSearch && searchViaAiproxy(useRuntimeConfig())
+  if (viaProxy) run.searched = []
+  const search = o.webSearch && !viaProxy ? [{ type: 'web_search' }] : []
+  const proxySearch = viaProxy ? [SEARCH_TOOL] : []
   const functions = o.tools.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }))
   const base = { purpose: o.purpose, target: o.target, modelId, projectId: o.projectId, effort: o.effort }
   let searchCalls = 0
 
   for (let step = 0; ; step++) {
     const searchesLeft = Math.max(0, limit.maxSearches - searchCalls)
-    const tools = [...(searchesLeft ? search : []), ...functions]
+    const searchOffered = searchesLeft ? [...search, ...proxySearch] : []
+    const tools = [...searchOffered, ...functions]
     // ponytail: max_tool_calls caps the request's total, not each kind, so one request can still search up to its calculator
     // allowance past the budget; the next step then has no web_search. Per-kind caps would need an API that has them.
-    const maxToolCalls = (searchesLeft && search.length ? searchesLeft : 0) + (functions.length ? limit.calcsPerStep : 0)
+    const maxToolCalls = (searchOffered.length ? searchesLeft : 0) + (functions.length ? limit.calcsPerStep : 0)
     // tool_choice only accepts "auto" on the Meta API, so the last step can't forbid tools: it asks for the answer instead.
     const last = step >= limit.maxSteps - 1 || deadline - Date.now() < limit.maxMs / 4 || !tools.length
     const nudge = last ? 'Step limit reached: give your final answer now, without calling more tools.' : null
@@ -246,6 +326,27 @@ export async function runAgent(o: {
           continue
         }
         const t1 = Date.now()
+        // Our web_search function (NUXT_SEARCH_API=aiproxy): each query is one search of the budget, spent whether or not it worked.
+        if (viaProxy && c.name === 'web_search') {
+          let query = ''
+          try { query = clean((JSON.parse(c.arguments || '{}') as { query?: unknown } | null)?.query, 400) } catch { /* no query */ }
+          let found: SearchResult[] = []
+          let error: string | null = null
+          if (!query) error = 'Give query: the words to search for.'
+          else if (searchCalls >= limit.maxSearches) error = `Not run: this run's ${plural(limit.maxSearches, 'search')} are used. Answer from what you have.`
+          else {
+            searchCalls++
+            run.searches.push(query)
+            const searched = await aiproxySearch(query, deadline, platform)
+            found = searched.results
+            error = searched.error
+            if (!error) run.searched!.push(...found.map(r => r.url))
+          }
+          recordStep({ ...base, step, tool: 'web_search', input: query || short(c.arguments ?? '', 400), status: error ? 'failed' : 'ok', latency: Date.now() - t1, tokens: null, error,
+            summary: error ? null : found.length ? `${plural(found.length, 'result')}: ${short(found.map(r => `${r.title || 'untitled'} <${r.url}>`).join(' | '), 600)}` : 'no results' })
+          items.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify(error ? { error } : { results: found, ...(!found.length && { note: 'No results for this query. Try other words.' }) }) })
+          continue
+        }
         const tool = o.tools.find(t => t.name === c.name)
         // A tool we never offered (a gateway's own, say omniroute_web_search, or a function named like a built-in) didn't run:
         // it is in the trace as such and the model is told, but it is no tool call of this run (not a failed calculation).

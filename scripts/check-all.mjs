@@ -156,7 +156,7 @@ try {
   // listed in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL). Probes that invite use the seats admin (already a site admin there); the others get
   // their own, signed up before a restart with its id.
   const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'voice-probe.mjs'])
-  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs'])
+  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'research-search-probe.mjs'])
   const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'entity-proposal-probe.mjs', 'document-role-probe.mjs'])
   for (const script of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s))) {
     // Restart for each probe so per-process rate limits cannot leak between suites.
@@ -301,6 +301,10 @@ try {
     // Site settings on live calls: the saved model and prompt override reach the API, and the trace says +o<hash8>.
     const admin = await startSiteAdmin('admin-settings-live', port, 'meta')
     try { await run('admin-settings-probe.mjs-live', process.execPath, ['scripts/admin-settings-probe.mjs', base, fake]) } finally { await stop(admin.child) }
+    // Research's web search through aiproxy's POST /v1/search (c177b): NUXT_SEARCH_API=aiproxy, the search connection pointed at a
+    // closed port so a run that used it would fail; the fake carries the real search reply.
+    const rs = await start('research-search', port, 'meta', { NUXT_SEARCH_API: 'aiproxy', NUXT_SEARCH_BASE_URL: 'http://localhost:9/v1', NUXT_SEARCH_API_KEY: 'search-key-unused' })
+    try { await run('research-search-probe.mjs', process.execPath, ['scripts/research-search-probe.mjs', base, fake]) } finally { await stop(rs.child) }
     await run('research-replay', process.execPath, ['scripts/research-replay.mjs', fake])
     // Review re-run crash window (c139): it starts its own meta-mode server on the app port, kills it while the critic's reply is
     // held, restarts it on the same database and resumes; counts written with the candidates survive.

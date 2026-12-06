@@ -6,8 +6,11 @@
 // Checks: commentary-phase messages never reach the answer, an opened page (open_page) is a candidate source and not a
 // search, max_tool_calls leaves room for calculators so one is still called when one search remains, search results are in
 // the trace, every request key was accepted by Meta on /responses, and a refused request fails once (no hidden retries).
+// Section 6: NUXT_SEARCH_API=aiproxy, web search as our own function tool run against aiproxy's POST /v1/search (c177b).
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { registerHooks } from 'node:module'
 
 const fake = process.argv[2] ?? 'http://localhost:4281'
 const dir = new URL('../server/assets/meta-fixtures/', import.meta.url)
@@ -18,10 +21,10 @@ const check = (label, actual, expected) => { assert.deepEqual(actual, expected, 
 const rows = []
 let baseUrl = `${fake}/v1`
 let request = { user: { id: 'usr_siteadmin' } } // what access() reads: a site admin on the web, unless a case says otherwise (operator-text.ts)
-let search = { searchBaseUrl: '', searchApiKey: '' }
+let search = { searchBaseUrl: '', searchApiKey: '', searchApi: '' }
 Object.assign(globalThis, {
   useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId: 'muse-spark-1.3', metaApiKey: 'fixture', modelMode: 'meta', ...search }),
-  useDb: () => ({ prepare: () => ({ all: () => [], run: (...a) => rows.push({ purpose: a[1], status: a[7], summary: a[9], error: a[10], step: a[13], tool: a[14] }) }) }),
+  useDb: () => ({ prepare: () => ({ all: () => [], run: (...a) => rows.push({ purpose: a[1], input: a[6], status: a[7], summary: a[9], error: a[10], step: a[13], tool: a[14] }) }) }),
   access: () => request,
   siteAdminEntries: () => ({ ids: new Set(['usr_siteadmin']), ignored: [] }),
   newId: p => `${p}_${rows.length}`,
@@ -168,4 +171,197 @@ check('no search route: web search runs use NUXT_META_BASE_URL as before', seen,
 globalThis.$fetch = realFetch
 baseUrl = `${fake}/v1`
 
+// 6. NUXT_SEARCH_API=aiproxy (c177b): web search is the function tool `web_search { query }`, run by the loop against the MAIN
+// connection's POST /search (aiproxy's Brave search, main key; the search connection set below is never used). Real recorded
+// shapes: the search reply is the fixture search-aiproxy, the model's call is Meta's function_call with our tool's name.
+const SEARCH_QUERY = 'Baker Street London history'
+const callSearch = query => ({ name: 'web_search', arguments: JSON.stringify({ query }) })
+// A stand-in in front of the fake: it forwards everything (so the recorded fixtures answer) and keeps what each request carried
+// (path, Authorization header) so the key can be checked; /v1/search can be taken over by `searchMode` for the cases the recordings
+// can't make (a body that never ends, an oversized body, hand-made result lists).
+const proxySeen = []
+let searchMode = null
+const proxy = createServer(async (req, res) => {
+  const chunks = []
+  for await (const c of req) chunks.push(c)
+  proxySeen.push([req.url, req.headers.authorization])
+  if (req.url === '/v1/search' && searchMode) return searchMode(res)
+  const up = await fetch(fake + req.url, { method: req.method, headers: { 'content-type': 'application/json', ...(req.headers.authorization && { authorization: req.headers.authorization }) }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined })
+  res.writeHead(up.status, { 'content-type': 'application/json' })
+  res.end(Buffer.from(await up.arrayBuffer()))
+})
+await new Promise(r => proxy.listen(0, '127.0.0.1', r))
+const proxyBase = `http://127.0.0.1:${proxy.address().port}/v1`
+baseUrl = proxyBase
+search = { searchBaseUrl: 'https://search-unused.example/v1', searchApiKey: 'search-key-unused', searchApi: 'aiproxy' }
+const proxyRun = async (entries, label) => {
+  rows.length = 0
+  proxySeen.length = 0
+  await fetch(`${fake}/_requests`)
+  await queue(entries)
+  const r = await agent()
+  const { requests, queued } = await fetch(`${fake}/_requests`).then(x => x.json())
+  assert.deepEqual(queued, [], `${label}: queue drained`)
+  return { run: r, requests }
+}
+const outputs = b => b.input.filter(i => i.type === 'function_call_output').map(i => JSON.parse(i.output))
+const recorded = fixtures['search-aiproxy'].body.results
+
+// 6a. A search that works: model → /search → model. The search goes to the main base with the main key, count 8; the built-in tool
+// is not offered; the results go back as the function output; the query is a trace step and in run.searches.
+EFFORT.low.maxSearches = 2
+let r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'search-aiproxy', 'responses-stateless-turn2'], 'aiproxy search')
+check('aiproxy: model, search, model — all on the main connection with the main key', [r6.requests.map(x => x.path), r6.requests.every(x => x.bearer), proxySeen],
+  [['/v1/responses', '/v1/search', '/v1/responses'], true, [['/v1/responses', 'Bearer fixture'], ['/v1/search', 'Bearer fixture'], ['/v1/responses', 'Bearer fixture']]])
+check('aiproxy: the search body is the query and count 8', r6.requests[1].body, { query: SEARCH_QUERY, count: 8 })
+check('aiproxy: no built-in web_search tool, ours is a function; no search results asked for', [r6.requests[0].body.tools.map(t => `${t.type}:${t.name}`), r6.requests[0].body.include], [['function:web_search', 'function:fall_time'], ['reasoning.encrypted_content']])
+check('aiproxy: web_search takes one required string, query', r6.requests[0].body.tools[0].parameters, { type: 'object', properties: { query: { type: 'string', description: 'The words to search for' } }, required: ['query'], additionalProperties: false })
+check('aiproxy: max_tool_calls = searches left + the calculator allowance', r6.requests[0].body.max_tool_calls, 2 + EFFORT.low.calcsPerStep)
+check('aiproxy: the results go back as the function output (title, url, snippet; nothing else)', outputs(r6.requests[2].body), [{ results: recorded.map(x => ({ title: x.title, url: x.url, snippet: x.snippet })) }])
+check('aiproxy: run.searches and no calculator call', [r6.run.searches, r6.run.toolCalls], [[SEARCH_QUERY], []])
+check('aiproxy: trace — the model step, the search step, the answer', r6.run.steps === 2 && rows.map(r => [r.step, r.tool, r.status, r.error]), [[0, null, 'ok', null], [0, 'web_search', 'ok', null], [1, null, 'ok', null]])
+check('aiproxy: the search step carries the query and the results', [rows[1].input, /^5 results: Baker Street - Wikipedia <https:\/\/en\.wikipedia\.org\/wiki\/Baker_Street> \| /.test(rows[1].summary)], [SEARCH_QUERY, true])
+assert.ok(!/Bearer|search-key|\bfixture\b/.test(JSON.stringify(rows)), 'the key is in no trace row')
+console.log('ok  no key in any trace row')
+
+// 6b. The search fails (500), answers with no result list, or the model sends no query: each is a failed step the model is told,
+// never a result; a failure still spends a search (billed), a missing query doesn't, and the run goes on to its answer.
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, { fixture: 'search-aiproxy', status: 500 }, 'responses-stateless-turn2'], 'search 500')
+check('aiproxy 500: a failed step, the model is told, no result passed on', [rows[1].tool, rows[1].status, rows[1].error, rows[1].summary, outputs(r6.requests[2].body)],
+  ['web_search', 'failed', 'Search failed: the search service answered 500.', null, [{ error: 'Search failed: the search service answered 500.' }]])
+check('aiproxy 500: the attempt is in run.searches and the run still answers', [r6.run.searches, r6.run.text.length > 0], [[SEARCH_QUERY], true])
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, { fixture: 'search-aiproxy', strip: ['results'] }, 'responses-stateless-turn2'], 'no result list')
+check('aiproxy 200 without results: a failed step', [rows[1].status, rows[1].error], ['failed', 'Search failed: the search service sent no result list.'])
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: { name: 'web_search', arguments: '{}' } }, 'responses-stateless-turn2'], 'no query')
+check('aiproxy no query: no request to /search, a failed step, no search spent', [r6.requests.map(x => x.path), rows[1].status, rows[1].error, r6.run.searches], [['/v1/responses', '/v1/responses'], 'failed', 'Give query: the words to search for.', []])
+
+// 6c. The budget: with one search allowed, the tool is dropped from the next request, and a call to it anyway is answered
+// "Not run" without a request to /search.
+EFFORT.low.maxSearches = 1
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'search-aiproxy', { fixture: 'responses-stateless-turn1', call: callSearch('Baker Street 221B') }, 'responses-stateless-turn2'], 'budget')
+check('aiproxy budget: web_search is offered only while a search is left', r6.requests.filter(x => x.path === '/v1/responses').map(x => x.body.tools.map(t => t.name)), [['web_search', 'fall_time'], ['fall_time'], ['fall_time']])
+check('aiproxy budget: one request to /search; the second call is "Not run"', [r6.requests.filter(x => x.path === '/v1/search').length, rows.filter(x => x.tool === 'web_search').map(x => [x.status, x.input, x.error])],
+  [1, [['ok', SEARCH_QUERY, null], ['failed', 'Baker Street 221B', 'Not run: this run\'s 1 search are used. Answer from what you have.']]])
+check('aiproxy budget: only the one search is counted', r6.run.searches, [SEARCH_QUERY])
+EFFORT.low.maxSearches = 2
+
+// 6d. Bodies and results the recordings can't make. Each is a failed step the model is told (our own fixed sentence), never a
+// result, and the run goes on to its answer. The body is read under the same signal as the request, with a byte cap.
+const fakeSearch = r => res => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(r)) }
+const good = recorded[0]
+const prefix = good.url.padEnd(2000, 'a')
+const overLimit = { ...good, url: prefix + '/history' }
+const FAILED = 'Search failed: the search service sent no usable results.'
+const odd = [
+  ['a result without a url', fakeSearch({ results: [{ title: 'No address', snippet: 'x' }] }), FAILED],
+  ['a result with an http: url', fakeSearch({ results: [{ title: 'Plain http', url: 'http://example.org/a', snippet: 'x' }] }), FAILED],
+  ['a result with credentials in the url', fakeSearch({ results: [{ title: 'Creds', url: 'https://user:pw@example.org/a', snippet: 'x' }] }), FAILED],
+  ['a result with an over-limit url', fakeSearch({ results: [overLimit] }), FAILED],
+  ['a javascript: url and a non-string url', fakeSearch({ results: [{ url: 'javascript:alert(1)' }, { url: 42 }, null] }), FAILED],
+  ['results that are not a list', fakeSearch({ results: { url: 'https://example.org/' } }), 'Search failed: the search service sent no result list.'],
+  ['a body that is not JSON', res => { res.writeHead(200); res.end('<html>nope</html>') }, 'Search failed: the search service sent no result list.'],
+  ['an HTTP 201', res => { res.writeHead(201, { 'content-type': 'application/json' }); res.end(JSON.stringify({ results: [good] })) }, 'Search failed: the search service answered 201.'],
+  ['an oversized body (stated length)', res => { res.writeHead(200, { 'content-length': String(600 * 1024) }); res.end(Buffer.alloc(600 * 1024, 32)) }, 'Search failed: the search service sent too much data.'],
+  ['an oversized body (chunked, no length)', res => { res.writeHead(200); res.write('{"results":['); for (let i = 0; i < 40; i++) res.write(Buffer.alloc(16 * 1024, 32)); res.end() }, 'Search failed: the search service sent too much data.'],
+]
+for (const [label, mode, error] of odd) {
+  searchMode = mode
+  r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], label)
+  check(`aiproxy ${label}: a failed step with our own sentence, told to the model, the run answers`, [rows[1].tool, rows[1].status, rows[1].error, rows[1].summary, outputs(r6.requests[1].body), r6.run.text.length > 0, r6.run.searched], ['web_search', 'failed', error, null, [{ error }], true, []])
+}
+// Valid and bad results together: the bad ones are skipped, the good one goes on, and only its address is a candidate source.
+searchMode = fakeSearch({ results: [{ title: 'No address' }, { title: 'Creds', url: 'https://user:pw@example.org/a' }, { title: 'Plain', url: 'http://example.org/a' }, overLimit, good] })
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], 'mixed results')
+check('aiproxy mixed results: only the usable one is forwarded, traced and allowed as a source', [outputs(r6.requests[1].body), rows[1].status, rows[1].summary.startsWith('1 result: Baker Street - Wikipedia <https://en.wikipedia.org/wiki/Baker_Street>'), r6.run.searched],
+  [[{ results: [{ title: good.title, url: good.url, snippet: good.snippet }] }], 'ok', true, [good.url]])
+// An empty list is a real answer ("no results"), not a failure.
+searchMode = fakeSearch({ results: [] })
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], 'empty list')
+check('aiproxy empty list: ok, "no results", nothing allowed as a source', [rows[1].status, rows[1].summary, r6.run.searched], ['ok', 'no results', []])
+// Failed searches allow nothing; the fixtures' own successful one allows its five addresses.
+searchMode = null
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, { fixture: 'search-aiproxy', status: 500 }, 'responses-stateless-turn2'], 'allowed after 500')
+check('aiproxy: after a failed search nothing is allowed as a source; the built-in path has no list at all', [r6.run.searched], [[]])
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'search-aiproxy', 'responses-stateless-turn2'], 'allowed after ok')
+check('aiproxy: after a search its result addresses are the allowed sources', r6.run.searched, recorded.map(x => x.url))
+
+// Observe the actual source fetch boundary, using the production filter and checker. Node needs the extensions that Nitro
+// normally resolves; the rate limiter is unused here. safeGet records calls and refuses network, so no page result is invented.
+const hooks = registerHooks({ resolve(s, c, next) { return next(['./calculators/index', '../../shared/utils/research'].includes(s) ? s + '.ts' : s, c) } })
+globalThis.fixedWindow = () => () => 0
+const { searchedOnly, checkSources } = await import('../server/utils/research.ts')
+hooks.deregister()
+const offList = { url: 'https://example.org/not-returned', title: 'Off-list', quote: '' }
+const cited = [...recorded, { ...good, url: prefix }, overLimit].map(s => ({ url: s.url, title: s.title, quote: '' })).concat(offList)
+const checkFetched = async (label, allowed, expected) => {
+  const fetched = []
+  const original = globalThis.safeGet
+  globalThis.safeGet = async url => { fetched.push(url); throw new Error('Replay spy: no outbound page request.') }
+  try {
+    const { kept } = searchedOnly(cited, allowed)
+    const sources = await checkSources(kept)
+    check(`${label}: safeGet receives only the exact returned URLs`, fetched, expected)
+    check(`${label}: only those sources reach storage`, sources.map(s => s.url), expected)
+  } finally { globalThis.safeGet = original }
+}
+await checkFetched('aiproxy successful search', r6.run.searched, recorded.map(s => s.url))
+// Reproduce the review's attack: the model cites the 2,000-character prefix of an over-limit search result.
+searchMode = fakeSearch({ results: [overLimit, good] })
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], 'over-limit beside good')
+await checkFetched('aiproxy over-limit result beside a usable one', r6.run.searched, [good.url])
+searchMode = fakeSearch({ results: [overLimit] })
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], 'over-limit only')
+await checkFetched('aiproxy failed search with only an over-limit result', r6.run.searched, [])
+searchMode = null
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, { fixture: 'search-aiproxy', status: 500 }, 'responses-stateless-turn2'], 'fetches after 500')
+await checkFetched('aiproxy failed search with HTTP 500', r6.run.searched, [])
+// The limit itself is accepted intact, not treated as over-limit.
+searchMode = fakeSearch({ results: [{ ...good, url: prefix }] })
+r6 = await proxyRun([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'], 'url at limit')
+await checkFetched('aiproxy URL exactly at the limit', r6.run.searched, [prefix])
+searchMode = null
+
+// 6e. A body that never ends: the signal stays on through the body, so the step fails at the run's deadline (here 2.5 s), well
+// before the search's own 30 s, and the connection is closed. The run then ends honestly (nothing runs past the deadline).
+const sockets = new Set()
+proxy.on('connection', s => { sockets.add(s); s.on('close', () => sockets.delete(s)) })
+let drip = null
+let dripping = 0
+searchMode = res => {
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.write('{"results":[')
+  dripping++
+  drip = setInterval(() => res.write(' '), 50)
+  res.on('close', () => { clearInterval(drip); dripping-- })
+}
+const maxMs = EFFORT.low.maxMs
+EFFORT.low.maxMs = 2_500
+rows.length = 0
+await fetch(`${fake}/_requests`)
+await queue([{ fixture: 'responses-stateless-turn1', call: callSearch(SEARCH_QUERY) }, 'responses-stateless-turn2'])
+const t0 = Date.now()
+const dead = await agent().then(() => null, e => e)
+const elapsed = Date.now() - t0
+await fetch(`${fake}/_requests`)
+await fetch(`${fake}/_queue`, { method: 'DELETE' })
+EFFORT.low.maxMs = maxMs
+searchMode = null
+const slow = rows.find(r => r.tool === 'web_search')
+check('aiproxy delayed body: the search step failed "took too long"', [slow?.status, slow?.error, slow?.summary], ['failed', 'Search failed: the search service took too long.', null])
+assert.ok(elapsed < 5_000, `the step ended at the run's deadline, not the search's 30 s (${elapsed} ms)`)
+console.log(`ok  aiproxy delayed body: ended on time (${elapsed} ms, deadline 2500 ms)`)
+check('aiproxy delayed body: the run ends honestly (no model request past the deadline), no answer made up', [dead instanceof Error, dripping], [true, 0])
+
+// 6f. Without NUXT_SEARCH_API=aiproxy nothing changes: the built-in tool, offered as before (sections 1–5 above).
+search = { searchBaseUrl: '', searchApiKey: '', searchApi: 'responses' }
+baseUrl = `${fake}/v1`
+await queue(['agent-stateless-search-turn1'])
+rows.length = 0
+await agent()
+req = await sent('searchApi=responses is the built-in tool', 1)
+check('searchApi=responses: web_search stays the built-in tool', req[0].tools.map(t => t.type), ['web_search', 'function'])
+search = { searchBaseUrl: '', searchApiKey: '', searchApi: '' }
+
+proxy.close()
+proxy.closeAllConnections()
 console.log('\nall research replay checks passed')

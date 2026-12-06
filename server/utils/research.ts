@@ -107,6 +107,16 @@ export function cleanUrl(raw: string) {
   }
 }
 
+/** With NUXT_SEARCH_API=aiproxy (`allowed` = what the run's searches returned) a web page can be cited only if a search returned it
+ * (compared as cleanUrl writes both): anything else is left out before it is fetched or stored, and named in `dropped`. allowed null
+ * (the built-in search) keeps everything, as before. */
+export function searchedOnly<T extends { url: string }>(list: T[], allowed: string[] | null): { kept: T[], dropped: string[] } {
+  if (!allowed) return { kept: list, dropped: [] }
+  const ok = new Set(allowed.map(cleanUrl).filter(Boolean))
+  const kept = list.filter(c => ok.has(cleanUrl(c.url)))
+  return { kept, dropped: [...new Set(list.filter(c => !kept.includes(c)).map(c => c.url))] }
+}
+
 // Only text pages are checked: anything else (images, archives, binaries) could "contain" a quote by accident.
 const TEXT_TYPES = /^(text\/(html|plain|xml)|application\/(xhtml\+xml|xml))$/i
 type Page = { text: string } | { notText: string } | { error: string }
@@ -373,13 +383,26 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     return { kind: 'followup', text: q, followup: { question: q, ...(options.length && { options }) } }
   }
   const draft = readDraft(out)
+  // Search through aiproxy: only pages a search returned may be cited. A claim's other pages and the fallback's are dropped before
+  // anything is fetched (the claim keeps its other sources; one left with none reads as model knowledge, never established).
+  const offList = new Set<string>()
+  for (const c of draft.claims) {
+    const web = searchedOnly(c.sources.filter(x => !x.document), run.searched)
+    web.dropped.forEach(u => offList.add(u))
+    c.sources = c.sources.filter(x => x.document || web.kept.includes(x))
+  }
+  const runCitations = searchedOnly(run.citations, run.searched)
+  runCitations.dropped.forEach(u => offList.add(u))
+  if (offList.size)
+    recordStep({ purpose: 'research', target, modelId: modelInfo('research').id, projectId: input.projectId, step: run.steps, tool: null, input: null, status: 'ok', latency: 0, tokens: null, error: null,
+      summary: `dropped ${offList.size} cited page${offList.size === 1 ? '' : 's'} no search returned (not fetched): ${[...offList].slice(0, 8).map(u => u.slice(0, 200)).join(' | ')}` })
   // Calculations are the calculators' calls only; a reference search is in the trace, and what it found is cited as a source.
   const calculations: ResearchCalculation[] = run.toolCalls.filter(c => CALCULATORS.some(t => t.name === c.name))
   const { claims, cited } = numberClaims(draft, calculations)
   // Fallback when the JSON names no source at all: the pages the model cited along the way (annotations or URLs in its text)
   // are listed, unattached to any claim; with no quote they read "not verified".
   if (!cited.length)
-    for (const c of run.citations) {
+    for (const c of runCitations.kept) {
       const url = cleanUrl(c.url)
       if (url && !cited.some(x => x.url === url) && cited.length < 8) cited.push({ url, title: c.title, quote: '' })
     }

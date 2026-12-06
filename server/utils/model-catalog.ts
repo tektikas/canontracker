@@ -1,3 +1,4 @@
+import { searchViaAiproxy } from '../../shared/utils/search-api.ts'
 import type { ModelPurpose, Price } from './settings.ts'
 
 // The model catalog: what each AI connection's GET {base}/models says it serves, so a site admin picks a model from a list and a
@@ -65,7 +66,7 @@ export function aiConnections(): Connection[] {
   const c = useRuntimeConfig()
   const main: Connection = { name: 'main', base: trimBase(c.metaBaseUrl), key: String(c.metaApiKey ?? '') }
   const all: Connection[] = [main]
-  if (c.searchBaseUrl) all.push({ name: 'search', base: trimBase(c.searchBaseUrl), key: String(c.searchApiKey ?? '') })
+  if (c.searchBaseUrl && !searchViaAiproxy(c)) all.push({ name: 'search', base: trimBase(c.searchBaseUrl), key: String(c.searchApiKey ?? '') })
   if (c.transcribeBaseUrl || c.transcribeApiKey)
     all.push({ name: 'transcribe', base: trimBase(c.transcribeBaseUrl || c.metaBaseUrl), key: String(c.transcribeApiKey || c.metaApiKey || '') })
   return all.filter((x, i) => !all.slice(0, i).some(y => y.base === x.base && y.key === x.key))

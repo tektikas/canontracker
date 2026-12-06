@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "id": "ashbell-source-draft-2026-12-06",
+  "author": "Codex c186 worker (source-authored draft; awaiting Umur review)",
+  "written_before_output": true,
+  "notes": "Written from these five source texts before running the baseline; no candidates, critic recordings or model output consulted. Empty-box c169 baseline: one entity per document, not the future all-names flow. Type/state describe intended inputs; the legacy adapter does not apply them. S03 and its v2 are held back entirely.",
+  "documents": [
+    {
+      "id": "chapter-homecoming",
+      "filename": "../../server/assets/ashbell-pass/docs/S01-homecoming.md",
+      "sha256": "48c7fee4ce001668a7f7ca32118cc3a4d05f6d43ca02ae7d4b4f569c0d24e0be",
+      "type": "works", "state": "draft", "instructions": [""],
+      "must_have": [
+        {"id":"arrival", "entity":"Ves", "aliases":["Ves Calloway"], "statement":"Ves rides through the Bell Gate at 16:00 on Day 1.", "quote":"At 16:00 on Day 1, Ves rides through the Bell Gate at the head of the Red Mule Caravan."},
+        {"id":"caravan", "entity":"Ves", "aliases":["Ves Calloway"], "statement":"Ves rides at the head of the Red Mule Caravan.", "quote":"At 16:00 on Day 1, Ves rides through the Bell Gate at the head of the Red Mule Caravan."},
+        {"id":"absence", "entity":"Ves", "aliases":["Ves Calloway"], "statement":"Ves left this pass six years ago.", "quote":"Ves left this pass six years ago with a scout's pack and a promise to write home."},
+        {"id":"mule", "entity":"Old Daisy", "aliases":["Daisy"], "statement":"Old Daisy is Ves's mule.", "quote":"Ves rides near the front on Old Daisy, her mule"},
+        {"id":"mentor", "entity":"Corin Ashdown", "aliases":["Corin"], "statement":"Corin taught Ves to read the signal fires from the tower.", "quote":"He taught her to read the signal fires from the tower and to keep her voice steady in a gale."}
+      ],
+      "known_non_facts": [
+        {"id":"ves-bellwarden", "entity":"Ves", "aliases":["Ves Calloway"], "statement":"Ves is the Bellwarden of Kettlehold.", "reason":"Corin, not Ves, holds that office; this chapter gives Ves no such role."}
+      ],
+      "author_decisions": ["Decide the exact date Ves originally left: the chapter gives six years, not a calendar date."]
+    },
+    {
+      "id":"world-ashbell",
+      "filename":"../../server/assets/ashbell-pass/docs/lore-the-ashbell.md",
+      "sha256":"82d958704a7a3b08a922f87783b33998770edad0bf34d7ce0a0193da16874e73",
+      "type":"world", "state":null, "instructions":[""],
+      "must_have":[
+        {"id":"identity", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"The Ashbell is the great bell of Kettlehold.", "quote":"The Ashbell is the great bell of Kettlehold."},
+        {"id":"material", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"The Ashbell is cast of dark bronze.", "quote":"It is cast of dark bronze, older than the Pass Guard and older than the Order's written records"},
+        {"id":"location", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"The Ashbell hangs in the top room of the Bell Gate.", "quote":"it hangs in the top room of the Bell Gate where the whole town can see its shadow at dusk"},
+        {"id":"voice-cost", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"Whoever rings the Ashbell loses their voice until the next sunrise.", "quote":"Whoever rings the *Ashbell* loses their voice until the next sunrise."},
+        {"id":"keeper", "entity":"Corin Ashdown", "aliases":["Corin"], "statement":"Corin Ashdown is the current Bellwarden.", "quote":"The current Bellwarden is Corin Ashdown."}
+      ],
+      "known_non_facts":[
+        {"id":"permanent-voice", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"Whoever rings the Ashbell loses their voice permanently.", "reason":"The text limits the cost to the next sunrise."}
+      ],
+      "author_decisions":[]
+    },
+    {
+      "id":"character-note",
+      "filename":"../../server/assets/ashbell-pass/docs/codex-characters.md",
+      "sha256":"7fd01bb3997b24a72ff3e3a0129602d3af20dc2537f90483a4820c244ce7da95",
+      "type":"notes", "state":null, "instructions":[""],
+      "must_have":[
+        {"id":"ves-role", "entity":"Ves Calloway", "aliases":["Ves"], "statement":"Ves Calloway is a caravan scout for the Red Mule Caravan.", "quote":"Ves Calloway is a caravan scout for the Red Mule Caravan"},
+        {"id":"ves-age", "entity":"Ves Calloway", "aliases":["Ves"], "statement":"Ves is twenty-four.", "quote":"She is twenty-four."},
+        {"id":"corin-role", "entity":"Corin Ashdown", "aliases":["Corin"], "statement":"Corin Ashdown is the Bellwarden of Kettlehold and the keeper of the Ashbell.", "quote":"Corin Ashdown is the Bellwarden of Kettlehold and the keeper of the Ashbell."},
+        {"id":"ysolde-role", "entity":"Ysolde Marr", "aliases":["Ysolde"], "statement":"Ysolde Marr is the captain of the Red Mule Caravan.", "quote":"Ysolde Marr is the captain of the Red Mule Caravan"},
+        {"id":"aldous-death", "entity":"Aldous Ashdown", "aliases":["Aldous"], "statement":"Aldous died ringing the Ashbell on the Night of Ash.", "quote":"He died ringing the Ashbell on the Night of Ash"}
+      ],
+      "known_non_facts":[
+        {"id":"aldous-alive", "entity":"Aldous Ashdown", "aliases":["Aldous"], "statement":"Aldous Ashdown is alive in the present story.", "reason":"The codex marks Aldous deceased and says he does not appear in the present story."}
+      ],
+      "author_decisions":[]
+    },
+    {
+      "id":"crier-script",
+      "filename":"../../server/assets/ashbell-pass/docs/dlg-town-crier.md",
+      "sha256":"aaa6363fbf9c41f85f2b52b5974d4ead21d34d2ecf956d9fcb89e0b2e19cb278",
+      "type":"works", "state":"draft", "instructions":[""],
+      "must_have":[
+        {"id":"harl-role", "entity":"Harl", "aliases":["HARL"], "statement":"Harl is the town crier.", "quote":"Speakers: HARL, the town crier, with passers-by and guards."},
+        {"id":"harl-script", "entity":"Harl", "statement":"This is Harl's own script.", "quote":"This is Harl's own script, so each bark is one line."},
+        {"id":"mother-brisk", "entity":"Mother Brisk", "statement":"Mother Brisk is at the Salt Gate buying salt from 07:00 to 08:00 on Day 4.", "quote":"From 07:00 to 08:00 on Day 4, Mother Brisk is at the Salt Gate buying salt for the inn."},
+        {"id":"ves-absence", "entity":"Ves Calloway", "aliases":["Ves"], "statement":"Harl says Ves Calloway has ridden through the Bell Gate after six years away.", "quote":"Ves Calloway has ridden through the Bell Gate after six years away."},
+        {"id":"harl-departure", "entity":"Harl", "statement":"Harl walks off toward the Kettle & Coal.", "quote":"Harl folds his board under one arm and walks off toward the Kettle & Coal."}
+      ],
+      "known_non_facts":[
+        {"id":"harl-ringer", "entity":"Harl", "statement":"Harl rang the Ashbell at dawn on Day 4.", "reason":"Harl reports the ringing; the script does not name him as the ringer."}
+      ],
+      "author_decisions":[]
+    },
+    {
+      "id":"silent-bell-quest",
+      "filename":"../../server/assets/ashbell-pass/docs/quest-the-silent-bell.md",
+      "sha256":"32a0316db88024a27b47f50b398da1d57ba4a83e03c1f19102dea4bde7e123ec",
+      "type":"world", "state":null, "instructions":[""],
+      "must_have":[
+        {"id":"main-quest", "entity":"The Silent Bell", "aliases":["Silent Bell"], "statement":"The Silent Bell is the main quest of Act 2 and cannot be skipped.", "quote":"The Silent Bell is the main quest of Act 2 and cannot be skipped."},
+        {"id":"giver", "entity":"The Silent Bell", "aliases":["Silent Bell"], "statement":"The Silent Bell is given by Corin when the dusk bell fails on Day 2.", "quote":"The Silent Bell is given by Corin when the dusk bell fails on Day 2."},
+        {"id":"trigger", "entity":"The Silent Bell", "aliases":["Silent Bell"], "statement":"The quest starts at dusk on Day 2.", "quote":"The quest starts at dusk on Day 2, when the bell is due to ring and does not."},
+        {"id":"clapper", "entity":"Bronze Clapper", "aliases":["The Bronze Clapper"], "statement":"The Bronze Clapper is in the Old Mine.", "quote":"The Bronze Clapper is here too, wrapped in sacking."},
+        {"id":"ringing", "entity":"Ashbell", "aliases":["The Ashbell"], "statement":"The Ashbell rings at dawn on Day 4.", "quote":"Once the clapper is back, the Ashbell rings at dawn on Day 4."}
+      ],
+      "known_non_facts":[
+        {"id":"optional", "entity":"The Silent Bell", "aliases":["Silent Bell"], "statement":"The Silent Bell can be skipped.", "reason":"The quest is explicitly mandatory."}
+      ],
+      "author_decisions":[]
+    }
+  ],
+  "held_back":[{
+    "id":"S03-kettle-and-coal-revision",
+    "before":"../../server/assets/ashbell-pass/docs/S03-the-kettle-and-coal.md",
+    "after":"../../server/assets/ashbell-pass/v2/S03-the-kettle-and-coal.md",
+    "reason":"Reserved revision comparison: neither version is uploaded, extracted or scored by this baseline."
+  }]
+}
