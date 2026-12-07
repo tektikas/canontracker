@@ -1,7 +1,15 @@
 <script setup lang="ts">
 // details: only what sits under the statement (Canon's one-line rows already show the statement and its badges).
-const props = defineProps<{ fact: Record<string, any>, sources?: boolean, details?: boolean }>()
+// hideKind: the page groups facts under headings that already say what they are (the entity page), so the kind chip goes.
+// dedupeQuote: a citation whose quote is the fact's own words shows only where it is, not the same sentence twice (c191f).
+// hideTime: the row already says the time (the entity page's timeline).
+const props = defineProps<{ fact: Record<string, any>, sources?: boolean, details?: boolean, hideKind?: boolean, dedupeQuote?: boolean, hideTime?: boolean }>()
 const calendar = useStoryCalendar()
+const plain = useFactText()
+const text = computed(() => plain(props.fact as FactTextInput))
+// Same words: letters and digits only, case and typography aside ("Lena Vogt, Thomas'ın kız kardeşidir" = its statement with a stop).
+const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, ' ').trim()
+const sameWords = (quote: string) => props.dedupeQuote && !!quote && [text.value, props.fact.statement ?? ''].some(t => fold(t) === fold(quote))
 // Facts a person added from a passage say so, apart from model-proposed ones: "Added by Ada from Harbor Night, line 12".
 const authored = computed(() => {
   if (props.fact.origin !== 'human') return ''
@@ -19,21 +27,20 @@ const outdatedWhy = computed(() => (props.fact.evidence ?? []).filter((e: Record
 
 <template>
   <div class="fact">
-    <div v-if="!details" class="row">
-      <UiBadge :tone="fact.status === 'pending' ? 'pencil' : 'accent'">{{ fact.kind }}</UiBadge>
-      <UiBadge v-if="fact.time_label" :tone="fact.precision === 'approximate' ? 'warn' : 'neutral'" :title="fact.precision === 'approximate' ? 'Approximate time' : undefined" class="when">{{ calendar.factLabel(fact) }}</UiBadge>
+    <div v-if="!details && (!hideKind || (fact.time_label && !hideTime) || fact.version > 1 || fact.recheck || fact.origin === 'sample')" class="row">
+      <UiBadge v-if="!hideKind" :tone="fact.status === 'pending' ? 'pencil' : 'accent'">{{ fact.kind }}</UiBadge>
+      <UiBadge v-if="fact.time_label && !hideTime" :tone="fact.precision === 'approximate' ? 'warn' : 'neutral'" :title="fact.precision === 'approximate' ? 'Approximate time' : undefined" class="when">{{ calendar.factLabel(fact) }}</UiBadge>
       <UiBadge v-if="fact.version > 1">v{{ fact.version }}</UiBadge>
       <UiBadge v-if="fact.recheck === 'outdated'" tone="bad" dot :title="`The quote this fact rests on changed in a newer version of its source (${outdatedWhy}). Re-check it.`">Evidence outdated</UiBadge>
       <UiBadge v-else-if="fact.recheck === 'unchanged'" tone="warn" title="Its source has a newer version; the quote reads the same there. Confirm to cite the newer version.">Source updated</UiBadge>
       <UiBadge v-if="fact.origin === 'sample'" tone="pencil" title="Loaded with a sample project. Its quote is verified, but no person reviewed or decided it.">Sample canon (preloaded)</UiBadge>
     </div>
-    <div v-if="!details" class="statement"><MentionText :text="fact.statement" /></div>
+    <!-- The fact in plain words (factText): "Odo’s age at Day 3: 27", "Ysolde says: …", else its statement. Never a predicate arrow. -->
+    <div v-if="!details" class="statement"><MentionText :text="text" /></div>
     <div v-if="authored" class="authored small"><UiIcon name="review" :size="13" />{{ authored }}</div>
     <div v-else-if="viaAgent" class="authored small"><UiIcon name="review" :size="13" />{{ viaAgent }}</div>
-    <!-- Without an object the triple dangles ("Arin → is"); the statement above already says it in full. -->
-    <div v-if="fact.object" class="triple">{{ fact.subject }} → {{ fact.predicate }} → {{ fact.object }}</div>
     <div v-if="sources && fact.evidence?.length" class="fact-sources">
-      <SourceRef v-for="ev in fact.evidence" :key="ev.id" :ev="ev" />
+      <SourceRef v-for="ev in fact.evidence" :key="ev.id" :ev="ev" :waiting="fact.status === 'pending'" :hide-quote="sameWords(ev.quote)" />
     </div>
   </div>
 </template>

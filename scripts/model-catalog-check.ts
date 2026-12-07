@@ -144,6 +144,59 @@ assert.deepEqual(settings.effectivePrice('muse-spark-1.3'), { input_per_m: 1, ca
 settings.resetSetting('price.muse-spark-1.3', actor)
 console.log('ok  refresh: persisted, outage keeps the list, throttled, recorded mode makes no call')
 
+// A combo is priced as aiproxy lists its backing model: zero is free, and an override still wins field by field.
+const combo = 'canontracker-extract-staging'
+const imageUsage = { ...tokens, input_tokens: 0, output_tokens: 0, unit_kind: 'images' as const, units: 1 }
+const audioUsage = { ...tokens, unit_kind: 'audio_seconds' as const, units: 60 }
+reply = { status: 200, body: fixture('models-combos') }
+await cat.refreshCatalogs()
+const combos = cat.parseModelList(fixture('models-combos'))!
+assert.equal(combos.length, 12, 'live capture: eight combos and four backing models')
+for (const [job, backing] of [['extract', 'sol-6.1'], ['critic', 'luna-6'], ['image', 'muse-image-1.0'], ['voice', 'muse-voice-transcribe-1.0']]) {
+  for (const suffix of ['', '-staging']) {
+    const id = `canontracker-${job}${suffix}`
+    const card = combos.find(m => m.id === id)!
+    const model = combos.find(m => m.id === backing)!
+    assert.deepEqual(settings.effectivePrice(id), settings.effectivePrice(backing), `${id}: every effective price field matches ${backing}`)
+    assert.deepEqual({ ...card, id: backing }, model, `${id}: backing model's catalog fields, including efforts`)
+  }
+}
+assert.equal(settings.effectivePrice('canontracker-image-staging')!.per_image, 0.01)
+near(settings.effectivePrice('canontracker-voice-staging')!.per_audio_min, 0.003, 'voice combo: per audio minute')
+assert.equal(costOf('canontracker-image-staging', imageUsage), 0.01, 'image combo: $0.01 per returned image')
+near(costOf('canontracker-voice-staging', { ...audioUsage, units: 36.76 }), 36.76 * 0.00005, 'voice combo: $0.00005 per audio second')
+console.log('ok  eight combo cards match backing models: image $0.01 each, voice $0.00005 per second')
+assert.deepEqual([settings.priceView(combo).price!.input_per_m, settings.priceView(combo).source.input_per_m], [0, 'connection'])
+assert.equal(costOf(combo, tokens), 0, 'text combo: catalog zero is free')
+assert.equal(costOf('canontracker-critic-staging', tokens), 0, 'critic combo: catalog zero is free')
+for (const u of [imageUsage, audioUsage]) assert.equal(costOf(combo, u), null, 'text combo has no image or audio price')
+for (const purpose of settings.WALLET_TEXT_PURPOSES) settings.saveSetting(`model.${purpose}`, combo, actor)
+assert.equal(settings.validateSetting('wallet.enforced', true), true, 'zero-priced combos allow enabling the wallet')
+settings.saveSetting(`price.${combo}`, { input_per_m: 1 }, actor)
+assert.deepEqual([settings.priceView(combo).price!.output_per_m, settings.priceView(combo).source.output_per_m], [0, 'connection'], 'input override keeps the catalog output rate')
+near(costOf(combo, tokens), 0.002, 'input override over free output')
+settings.saveSetting(`price.${combo}`, { input_per_m: 1, output_per_m: 4 }, actor)
+near(costOf(combo, tokens), 0.004, 'full paid override')
+for (const [id, u, expected] of [['canontracker-image-staging', imageUsage, 0.01], ['canontracker-voice-staging', audioUsage, 0.003]] as const) {
+  settings.saveSetting(`price.${id}`, { input_per_m: 1, output_per_m: 4 }, actor)
+  near(costOf(id, u), expected, 'text overrides leave image and audio catalog prices')
+  settings.resetSetting(`price.${id}`, actor)
+}
+settings.saveSetting(`price.${combo}`, { input_per_m: 0, output_per_m: 0, per_image: 0, per_audio_min: 0 }, actor)
+for (const u of [tokens, imageUsage, audioUsage]) assert.equal(costOf(combo, u), 0, 'explicit zero overrides are also free')
+settings.resetSetting(`price.${combo}`, actor)
+const paidCombo = fixture('models-combos')
+paidCombo.data.find((m: { id: string }) => m.id === combo).pricing = { prompt: '0.000001', completion: '0.000004' }
+reply = { status: 200, body: paidCombo }
+await cat.refreshCatalogs()
+near(costOf(combo, tokens), 0.004, 'non-zero catalog combo price is unchanged')
+assert.equal(costOf(combo, imageUsage), null, 'token-only catalog price cannot price an image')
+settings.saveSetting(`price.${combo}`, { input_per_m: 0, output_per_m: 0 }, actor)
+assert.equal(costOf(combo, tokens), 0, 'explicit free override wins over paid catalog rates')
+settings.resetSetting(`price.${combo}`, actor)
+for (const purpose of settings.WALLET_TEXT_PURPOSES) settings.resetSetting(`model.${purpose}`, actor)
+console.log('ok  combo pricing: catalog zero is free, wallet allowed, overrides win, paid catalog unchanged')
+
 // 7. When the wallet can't cost a call, the lists are asked again first (price-refresh.ts), on a clock of their own. Scenarios
 // from the c163 review (each on its own connection; "checked" = the boot or page-open check before it).
 const proxyList = fixture('models-aiproxy') as { data: { id: string, pricing?: Record<string, string> }[] }

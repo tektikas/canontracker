@@ -176,7 +176,7 @@ check('10 per IP per 10 min, the 11th: 429', limited.slice(0, 10).every(s => s =
 
 // ---------- 3. Sign-in, invites, e-mail confirmation and the demo still work ----------
 const studio = await admin('/api/studios', { method: 'POST', body: { name: `Waitlist Studio ${run}` } })
-const project = await admin('/api/projects', { method: 'POST', body: { name: 'Waitlist Project', studio_id: studio.data.id } })
+const project = await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Waitlist Project', studio_id: studio.data.id } })
 check('admin makes a studio and a project', studio.status === 200 && project.status === 200, [studio.status, project.status])
 const seats = await admin('/api/admin/settings', { method: 'PUT', body: { key: 'plan.free.seats', value: 10 } })
 check('admin raises plan.free.seats for this check', seats.status === 200, seats.status)

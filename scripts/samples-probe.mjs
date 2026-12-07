@@ -40,7 +40,7 @@ const load = (c, body, raw) => c('/api/demo/load', { method: 'POST', body, raw }
 const a = client()
 check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Samples Studio' } })).data
-check('create Lantern Row project', (await a('/api/projects', { method: 'POST', body: { name: 'Lantern Row (sample)', studio_id: studio.id } })).status, 200)
+check('create Lantern Row project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Lantern Row (sample)', studio_id: studio.id } })).status, 200)
 
 // 1. Sample canon is labelled as such: nobody authored or decided it, and every quote is in its passage word for word.
 check('load lantern-row', (await load(a, { set: 'lantern-row' })).status, 200)
@@ -76,7 +76,7 @@ for (const raw of ['{"set":', '[]', '"lantern-row"', 'null', '{"set": "nope"}'])
 
 // 3. expect_project: a switch from another tab between the page's switch and its load must not reset the wrong project.
 const projA = (await a('/api/me')).data.current.project.id
-const projB = (await a('/api/projects', { method: 'POST', body: { name: 'Race B', studio_id: studio.id } })).data
+const projB = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Race B', studio_id: studio.id } })).data
 check('switch to A', (await a(`/api/projects/${projA}/switch`, { method: 'POST' })).status, 200)
 check('switch to B (other tab)', (await a(`/api/projects/${projB.id}/switch`, { method: 'POST' })).status, 200)
 const bBefore = await shape()
@@ -116,7 +116,7 @@ for (let i = 1; i <= 5; i++) {
 }
 
 // An empty body still means Broken Tide (in its own project, so Lantern Row is untouched).
-check('create Broken Tide project', (await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide (demo)', studio_id: studio.id } })).status, 200)
+check('create Broken Tide project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide (demo)', studio_id: studio.id } })).status, 200)
 check('empty body loads broken-tide', (await load(a)).status, 200)
 const bt = (await a('/api/stats')).data
 check('broken-tide documents', bt.documents, 13)
@@ -139,7 +139,7 @@ else check('overlapping loads were refused at least once', refused > 0, true)
 
 // The Ashbell Pass: 28 documents filed in 8 folders with kinds and tags, preloaded wiki pages, recorded candidates, no canon.
 // Its beats are proven by scripts/ashbell-probe.mjs; here only that the set loads into its own project and leaves the others alone.
-check('create Ashbell project', (await a('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass (demo)', studio_id: studio.id } })).status, 200)
+check('create Ashbell project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass (demo)', studio_id: studio.id } })).status, 200)
 check('load ashbell-pass', (await load(a, { set: 'ashbell-pass' })).status, 200)
 const ab = (await a('/api/stats')).data
 check('ashbell-pass documents, no canon', [ab.documents, ab.canon], [28, 0])
@@ -160,7 +160,7 @@ for (const [set, name] of [['oz', 'The Oz books (sample)'], ['alice', 'Alice (sa
   const manifest = asset(set, 'manifest.json')
   const pages = asset(set, 'entities.json')
   const drafts = Object.entries(asset(set, 'candidates.json')).filter(([k]) => k !== '_note').reduce((n, [, l]) => n + l.length, 0)
-  check(`create ${set} project`, (await a('/api/projects', { method: 'POST', body: { name, studio_id: studio.id } })).status, 200)
+  check(`create ${set} project`, (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name, studio_id: studio.id } })).status, 200)
   const t = Date.now()
   check(`load ${set}`, (await load(a, { set })).status, 200)
   console.log(`--  ${set} load took ${Date.now() - t} ms`)

@@ -108,7 +108,7 @@ export async function buildDemoProjects(user: Who, studio: Place) {
   const projects: DemoProject[] = []
   for (const [set, name] of DEMO_PROJECTS) {
     const id = newId('prj')
-    db.prepare('insert into projects (id, studio_id, name, created_at) values (?, ?, ?, ?)').run(id, studio.id, name, now())
+    db.prepare('insert into projects (id, studio_id, name, created_at, auto_extract) values (?, ?, ?, ?, 0)').run(id, studio.id, name, now())
     await inProject({ user, project: projectRow(id), studio, role: 'owner' }, async () => {
       await loadSample(set)
       await nextTurn()

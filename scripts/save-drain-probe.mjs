@@ -28,7 +28,7 @@ const tick = () => new Promise(r => setTimeout(r, 0))
 
 await api('/api/auth/signup', { method: 'POST', body: { name: 'Drain', email: `drain-${Date.now().toString(36)}@probe.test`, password: 'correct horse' } })
 const studio = await api('/api/studios', { method: 'POST', body: { name: 'Drain Studio' } })
-await api('/api/projects', { method: 'POST', body: { studio_id: studio.id, name: 'Drain' } })
+await api('/api/projects', { method: 'POST', body: { auto_extract: true, studio_id: studio.id, name: 'Drain' } })
 const draft = await api('/api/drafts', { method: 'POST', body: { title: 'Harbor', kind: 'scene', content: 'Saved text.' } })
 const me = await api('/api/me')
 

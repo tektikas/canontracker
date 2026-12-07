@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto'
 import type { RecheckState, StaleCitation } from './recheck'
 import { latestReleaseKey, previousReleaseKey } from '../../shared/utils/releases.ts'
 import { detectLanguage } from '../../shared/utils/language.ts'
+import { backfillFactLinks } from './fact-links-core.ts'
+import { defaultDocumentType, isDocumentType, isWorkState, roleOfType, workStateFor, type LibraryType, type WorkState } from '../../shared/utils/document-type.ts'
 
 // Bump when the schema changes; a mismatched local demo DB is rebuilt (it holds demo data only).
 export const SCHEMA_VERSION = 17
@@ -122,10 +124,13 @@ create table if not exists facts (
 );
 -- checked_version: a canon citation whose quote is gone from a newer version of its source, and that a person chose to keep
 -- as it is: the source version they checked it against. A later version asks again. (server/utils/recheck.ts)
+-- repinned_to (c181): a canon citation whose quote the next version still holds exactly once is re-pinned there: a NEW evidence row
+-- on that version, this old row stays (so its quote still opens the revision it came from) and names it here. A row with
+-- repinned_to null is a fact's current citation; the others are its history. (server/utils/recheck.ts)
 create table if not exists evidence (
   id text primary key, fact_id text not null references facts(id), document_id text not null,
   passage_id text, quote text not null, verified integer not null, support text not null default 'states', project_id text not null,
-  checked_version integer
+  checked_version integer, repinned_to text
 );
 -- origin: rule (deterministic code) | model (model-suggested, labeled as such)
 -- severity: hard (breaks canon) | soft (worth a look); set from the rule's default, a person can change it (audited)
@@ -400,6 +405,32 @@ create table if not exists entity_proposals (
   error text, error_code text -- status failed (a background run, MCP): the member wording (plainOf) and a wallet code
 );
 create index if not exists entity_proposals_project on entity_proposals(project_id, created_at);
+-- Entity generation (c182, server/utils/entity-generation.ts): one run of "Create entity" on one document version. The
+-- instruction a person (or an agent) typed is stored with what it produced, so the baseline can re-run it. mode: names (box
+-- empty: a tick-list), scoped (box filled: only the names it asks for), update (box filled, "edit X from this": new / changed /
+-- conflicting against the entity's facts). status: reading (the names step) -> offered (names to tick, or a same-person question
+-- to answer) -> extracting -> done | failed. names: the names offered (JSON: name, aliases, type, unnamed, quote, match,
+-- question); dropped_names: names the AI gave that the text or the instruction's scope didn't hold. ticked / answers: what the
+-- caller chose. results: per entity the page (existing, made, or a name-only stub), the pending candidates made (origin
+-- entity-run:<id>) with their class, what was merged or skipped and what was dropped and why. scope_question: an instruction's
+-- name that fits more than one offered name ("Update Thomas"), answered by ticking. created_by / token_id started the run,
+-- completed_by / completed_token_id sent the ticked names (web or MCP). A new table (no version bump).
+create table if not exists entity_runs (
+  id text primary key, project_id text not null, document_id text not null, version integer not null,
+  instruction text, mode text not null, status text not null,
+  names text not null default '[]', dropped_names text not null default '[]', scope_question text, ticked text, answers text, results text not null default '[]',
+  model_id text, prompt_versions text not null default '{}', names_call_id text,
+  created_by text not null, token_id text, completed_by text, completed_token_id text, created_at text not null, updated_at text not null,
+  error text, error_code text
+);
+create index if not exists entity_runs_project on entity_runs(project_id, created_at);
+-- Which entities a fact belongs to (v1.1.0 contract: role subject | object | speaker | participant). c184 owns this table and
+-- its backfill; c182 writes links through linkFact (server/utils/fact-entities.ts) for the candidates entity generation makes.
+create table if not exists fact_entities (
+  fact_id text not null, entity_id text not null, role text not null, project_id text not null,
+  primary key (fact_id, entity_id, role)
+);
+create index if not exists fact_entities_entity on fact_entities(project_id, entity_id);
 create index if not exists facts_project on facts(project_id, status);
 create index if not exists evidence_fact on evidence(fact_id);
 create index if not exists passages_document on passages(document_id);
@@ -477,6 +508,117 @@ function guardSchema() {
   throw refused
 }
 
+// Columns added in place, no version bump: useDb() adds every one a database lacks when it opens. Exported so a fixture built
+// from SCHEMA gets the real data shape too (scripts/unmerge-edges.mjs reads it like SCHEMA). drafts.base_document_id (the version
+// an edit draft started from; null on older drafts = unknown); model_calls.step/tool/tokens/effort (an agent run's step index, the
+// tool a row ran, tokens the model used, its effort level); projects.research_profile (JSON, see shared/utils/research.ts);
+// critic_opinions.canon_seen (for a table from before it). passages.start_ms/end_ms/speaker (recording transcripts); null on every
+// text document.
+export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_calls', 'step', 'integer'], ['model_calls', 'tool', 'text'],
+  ['model_calls', 'tokens', 'integer'], ['model_calls', 'effort', 'text'], ['projects', 'research_profile', `text not null default '{}'`],
+  ['model_calls', 'answered_model', 'text'], // provider response.model; old rows and replays stay null
+  ['critic_opinions', 'canon_seen', `text not null default ''`], ['passages', 'start_ms', 'integer'], ['passages', 'end_ms', 'integer'], ['passages', 'speaker', 'text'],
+  // api_tokens.level: propose (reads, proposals, model runs) or full (acts as its owner); tokens from before it are propose.
+  // *_token: the API token a decision was made through (null = in the web app), shown as "via agent <name>".
+  ['api_tokens', 'level', `text not null default 'propose'`], ['facts', 'decided_token', 'text'], ['conflicts', 'decided_token', 'text'],
+  ['changes', 'decided_token', 'text'], ['changes', 'reverted_token', 'text'],
+  // facts.subject_type/object_type: what extraction said each name is (NAME_TYPES in model.ts); null = not said (Add fact, MCP, older runs).
+  ['facts', 'subject_type', 'text'], ['facts', 'object_type', 'text'],
+  // documents.kind_source: who set the kind (person | manuscript | ai | name, see importer.ts); null on older rows = guessed from the name.
+  ['documents', 'kind_source', 'text'],
+  // documents.archived_at/archived_by: hidden from the Library, reading order and book exports (set on every version row of a
+  // document); null = not archived. Canon citing an archived document stays canon.
+  ['documents', 'archived_at', 'text'], ['documents', 'archived_by', 'text'],
+  // users.guest: 1 = a "Try the demo" account (server/api/auth/guest.post.ts): no email of its own, no usable password.
+  ['users', 'guest', 'integer not null default 0'],
+  // users.email_verified_at: when the person confirmed their e-mail (server/utils/mail.ts); null = not yet. Changing the e-mail clears it.
+  ['users', 'email_verified_at', 'text'],
+  // model_calls metering (server/utils/usage.ts): who caused the call, what it used and what it cost. Older rows: null / 0.
+  ['model_calls', 'studio_id', 'text'], ['model_calls', 'user_id', 'text'], ['model_calls', 'input_tokens', 'integer'], ['model_calls', 'output_tokens', 'integer'],
+  ['model_calls', 'units', 'real'], ['model_calls', 'unit_kind', 'text'], ['model_calls', 'cost_usd', 'real'], ['model_calls', 'usage_source', 'text'],
+  ['model_calls', 'usage_missing', 'integer not null default 0'], ['model_calls', 'price_missing', 'integer not null default 0'],
+  // model_calls.detached_at: a billed row kept by a project reset as ledger only (resetData); hidden from every trace view.
+  ['model_calls', 'detached_at', 'text'],
+  // studios.stripe_customer_id: the studio's Stripe customer (server/utils/billing.ts); null until its owner first opens Checkout.
+  ['studios', 'stripe_customer_id', 'text'],
+  // subscriptions.addon: a Team subscription's AI limit add-on item as Stripe holds it now (c166, server/utils/billing.ts
+  // storeSubscription): 2 | 5, null = none; what renews next. What a period gets is never kept here: it comes from the paid
+  // invoice lines in addon_lines (c167, wallet.ts addonMultiplier).
+  ['subscriptions', 'addon', 'integer'],
+  // extractions.error_code: the wallet refusal code (AI_TRIAL_NEEDS_EMAIL…) of a failed run, so the Library renders the row from the studio's current state. Older rows: derived from the message.
+  ['extractions', 'error_code', 'text'],
+  // users.disabled_at: an operator disabled the account (server/utils/admin-users.ts); null = active. Disabled accounts can't log
+  // in, their sessions and API tokens stop at the next request. Users are never deleted.
+  ['users', 'disabled_at', 'text'],
+  // users.palette: the colour palette the person picked (shared/utils/palettes.ts); null or an unknown value = the default.
+  ['users', 'palette', 'text'],
+  // facts.auto_rejected_doc/auto_rejected_reason: a pending candidate the system rejected when its document got a newer
+  // version (importer.ts judgePendingCandidates): that version's id and why (changed | removed). Null = a person's decision.
+  ['facts', 'auto_rejected_doc', 'text'], ['facts', 'auto_rejected_reason', 'text'],
+  // facts.rerun_closed: the review re-run (review_reruns.id) that closed this pending candidate; null otherwise. Not a decision on
+  // its merits: extraction makes the same candidate again (server/utils/rerun-review.ts).
+  ['facts', 'rerun_closed', 'text'],
+  // review_rerun_docs.stored/created_ids: a re-run's candidates for that document are committed (same transaction as the
+  // candidates, extractInto onStored) and which ones; Resume finishes such a document without reading it again.
+  ['review_rerun_docs', 'stored', 'integer not null default 0'], ['review_rerun_docs', 'created_ids', "text not null default '[]'"],
+  // projects.language: the language everything the AI writes for the project is in (a code from shared/utils/language.ts
+  // LANGUAGES, or a name a person typed); null = not detected yet. language_source: detected | person | sample.
+  ['projects', 'language', 'text'], ['projects', 'language_source', 'text'],
+  // projects.calendar: the story calendar (JSON, shared/utils/story-calendar.ts; null = story days D1, D2 …). Labels only:
+  // story times stay day numbers in every table.
+  ['projects', 'calendar', 'text'],
+  // projects.calendar_suggest: the AI's calendar suggestion on the project's first import (server/utils/calendar-suggest.ts):
+  // null = never asked; asking | waiting (a wallet refusal: asked again after the next extraction the AI runs) |
+  // none | failed (asked once, nothing to offer) | suggested | dismissed | used (a person saved it) |
+  // person (a person set the calendar first) | sample (samples stay story days). calendar_suggestion: the grounded suggestion
+  // (JSON, shared/utils/calendar-suggestion.ts) while it is offered; calendar_suggested_at: when it was stored; calendar_suggest_doc: the document version it reads.
+  ['projects', 'calendar_suggest', 'text'], ['projects', 'calendar_suggestion', 'text'], ['projects', 'calendar_suggested_at', 'text'], ['projects', 'calendar_suggest_doc', 'text'],
+  // research_notes.settled: JSON { weak, claims } when the model said "established" and the app shows it as speculative
+  // because claims lack a verified source or calculation (server/utils/research.ts settleVerdict); null = not downgraded.
+  // The UI words it (English chrome); why stays the AI's own text in the project's language.
+  ['research_notes', 'settled', 'text'],
+  // documents.timeline_id: the timeline a document (every version row of it, like folder_id) belongs to; null = main.
+  // facts.timeline_id: a person's per-fact override ('main' or a timeline id); null = the fact follows its document
+  // (its first citation's). Effective timeline = override ?? document ?? main (server/utils/timelines.ts).
+  // continuity_runs.timeline_id: the one timeline a continuity run read canon for; messages.timeline_id: the timeline an Ask
+  // question was asked on (null = none chosen: a where-question then answers per timeline).
+  ['documents', 'timeline_id', 'text'], ['facts', 'timeline_id', 'text'], ['continuity_runs', 'timeline_id', 'text'], ['messages', 'timeline_id', 'text'],
+  // timelines.calendar: a branch's own story calendar (JSON, same shape as projects.calendar); null = the project calendar
+  // (every timeline made before). Labels only: times stay day numbers (server/utils/calendar.ts calendars()).
+  ['timelines', 'calendar', 'text'],
+  // documents.role: canon (AI review reads it and proposes candidates) | reference (research material: searchable, read by
+  // Research, never extracted). On every version row of a document, like folder_id; a new version inherits it. Every
+  // document from before it is a canon source (server/utils/document-role.ts).
+  // facts.role_closed: the role switch (document.role_set switch_id) that closed this pending candidate when its source was
+  // set to reference; null otherwise. Not a decision on its merits: extraction makes it again, fresh, on switch-back.
+  ['documents', 'role', `text not null default 'canon'`], ['facts', 'role_closed', 'text'],
+  // facts.speaker: a claim's speaker (kind 'claim', c184: "Thomas says …"), the name as written; linked with role 'speaker' in
+  // fact_entities. Null on every other fact and on claims from before it.
+  ['facts', 'speaker', 'text'],
+  // facts.participants: JSON array of the other names a sentence involves (per-entity extraction's "about", c184), each linked
+  // with role 'participant'; null on every fact without any.
+  ['facts', 'participants', 'text'],
+  // projects.auto_extract: 1 = an upload (web, MCP) runs AI extraction on the new version, as before v1.1.0; 0 = it doesn't
+  // (facts come from Create entity, Add fact and MCP proposals). Projects that exist when the column is added keep 1; a new
+  // project is made with 0 (server/api/projects/index.post.ts and every other insert into projects). Sample loads always replay.
+  ['projects', 'auto_extract', 'integer not null default 1'],
+  // documents.type: works | world | research | notes; documents.work_state: draft | finished | published for works, null
+  // otherwise (card c180, shared/utils/document-type.ts). On every version row of a document, like role; a new version inherits
+  // them; only a person changes them (server/utils/document-role.ts setDocumentTypes). role stays, derived from the type.
+  // Null type = a row from before the column: mapped once below (migrateDocumentTypes).
+  ['documents', 'type', 'text'], ['documents', 'work_state', 'text'],
+  // evidence.repinned_to (c181): the evidence row that re-pinned this canon citation on a newer version of its source; null =
+  // a current citation (every older row), else history, kept so the old quote still opens its revision (recheck.ts repinCitations).
+  ['evidence', 'repinned_to', 'text'],
+  // entity_runs.missing (c192): JSON array of the names an instruction asks for that the document's text doesn't hold ("Update
+  // Corin" on a text with no Corin), so the dialog says so instead of "nothing new"; null on runs from before it and on runs
+  // without an instruction (server/utils/entity-generation.ts readNames).
+  ['entity_runs', 'missing', 'text'],
+  // entity_runs.unsupported_words (c192f): JSON array of the words and numbers an instruction says that the document never
+  // does ("40" in "Update Lena: Lena is 40 years old."), as typed, so the dialog says the text doesn't say them and the box
+  // never adds facts; null on runs from before it and on runs without an instruction (entity-generation.ts readNames).
+  ['entity_runs', 'unsupported_words', 'text']] as const
+
 // The connection is shared only once it is fully set up: if the upgrade fails, it is closed and the next request tries again.
 // A refused database (guardSchema) is never opened for writing, and stays refused.
 export function useDb() {
@@ -524,88 +666,9 @@ export function useDb() {
       throw new Error(`[db] ${DB_FILE} changed to schema version ${user_version} after it was checked; not opened`)
     }
     conn.exec(SCHEMA)
-    // Columns added in place, no version bump: drafts.base_document_id (the version an edit draft started from; null on older
-    // drafts = unknown); model_calls.step/tool/tokens/effort (an agent run's step index, the tool a row ran, tokens the model used, its effort level);
-    // projects.research_profile (JSON, see shared/utils/research.ts); critic_opinions.canon_seen (for a table from before it).
-    // passages.start_ms/end_ms/speaker (recording transcripts); null on every text document.
+    // Columns added in place, no version bump (ADD_COLUMNS above).
     const hadSeenColumn = (conn.prepare('pragma table_info(users)').all() as { name: string }[]).some(r => r.name === 'last_seen_release')
-    for (const [table, column, type] of [['drafts', 'base_document_id', 'text'], ['model_calls', 'step', 'integer'], ['model_calls', 'tool', 'text'],
-      ['model_calls', 'tokens', 'integer'], ['model_calls', 'effort', 'text'], ['projects', 'research_profile', `text not null default '{}'`],
-      ['critic_opinions', 'canon_seen', `text not null default ''`], ['passages', 'start_ms', 'integer'], ['passages', 'end_ms', 'integer'], ['passages', 'speaker', 'text'],
-      // api_tokens.level: propose (reads, proposals, model runs) or full (acts as its owner); tokens from before it are propose.
-      // *_token: the API token a decision was made through (null = in the web app), shown as "via agent <name>".
-      ['api_tokens', 'level', `text not null default 'propose'`], ['facts', 'decided_token', 'text'], ['conflicts', 'decided_token', 'text'],
-      ['changes', 'decided_token', 'text'], ['changes', 'reverted_token', 'text'],
-      // facts.subject_type/object_type: what extraction said each name is (NAME_TYPES in model.ts); null = not said (Add fact, MCP, older runs).
-      ['facts', 'subject_type', 'text'], ['facts', 'object_type', 'text'],
-      // documents.kind_source: who set the kind (person | manuscript | ai | name, see importer.ts); null on older rows = guessed from the name.
-      ['documents', 'kind_source', 'text'],
-      // documents.archived_at/archived_by: hidden from the Library, reading order and book exports (set on every version row of a
-      // document); null = not archived. Canon citing an archived document stays canon.
-      ['documents', 'archived_at', 'text'], ['documents', 'archived_by', 'text'],
-      // users.guest: 1 = a "Try the demo" account (server/api/auth/guest.post.ts): no email of its own, no usable password.
-      ['users', 'guest', 'integer not null default 0'],
-      // users.email_verified_at: when the person confirmed their e-mail (server/utils/mail.ts); null = not yet. Changing the e-mail clears it.
-      ['users', 'email_verified_at', 'text'],
-      // model_calls metering (server/utils/usage.ts): who caused the call, what it used and what it cost. Older rows: null / 0.
-      ['model_calls', 'studio_id', 'text'], ['model_calls', 'user_id', 'text'], ['model_calls', 'input_tokens', 'integer'], ['model_calls', 'output_tokens', 'integer'],
-      ['model_calls', 'units', 'real'], ['model_calls', 'unit_kind', 'text'], ['model_calls', 'cost_usd', 'real'], ['model_calls', 'usage_source', 'text'],
-      ['model_calls', 'usage_missing', 'integer not null default 0'], ['model_calls', 'price_missing', 'integer not null default 0'],
-      // model_calls.detached_at: a billed row kept by a project reset as ledger only (resetData); hidden from every trace view.
-      ['model_calls', 'detached_at', 'text'],
-      // studios.stripe_customer_id: the studio's Stripe customer (server/utils/billing.ts); null until its owner first opens Checkout.
-      ['studios', 'stripe_customer_id', 'text'],
-      // subscriptions.addon: a Team subscription's AI limit add-on item as Stripe holds it now (c166, server/utils/billing.ts
-      // storeSubscription): 2 | 5, null = none; what renews next. What a period gets is never kept here: it comes from the paid
-      // invoice lines in addon_lines (c167, wallet.ts addonMultiplier).
-      ['subscriptions', 'addon', 'integer'],
-      // extractions.error_code: the wallet refusal code (AI_TRIAL_NEEDS_EMAIL…) of a failed run, so the Library renders the row from the studio's current state. Older rows: derived from the message.
-      ['extractions', 'error_code', 'text'],
-      // users.disabled_at: an operator disabled the account (server/utils/admin-users.ts); null = active. Disabled accounts can't log
-      // in, their sessions and API tokens stop at the next request. Users are never deleted.
-      ['users', 'disabled_at', 'text'],
-      // users.palette: the colour palette the person picked (shared/utils/palettes.ts); null or an unknown value = the default.
-      ['users', 'palette', 'text'],
-      // facts.auto_rejected_doc/auto_rejected_reason: a pending candidate the system rejected when its document got a newer
-      // version (importer.ts judgePendingCandidates): that version's id and why (changed | removed). Null = a person's decision.
-      ['facts', 'auto_rejected_doc', 'text'], ['facts', 'auto_rejected_reason', 'text'],
-      // facts.rerun_closed: the review re-run (review_reruns.id) that closed this pending candidate; null otherwise. Not a decision on
-      // its merits: extraction makes the same candidate again (server/utils/rerun-review.ts).
-      ['facts', 'rerun_closed', 'text'],
-      // review_rerun_docs.stored/created_ids: a re-run's candidates for that document are committed (same transaction as the
-      // candidates, extractInto onStored) and which ones; Resume finishes such a document without reading it again.
-      ['review_rerun_docs', 'stored', 'integer not null default 0'], ['review_rerun_docs', 'created_ids', "text not null default '[]'"],
-      // projects.language: the language everything the AI writes for the project is in (a code from shared/utils/language.ts
-      // LANGUAGES, or a name a person typed); null = not detected yet. language_source: detected | person | sample.
-      ['projects', 'language', 'text'], ['projects', 'language_source', 'text'],
-      // projects.calendar: the story calendar (JSON, shared/utils/story-calendar.ts; null = story days D1, D2 …). Labels only:
-      // story times stay day numbers in every table.
-      ['projects', 'calendar', 'text'],
-      // projects.calendar_suggest: the AI's calendar suggestion on the project's first import (server/utils/calendar-suggest.ts):
-      // null = never asked; asking | waiting (a wallet refusal: asked again after the next extraction the AI runs) |
-      // none | failed (asked once, nothing to offer) | suggested | dismissed | used (a person saved it) |
-      // person (a person set the calendar first) | sample (samples stay story days). calendar_suggestion: the grounded suggestion
-      // (JSON, shared/utils/calendar-suggestion.ts) while it is offered; calendar_suggested_at: when it was stored; calendar_suggest_doc: the document version it reads.
-      ['projects', 'calendar_suggest', 'text'], ['projects', 'calendar_suggestion', 'text'], ['projects', 'calendar_suggested_at', 'text'], ['projects', 'calendar_suggest_doc', 'text'],
-      // research_notes.settled: JSON { weak, claims } when the model said "established" and the app shows it as speculative
-      // because claims lack a verified source or calculation (server/utils/research.ts settleVerdict); null = not downgraded.
-      // The UI words it (English chrome); why stays the AI's own text in the project's language.
-      ['research_notes', 'settled', 'text'],
-      // documents.timeline_id: the timeline a document (every version row of it, like folder_id) belongs to; null = main.
-      // facts.timeline_id: a person's per-fact override ('main' or a timeline id); null = the fact follows its document
-      // (its first citation's). Effective timeline = override ?? document ?? main (server/utils/timelines.ts).
-      // continuity_runs.timeline_id: the one timeline a continuity run read canon for; messages.timeline_id: the timeline an Ask
-      // question was asked on (null = none chosen: a where-question then answers per timeline).
-      ['documents', 'timeline_id', 'text'], ['facts', 'timeline_id', 'text'], ['continuity_runs', 'timeline_id', 'text'], ['messages', 'timeline_id', 'text'],
-      // timelines.calendar: a branch's own story calendar (JSON, same shape as projects.calendar); null = the project calendar
-      // (every timeline made before). Labels only: times stay day numbers (server/utils/calendar.ts calendars()).
-      ['timelines', 'calendar', 'text'],
-      // documents.role: canon (AI review reads it and proposes candidates) | reference (research material: searchable, read by
-      // Research, never extracted). On every version row of a document, like folder_id; a new version inherits it. Every
-      // document from before it is a canon source (server/utils/document-role.ts).
-      // facts.role_closed: the role switch (document.role_set switch_id) that closed this pending candidate when its source was
-      // set to reference; null otherwise. Not a decision on its merits: extraction makes it again, fresh, on switch-back.
-      ['documents', 'role', `text not null default 'canon'`], ['facts', 'role_closed', 'text']] as const) {
+    for (const [table, column, type] of ADD_COLUMNS) {
       if (!(conn.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some(r => r.name === column))
         conn.exec(`alter table ${table} add column ${column} ${type}`)
     }
@@ -636,6 +699,14 @@ export function useDb() {
         if (found) set.run(found, p.id)
       }
     }
+    // Document metadata is normalised first; fact-link backfill then runs against a fully migrated library.
+    migrateDocumentTypes(conn)
+    // Every fact belongs to entities (c184, fact_entities): facts from before the table, and any a crash left without one, are
+    // linked by name here (a name-only stub page where no page has the subject's identity). Idempotent: once linked, nothing to do.
+    {
+      const r = backfillFactLinks(conn)
+      if (r.facts || r.dangling) console.log(`[db] fact links: ${r.facts} facts in ${r.projects} projects linked (${r.links} links, ${r.stubs} stub pages filed), ${r.dangling} links to removed pages dropped`)
+    }
     // A calendar suggestion still asking when the process stopped never comes back: asked once, nothing stored.
     conn.exec(`update projects set calendar_suggest = 'failed' where calendar_suggest = 'asking'`)
     // studioUsage(): a studio's calls in a period, one indexed range scan.
@@ -647,6 +718,8 @@ export function useDb() {
     conn.prepare(`update review_rerun_docs set status = 'waiting' where status = 'reading'`).run()
     // An entity proposal an agent queued (Create entity over MCP) runs in the process that queued it too.
     conn.prepare(`update entity_proposals set status = 'failed', error = ? where status = 'reading'`).run(INTERRUPTED)
+    // An entity generation run (Create entity, c182) reads in the process that started it: one still reading or extracting failed.
+    conn.prepare(`update entity_runs set status = 'failed', error = ?, error_code = 'INTERRUPTED', updated_at = ? where status in ('reading', 'extracting')`).run(INTERRUPTED, now())
     // One running re-run per project, also across server processes (created after the line above, so rows left running can't block it).
     conn.exec(`create unique index if not exists review_reruns_one_running on review_reruns(project_id) where status = 'running'`)
   } catch (e) {
@@ -796,6 +869,56 @@ function migrate16(db: DatabaseSync) {
   }
 }
 
+// Documents from before documents.type (card c180) get the type the contract maps from their role, origin and kind: a research
+// promote's basis document (origin research) = research; reference = notes; a canon source = works (draft) when its kind is
+// scene or recording or it is a manuscript chapter, else world. Per document key: when a version of it already has a type (an
+// untyped row beside typed ones: an insert that bypassed the app), its latest typed version's type and state win, so a document
+// keeps one type and one state; else every version gets its latest version's mapping. role is set again from the type
+// (unchanged for a mapped row: the mapping keeps it). Idempotent: only rows with no type are touched. One transaction per project
+// with such rows, audited document.type_migrated (actor system, counts per type) the first time for that project; a later open
+// that finds stray untyped rows maps them without a second event.
+function migrateDocumentTypes(conn: DatabaseSync) {
+  const projects = conn.prepare('select distinct project_id from documents where type is null').all() as { project_id: string }[]
+  for (const { project_id: project } of projects) {
+    conn.exec('begin immediate')
+    try {
+      const keys = conn.prepare(`select d.filename, d.role, d.kind, d.name, d.origin from documents d where d.project_id = ? and d.version =
+        (select max(version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
+        and exists (select 1 from documents d3 where d3.project_id = d.project_id and d3.filename = d.filename and d3.type is null)`).all(project) as { filename: string, role: string | null, kind: string, name: string, origin: string }[]
+      const typed = conn.prepare(`select type, work_state from documents where project_id = ? and filename = ? and type is not null
+        order by version desc limit 1`)
+      const set = conn.prepare('update documents set type = ?, work_state = ?, role = ? where project_id = ? and filename = ? and type is null')
+      const counts: Record<LibraryType, number> = { works: 0, world: 0, research: 0, notes: 0 }
+      let versions = 0
+      let kept = 0
+      for (const k of keys) {
+        const had = typed.get(project, k.filename) as { type: string, work_state: string | null } | undefined
+        let type: LibraryType
+        let state: WorkState | null
+        if (had && isDocumentType(had.type)) {
+          type = had.type
+          state = workStateFor(type, isWorkState(had.work_state) ? had.work_state : null)
+          kept++
+        } else {
+          type = k.origin === 'research' ? 'research' : defaultDocumentType(k.role === 'reference' ? 'reference' : 'canon', k.kind, k.name)
+          state = workStateFor(type)
+        }
+        versions += Number(set.run(type, state, roleOfType(type), project, k.filename).changes)
+        counts[type]++
+      }
+      const done = conn.prepare(`select 1 from audit_events where project_id = ? and event_type = 'document.type_migrated' limit 1`).get(project)
+      if (!done && keys.length)
+        conn.prepare('insert into audit_events values (?, ?, ?, ?, ?, ?, ?, ?)').run(newId('aud'), 'document.type_migrated', 'project', project, SYSTEM_ACTOR,
+          JSON.stringify({ documents: keys.length, versions, ...counts, kept_from_typed_version: kept, work_state: 'draft',
+            rule: 'research promote basis = research; reference = notes; canon = works (scene, recording, manuscript chapter) else world; a document with a typed version keeps its latest type and state' }), now(), project)
+      conn.exec('commit')
+    } catch (e) {
+      conn.exec('rollback')
+      throw e
+    }
+  }
+}
+
 // A review re-run (server/utils/rerun-review.ts) still running when the database opens was cut by a restart. Defined here, not
 // there, so db.ts needs no other module to open (scripts/whats-new-check.ts opens it outside Nitro).
 export const RERUN_INTERRUPTED = 'Interrupted by a restart. Resume to read the rest.'
@@ -870,7 +993,7 @@ export function resetData() {
     useDb().prepare(`update model_calls set detached_at = ?, input = null, output_summary = null, error = null, input_refs = '[]'
       where project_id = ? and detached_at is null and usage_source in ('provider', 'estimate', ?)`).run(now(), pid(), RETIRED_USAGE_SOURCE)
     useDb().prepare(`delete from model_calls where project_id = ? and detached_at is null`).run(pid())
-    for (const t of ['entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
+    for (const t of ['fact_entities', 'entity_runs', 'entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
       useDb().prepare(`delete from ${t} where project_id = ?`).run(pid())
   })
   rmSync(portraitDir(), { recursive: true, force: true })
@@ -907,12 +1030,14 @@ export interface Fact {
   created_by: string | null
   auto_rejected_doc?: string | null, auto_rejected_reason?: string | null, rerun_closed?: string | null, role_closed?: string | null
   timeline_id?: string | null // stored: the per-fact override; listFacts returns the effective timeline (timelines.ts)
+  speaker?: string | null // a claim's speaker (kind 'claim', c184); null on every other fact
+  participants?: string | null // JSON array of the other names a sentence involves (c184); null on facts without any
 }
 
 export interface DocumentRow {
   id: string, title: string, filename: string, name: string, kind: string, sha256: string, version: number, content: string, imported_at: string
   origin: string, created_by: string | null, folder_id: string | null, kind_source?: string | null, archived_at?: string | null
-  timeline_id?: string | null, role?: DocumentRole
+  timeline_id?: string | null, role?: DocumentRole, type?: LibraryType | null, work_state?: WorkState | null
 }
 export interface PassageRow { id: string, document_id: string, ordinal: number, start_line: number, end_line: number, text: string, start_ms?: number | null, end_ms?: number | null, speaker?: string | null }
 export interface EvidenceRow {
@@ -925,6 +1050,11 @@ export interface EvidenceRow {
   // latest version; recheck_line: where an unchanged quote now sits in it; recheck_count: how many times the quote appears in
   // it (0 = gone, 2+ = ambiguous, so outdated).
   recheck: RecheckState | null, latest_document_id: string | null, recheck_line: number | null, recheck_count: number | null
+  source: EvidenceSource // the cited document's type and state, from its latest version (card c180)
+  // c181. The version this citation is pinned to is document_version. support_lost: canon only, the quote is gone from the latest
+  // version (or repeated there) and no person kept it (= recheck 'outdated'). repinned_to: set on a history row, the evidence row that
+  // took its place on a newer version; a fact's `evidence` lists current citations only, `evidence_history` the replaced ones.
+  support_lost: boolean, repinned_to: string | null
 }
 export interface ConflictRow {
   id: string, left_fact_id: string, right_fact_id: string, rule: string, origin: string, model_id: string | null, rationale: string
@@ -939,7 +1069,7 @@ export interface ChangeRow {
 }
 export interface AuditRow { id: string, event_type: string, target_type: string, target_id: string, actor: string, detail: string, created_at: string, project_id: string }
 export interface ModelCallRow {
-  id: string, purpose: string, model_id: string, prompt_version: string, target_type: string, target_id: string, input_refs: string, input: string | null
+  id: string, purpose: string, model_id: string, answered_model: string | null, prompt_version: string, target_type: string, target_id: string, input_refs: string, input: string | null
   status: string, latency_ms: number, output_summary: string | null, error: string | null, created_at: string
   step: number | null, tool: string | null, tokens: number | null, effort: string | null
   studio_id: string | null, user_id: string | null, input_tokens: number | null, output_tokens: number | null, units: number | null, unit_kind: string | null
@@ -989,9 +1119,11 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
       (select name from api_tokens t where t.id = f.decided_token) decided_via from facts f
     where f.project_id = ? and (${where}) order by f.rowid`).all(pid(), ...params) as unknown as (Fact & { decided_by_name: string | null, created_by_name: string | null, agent_name: string | null, proposed_by_name: string | null, decided_via: string | null })[]
   const ev = d.prepare(`
-    select e.id, e.passage_id, e.quote, e.verified, e.support, e.document_id, doc.name document_filename, doc.filename document_key, doc.folder_id,
+    select e.id, e.passage_id, e.quote, e.verified, e.support, e.repinned_to, e.document_id, doc.name document_filename, doc.filename document_key, doc.folder_id,
       doc.title document_title, doc.kind document_kind, doc.version document_version, p.start_line, p.end_line, p.start_ms, p.end_ms,
-      (select max(d2.version) from documents d2 where d2.filename = doc.filename and d2.project_id = doc.project_id) latest_version
+      (select max(d2.version) from documents d2 where d2.filename = doc.filename and d2.project_id = doc.project_id) latest_version,
+      (select json_object('document_id', l.id, 'title', l.title, 'type', l.type, 'work_state', l.work_state, 'role', l.role, 'kind', l.kind, 'name', l.name, 'origin', l.origin)
+        from documents l where l.project_id = doc.project_id and l.filename = doc.filename order by l.version desc limit 1) source_json
     from evidence e join documents doc on doc.id = e.document_id left join passages p on p.id = e.passage_id
     where e.fact_id = ? order by e.rowid`)
   const folders = new Map<string, string | null>()
@@ -1006,16 +1138,32 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
   // timeline_id: where the fact lives (server/utils/timelines.ts: its override ?? its document's ?? main); timeline_set: a person set it on the fact.
   const timelines = facts.length ? timelineView() : undefined
   return facts.map((f) => {
-    const evidence = (ev.all(f.id) as unknown as (EvidenceRow & { folder_id: string | null })[]).map(({ folder_id, ...e }) => {
+    const all = (ev.all(f.id) as unknown as (EvidenceRow & { folder_id: string | null, source_json: string })[]).map(({ folder_id, source_json, ...e }) => {
       const c = stale.get(e.id)
-      return { ...e, document_folder: folderOf(folder_id), recheck: c?.state ?? null, latest_document_id: c?.latest_id ?? null, recheck_line: c?.to?.start_line ?? null, recheck_count: c?.count ?? null } as EvidenceRow
+      const recheck = c?.state ?? null
+      return { ...e, source: evidenceSource(source_json), document_folder: folderOf(folder_id), recheck, latest_document_id: c?.latest_id ?? null, recheck_line: c?.to?.start_line ?? null, recheck_count: c?.count ?? null, support_lost: recheck === 'outdated' } as EvidenceRow
     })
+    // Current citations (what the fact stands on now) and, apart, the rows a re-pin replaced: each still opens its own version.
+    const evidence = all.filter(e => !e.repinned_to)
+    const evidence_history = all.filter(e => e.repinned_to)
     // A fact needs re-checking when a citation's quote is gone from the latest version (outdated), or only a confirmation when
     // every such quote still reads the same (unchanged). Kept citations need nothing.
     const recheck = evidence.some(e => e.recheck === 'outdated') ? 'outdated' as const : evidence.some(e => e.recheck === 'unchanged') ? 'unchanged' as const : null
     // Rejected by the system for a newer version of its source (importer.ts): why, and that version (to link to it).
-    return { ...f, timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, evidence, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null }
+    // support_lost (c181): canon only; a quote is gone from the latest version of its source (or now repeated) and nobody kept it.
+    // Derived from the citations, never stored, so a later version that restores the sentence clears it.
+    return { ...f, timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, support_lost: recheck === 'outdated', evidence, evidence_history, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null }
   })
+}
+// The cited document's standing (card c180): its type and Works state, read from its LATEST version (derived on every read, never
+// stored on the fact), with that version's id and title. A row from before documents.type reads as the open-time mapping sets it
+// (migrateDocumentTypes: a research promote's basis document, origin research, is Research, never Notes).
+export interface EvidenceSource { document_id: string, title: string, type: LibraryType, work_state: WorkState | null }
+function evidenceSource(json: string): EvidenceSource {
+  const l = JSON.parse(json) as { document_id: string, title: string, type: string | null, work_state: string | null, role: string | null, kind: string, name: string, origin: string | null }
+  const type = (['works', 'world', 'research', 'notes'] as const).find(t => t === l.type)
+    ?? (l.origin === 'research' ? 'research' as const : defaultDocumentType(l.role === 'reference' ? 'reference' : 'canon', l.kind, l.name))
+  return { document_id: l.document_id, title: l.title, type, work_state: workStateFor(type, l.work_state as WorkState | null) }
 }
 function autoRejected(documentId: string, reason: string | null | undefined) {
   const d = useDb().prepare('select title, version from documents where id = ? and project_id = ?').get(documentId, pid()) as { title: string, version: number } | undefined

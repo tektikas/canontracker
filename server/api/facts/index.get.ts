@@ -2,6 +2,8 @@ const STATUSES = ['pending', 'canon', 'rejected', 'superseded']
 
 // ?doc=<document id, any version> narrows to facts citing that document (every version of its file); ?folder=<folder id> to
 // facts citing a document in that Library folder or a folder inside it. Both may be given; unknown ids match nothing.
+// ?entity=<entity id> / ?entity_run=<run id>: the facts on that page (naming it or linked to it, the rule its counts use; c200),
+// or the candidates one Create entity run made (c192).
 // ?language=other (pending or canon): only the facts the project's language detector reads as another language or a mix, the
 // same list as the Review banner's count and what Re-phrase sends (notInLanguage); read-only, every member.
 // ?timeline=main|<timeline id>: the facts that timeline sees (its own and its shared history; server/utils/timelines.ts). Every
@@ -21,6 +23,18 @@ export default defineEventHandler((event) => {
     where.push(cites('d.folder_id in (select id from folders where project_id = f.project_id and (id = ? or parent_id = ?))'))
     params.push(q.folder, q.folder)
   }
+  // ?entity=<entity id>: the facts on that page (factIdsAbout, the rule the page and the Entities list count by: naming it by any
+  // of its names in any role, or linked to it in fact_entities; c200, was links only).
+  // ?entity_run=<run id>: the candidates one Create entity run made (origin entity-run:<id>, c182). Unknown ids match nothing.
+  if (typeof q.entity === 'string' && q.entity) {
+    const e = useDb().prepare('select * from entities where id = ? and project_id = ?').get(q.entity, pid()) as unknown as EntityRow | undefined
+    where.push('f.id in (select value from json_each(?))')
+    params.push(JSON.stringify(e ? factIdsAbout(e) : []))
+  }
+  if (typeof q.entity_run === 'string' && q.entity_run) {
+    where.push('f.origin = ?')
+    params.push(`entity-run:${q.entity_run}`)
+  }
   // Pending candidates carry the merge decisions that will rename them on accept, so the reviewer sees them first, and the AI
   // critic's newest opinion (advice only).
   let inOther: Set<string> | null = null
@@ -34,6 +48,8 @@ export default defineEventHandler((event) => {
     .map(f => ({ ...f, identity: status === 'pending' ? identityOf(f) : [] }))
   // A candidate Create entity made (origin "entity:<proposal id>", c169): the proposal's name and document, for Review's line and grouping.
   const proposals = proposalsOf(facts)
-  const withProposal = facts.map(f => ({ ...f, entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null }))
+  // A candidate entity generation made (origin "entity-run:<run id>", c182): the run, its instruction, document and entity.
+  const runs = entityRunsOf(facts)
+  const withProposal = facts.map(f => ({ ...f, entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null, entity_run: runs.get(f.id) ?? null }))
   return status === 'pending' ? withCritic(withProposal) : withProposal.map(f => ({ ...f, critic: null }))
 })

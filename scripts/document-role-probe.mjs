@@ -10,11 +10,11 @@
 // document to reference closes its pending candidates with the reason (one with a verified citation in another canon source
 // stays pending; canon citing it stays canon; a person's rejection stays as it was), audited; Reopen works; switching back reads
 // it again: closed candidates come back fresh, the rejection stands, no duplicates. Bulk over several documents (preview =
-// result), a new version inherits the role (an agent asking for another is ROLE_CHANGE_ON_WEB), the palette search marks
+// result), a new version inherits the role (an agent naming one is TYPE_CHANGE_ON_WEB, c180), the palette search marks
 // reference, Add fact still works on a reference document, and a review re-run skips reference documents. c168r: switching back
 // two documents in one call (one with a finished background extraction) answers an outcome each; a document left half-done
 // (canon, its reading never queued) is finished by a retry; reopening a role-closed candidate whose fresh twin is in Review is
-// 409 ALREADY_IN_REVIEW; an MCP split import whose every part is refused is an error, a partly refused one a success per part.
+// 409 ALREADY_IN_REVIEW; an MCP split import naming a role is refused TYPE_CHANGE_ON_WEB, one without stores every part as Notes.
 // Meta mode also: a switch back during the critic step reads the document again after it; Research's search_reference tool
 // returns the reference passage and its quote is verified (meta-fake's function call); a calendar suggestion whose reply lands
 // after its document became reference stores nothing.
@@ -95,8 +95,8 @@ process.exit(0)
 async function recordedPhase() {
   const a = await account('Ada')
   const studio = ok(await a('/api/studios', { method: 'POST', body: { name: 'Role Studio' } }), 'studio')
-  const p2 = ok(await a('/api/projects', { method: 'POST', body: { name: 'Fresh (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 2')
-  const p1 = ok(await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 1')
+  const p2 = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Fresh (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 2')
+  const p1 = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 1')
 
   // 1. Upload as reference: a sample's own text (recorded extraction gives it candidates as a canon source) stores none.
   ok(await a(`/api/projects/${p2.id}/switch`, { method: 'POST' }), 'switch to project 2')
@@ -141,7 +141,8 @@ async function recordedPhase() {
   ok(await a('/api/library/role', { method: 'POST', body: { document_ids: [s01up.document_id], role: 'reference' } }), 'S01 to reference')
   {
     const db = new DatabaseSync(dbPath, { timeout: 5000 })
-    db.prepare(`update documents set role = 'canon' where project_id = ? and filename = 'S01.md'`).run(p2.id)
+    // Role and library type are written together (card c180: the role follows the type), so the half-done state sets both.
+    db.prepare(`update documents set role = 'canon', type = 'works', work_state = 'draft' where project_id = ? and filename = 'S01.md'`).run(p2.id)
     db.prepare('insert into audit_events values (?, ?, ?, ?, ?, ?, ?, ?)').run(`aud_${Math.random().toString(16).slice(2, 18).padEnd(16, '0')}`, 'document.role_set', 'document', s01up.document_id, 'probe', JSON.stringify({ filename: 'S01.md', from: 'reference', to: 'canon', reextract: true }), new Date().toISOString(), p2.id)
     db.close()
   }
@@ -154,18 +155,21 @@ async function recordedPhase() {
   check('its candidates are back', await statementsOf([s01up.document_id]), s01Before)
   check('and nothing is left to finish', ok(await a('/api/library/role', { method: 'POST', body: { document_ids: [s01up.document_id], role: 'canon', preview: true } }), 'preview after').changing, 0)
 
-  // 1d. MCP split import of a reference book's new version as canon: every part refused = an error; some refused = a success per part.
+  // 1d. MCP split import of a reference book's new version (card c180: an agent never names a type or role): asking for canon
+  // is refused TYPE_CHANGE_ON_WEB before anything is stored; without it every part keeps its document's type (Notes).
   const para = (n, w) => Array.from({ length: 6 }, (_, i) => `${w} ${n}.${i}: the keeper walked the north wall and counted the tides of the long grey harbour, one by one, until the lamp was lit and the bell rang over the water at dusk.`).join('\n\n')
   const chapter = (n, t, w) => `CHAPTER ${['I', 'II', 'III', 'IV'][n - 1]}.\n${t}\n\n${Array.from({ length: 6 }, (_, k) => para(`${n}${k}`, w)).join('\n\n')}`
   const bookText = (ws, front = 'A novel, for the probe.', extra = false) => `THE LAMP KEEPER\n\n${front}\n\nContents\n\nI. The Wall\nII. The Bell\nIII. The Dusk\n\n\n${[chapter(1, 'The Wall', ws[0]), chapter(2, 'The Bell', ws[1]), chapter(3, 'THE DUSK', ws[2]), ...(extra ? [chapter(4, 'The Tide', 'Wave')] : [])].join('\n\n\n')}\n\nTHE END\n`
   const refBook = ok(await a('/api/documents', { method: 'POST', form: form([['The Lamp Keeper.txt', bookText(['Line', 'Line', 'Line'])]], { background: '1', role: 'reference' }) }), 'reference book').results[0]
   check('a reference book is split, every part a reference', [refBook.status, refBook.parts.length > 2, refBook.parts.every(p => p.role === 'reference')], ['split', true, true])
-  const allRefused = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Verse', 'Verse'], 'A novel, revised for the probe.'), split: true, role: 'canon' })
-  check('MCP split import with every part refused is an error naming ROLE_CHANGE_ON_WEB',
-    [allRefused.isError, allRefused.data.error?.reason, allRefused.data.error?.parts?.length, allRefused.data.error?.parts?.every(p => p.reason === 'ROLE_CHANGE_ON_WEB')], [true, 'ROLE_CHANGE_ON_WEB', refBook.parts.length, true])
-  const partly = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Line', 'Line'], 'A novel, for the probe.', true), split: true, role: 'canon' })
-  const reasons = (partly.data.parts ?? []).filter(p => p.status === 'error').map(p => p.reason)
-  check('a partly refused split import is a success with failed counts and each part\'s reason', [partly.isError, partly.data.failed >= 1 && partly.data.failed === reasons.length, reasons.every(r => r === 'ROLE_CHANGE_ON_WEB'), partly.data.added], [false, true, true, 1])
+  const docsBefore = ok(await a('/api/documents'), 'docs before').length
+  const refused = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Verse', 'Verse'], 'A novel, revised for the probe.'), split: true, role: 'canon' })
+  check('an MCP split import naming a role is refused TYPE_CHANGE_ON_WEB before any tool runs', [refused.isError, refused.data.error?.code, refused.data.error?.reason], [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
+  check('and stores nothing', ok(await a('/api/documents'), 'docs after').length, docsBefore)
+  const agentBook = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Line', 'Line'], 'A novel, for the probe.', true), split: true })
+  const agentParts = agentBook.data.parts ?? []
+  check('an MCP split import without a role: every part stored as Notes (existing parts keep theirs, the new one is Notes)',
+    [agentBook.isError, agentBook.data.added, agentParts.filter(p => p.status === 'imported').every(p => p.type === 'notes' && p.role === 'reference')], [false, 1, true])
 
   // 1e. Reopen refuses only a real duplicate (c168r round 2): two facts that share only kind, subject and predicate ("Leya sings
   // softly…", "Leya sings loudly…"), each quoting its own document, are different facts; the first reopens.
@@ -226,7 +230,7 @@ async function recordedPhase() {
   const rejected = ok(await a('/api/facts?status=rejected'), 'rejected facts')
   const closed = rejected.filter(f => closable.some(c => c.id === f.id))
   const today = new Date().toISOString().slice(0, 10)
-  check('closed candidates carry the reason', [...new Set(closed.map(f => f.rationale))], [`Source set to reference by Ada on ${today}`])
+  check('closed candidates carry the reason', [...new Set(closed.map(f => f.rationale))], [`Source set to Notes by Ada on ${today}`])
   check('closed candidates carry the switch id and the person', closed.every(f => f.role_closed === sw.switch_id && f.decided_by_name === 'Ada'), true)
   check('the candidate backed by another canon source stays pending', (await pendingOf(a, chars.id)).map(f => f.id), [backed.id])
   check('canon citing it stays canon', ok(await a('/api/facts?status=canon'), 'canon').some(f => f.id === toCanon.id), true)
@@ -284,13 +288,13 @@ async function recordedPhase() {
   const n2 = ok(await a('/api/documents', { method: 'POST', form: form([['probe-tide-notes.md', `${notes}\nThe bell is bronze.\n`]], { background: '1', role: 'canon' }) }), 'notes v2').results[0]
   check('a new version from the web keeps the document\'s role', [n2.version, n2.role, n2.extraction], [2, 'reference', null])
   const agentV3 = await call('ct_document', { action: 'import', filename: 'probe-tide-notes.md', text: `${notes}\nThe bell is old.\n`, role: 'canon' })
-  check('an agent asking for another role on a new version is refused ROLE_CHANGE_ON_WEB', [agentV3.isError, agentV3.data.error?.reason, agentV3.data.error?.status], [true, 'ROLE_CHANGE_ON_WEB', 409])
-  const agentNew = await call('ct_document', { action: 'import', filename: 'probe-agent-ref.md', text: '# Agent notes\n\nHarbour cranes date from the second age.\n', role: 'reference' })
-  check('an agent imports a new document as reference', [agentNew.isError, agentNew.data.role, agentNew.data.extraction], [false, 'reference', null])
+  check('an agent asking for another role on a new version is refused TYPE_CHANGE_ON_WEB (card c180)', [agentV3.isError, agentV3.data.error?.reason], [true, 'TYPE_CHANGE_ON_WEB'])
+  const agentNew = await call('ct_document', { action: 'import', filename: 'probe-agent-ref.md', text: '# Agent notes\n\nHarbour cranes date from the second age.\n' })
+  check('an agent\'s new document is Notes (a reference source)', [agentNew.isError, agentNew.data.type, agentNew.data.role, agentNew.data.extraction], [false, 'notes', 'reference', null])
   const agentSame = await call('ct_document', { action: 'import', filename: 'probe-agent-ref.md', text: '# Agent notes\n\nHarbour cranes date from the second age.\n\nThey are oiled each spring.\n' })
-  check('an agent\'s new version without a role keeps it', [agentSame.isError, agentSame.data.version, agentSame.data.role], [false, 2, 'reference'])
-  const written = await call('ct_document', { action: 'write', title: 'Probe written reference', content: 'Written notes about the harbour wall and its bell.', role: 'reference' })
-  check('ct_document write takes a role for a new document', [written.isError, written.data.role, written.data.extraction], [false, 'reference', null])
+  check('an agent\'s new version keeps it', [agentSame.isError, agentSame.data.version, agentSame.data.role], [false, 2, 'reference'])
+  const written = await call('ct_document', { action: 'write', title: 'Probe written reference', content: 'Written notes about the harbour wall and its bell.' })
+  check('ct_document write of a new document is Notes', [written.isError, written.data.type, written.data.role, written.data.extraction], [false, 'notes', 'reference', null])
 
   // 5. Search, Add fact (Research's reference tool: meta mode).
   const found = ok(await a('/api/search?q=tide bell'), 'search').documents
@@ -323,7 +327,7 @@ async function metaPhase() {
   await fetch(`${fake}/_requests`)
   const a = await account('Meta')
   const studio = ok(await a('/api/studios', { method: 'POST', body: { name: 'Role Meta Studio' } }), 'studio')
-  const p = ok(await a('/api/projects', { method: 'POST', body: { name: 'Race (role probe)', studio_id: studio.id, medium: 'game' } }), 'project')
+  const p = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Race (role probe)', studio_id: studio.id, medium: 'game' } }), 'project')
   const db = new DatabaseSync(dbPath, { timeout: 5000, readOnly: true })
 
   // The calendar suggestion: a project whose first document is a reference never claims it (no call), and its first canon source does.
@@ -415,8 +419,32 @@ async function metaPhase() {
   check('the run offered search_reference, and the tool returned the reference passage',
     [rq.length, (rq[0]?.body?.tools ?? []).some(t => t.name === 'search_reference'), toolOut.includes('The tide bell rings twice before the causeway floods.')], [2, true, true])
 
+  // Only Notes are a reference source (c180r, PM decision Q2): a research promote's basis document (a model's answer) and a
+  // document a person typed Research are never offered by search_reference nor verified as a cited reference, so a model-only
+  // answer never becomes a verified source for a later answer.
+  await fetch(`${fake}/_queue`, { method: 'DELETE' })
+  const prom = ok(await a(`/api/research/${research.notes[0].id}/promote`, { method: 'POST', body: { as: 'fact', subject: 'Tide bell', predicate: 'rings', statement: 'The tide bell rings twice before the causeway floods.', quote: 'The notes say the tide bell rings twice before the causeway floods.' } }), 'promote')
+  const basisType = db.prepare('select type, role from documents where id = ?').get(prom.document_id)
+  check('the promoted note\'s basis document is Research', [basisType.type, basisType.role], ['research', 'reference'])
+  const typedResearch = ok(await a('/api/documents', { method: 'POST', form: form([['salt-research.md', '# Salt\n\nThe salt wind turns north at Harl.\n']], { type: 'research' }) }), 'research upload').results[0]
+  check('an upload typed Research is Research', db.prepare('select type from documents where id = ?').get(typedResearch.document_id).type, 'research')
+  const draft2 = { kind: 'answer', verdict: 'established', answer: 'The bell rings twice; the salt wind turns north.', why: 'Earlier research says so.', claims: [
+    { text: 'The tide bell rings twice before the causeway floods.', basis: 'source', tool: null, sources: [{ document: prom.document_id, title: 'Research', quote: 'The notes say the tide bell rings twice before the causeway floods.' }] },
+    { text: 'The salt wind turns north at Harl.', basis: 'source', tool: null, sources: [{ document: 'salt-research.md', title: 'Salt', quote: 'The salt wind turns north at Harl.' }] },
+  ] }
+  await queue([{ fixture: 'responses-stateless-turn1', call: { name: 'search_reference', arguments: JSON.stringify({ query: 'say salt wind' }) } }, { fixture: 'responses-stateless-turn2', content: JSON.stringify(draft2) }])
+  const research2 = ok(await a('/api/research', { method: 'POST', body: { question: 'What did earlier research say about the bell and the salt wind?' } }), 'research 2')
+  const srcs2 = research2.notes[0].sources
+  const rq2 = (await (await fetch(`${fake}/_requests`)).json()).requests
+  const toolOut2 = (rq2[1]?.body?.input ?? []).filter(i => i.type === 'function_call_output').map(i => i.output).join(' ')
+  check('search_reference never returns a Research document (promote basis or typed Research)',
+    [toolOut2.includes('The notes say'), toolOut2.includes('salt wind'), toolOut2.includes('No reference passage holds these words')], [false, false, true])
+  check('a promote basis document cited as a reference: not verified', [srcs2[0].status, srcs2[0].reason], ['unverified', 'Not one of this project\'s reference documents.'])
+  check('a Research document cited as a reference: not verified', [srcs2[1].status, srcs2[1].reason], ['unverified', 'Not one of this project\'s reference documents.'])
+  check('so the answer is not established on them', research2.notes[0].verdict === 'established', false)
+
   // A calendar suggestion whose reply lands after its document was set to reference stores nothing (c168r).
-  const p3 = ok(await a('/api/projects', { method: 'POST', body: { name: 'Calendar (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 3')
+  const p3 = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Calendar (role probe)', studio_id: studio.id, medium: 'game' } }), 'project 3')
   await queue([reply({ document_kind: 'story', candidates: [] }), reply({ kind: 'gregorian', quotes: ['On 12 March 2031 the harbour froze.'], start: '2031-03-12', months: [], start_day: null, start_month: null, start_year: null, era: null }, { delay_ms: 3000 })])
   const dated = ok(await a('/api/documents', { method: 'POST', form: form([['dated.md', '# Dated\n\nOn 12 March 2031 the harbour froze.\n']], { background: '1' }) }), 'dated upload').results[0]
   check('the first canon source claims the calendar suggestion', db.prepare('select calendar_suggest from projects where id = ?').get(p3.id).calendar_suggest, 'asking')
@@ -442,7 +470,7 @@ async function restartA() {
   await fetch(`${fake}/_queue`, { method: 'DELETE' })
   const a = await account('Restart')
   const studio = ok(await a('/api/studios', { method: 'POST', body: { name: 'Role Restart Studio' } }), 'studio')
-  const p = ok(await a('/api/projects', { method: 'POST', body: { name: 'Restart (role probe)', studio_id: studio.id, medium: 'game' } }), 'project')
+  const p = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Restart (role probe)', studio_id: studio.id, medium: 'game' } }), 'project')
   const up = async (name, text) => ok(await a('/api/documents', { method: 'POST', form: form([[name, text]], { background: '1', role: 'reference' }) }), name).results[0]
   const blockers = [await up('block-1.md', '# One\n\nThe first gate opens.\n'), await up('block-2.md', '# Two\n\nThe second gate opens.\n'), await up('block-3.md', '# Three\n\nThe third gate opens.\n')]
   const target = await up('restart-target.md', '# Target\n\nAt dawn Leya walks down to the Harbor.\n')

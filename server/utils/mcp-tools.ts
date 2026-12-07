@@ -30,7 +30,7 @@ class ToolError extends Error {
 }
 const UNKNOWN = 'Unknown: accepted canon has nothing on this. Do not assume an answer; ask a human or propose a candidate with a source quote.'
 const NOT_CANON_NOTE = 'Editorial wiki text written by the team. It is NOT canon: never cite it as a source or treat it as approved.'
-const FACT_KINDS = ['character', 'claim', 'event', 'relationship', 'rule'] as const
+const FACT_KINDS = ['character', 'claim', 'event', 'relationship', 'rule', 'sentence'] as const
 const TASK_FILTERS = ['active', 'open', 'in_progress', 'done', 'wont_fix', 'not_needed', 'all'] as const
 const STORY_TIME = 'Story time "D<day> HH:MM" or day-only "D<day>" (the whole day); the day may be 0 or negative for before D1, e.g. "D2 14:30", "D-3650". '
   + 'When the project has a story calendar (ct_project get: calendar), a date in it works too, e.g. "12 March 2031 14:30" or "3 Frostmoon, Year 312"; '
@@ -47,19 +47,27 @@ type Evidence = FullFact['evidence'][number]
 const cite = (e: Evidence) => ({
   quote: e.quote, document_id: e.document_id, file: e.document_filename, folder: e.document_folder, title: e.document_title, document_version: e.document_version,
   lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, passage_id: e.passage_id, support: e.support, stale: e.latest_version > e.document_version,
+  source: e.source, // the cited document's library type and Works state, from its latest version (card c180): how binding the fact is
+  support_lost: e.support_lost, // c181: canon only; the quote is gone from the latest version of its source (document_version is the version it is pinned to)
 })
 // Story times read in the calendar of each fact's own timeline (server/utils/calendar.ts): one calendars() per tool call.
 function present(f: FullFact, cals: Calendars) {
   return {
     id: f.id, statement: f.statement, kind: f.kind, subject: f.subject, predicate: f.predicate, object: f.object, value: f.value,
+    ...(f.speaker ? { speaker: f.speaker } : {}), // a claim's speaker (c184); left out elsewhere so other answers read as before
     ...timeFields(f.time_label, cals.forFact(f)), version: f.version, origin: f.origin, // 'sample' = preloaded with a sample project, no person decided it
+    support_lost: f.support_lost,
     evidence: f.evidence.filter(e => e.verified).map(cite),
+    // The citations a newer version of the source replaced: each still opens the revision it was made on (document_id, document_version).
+    ...(f.evidence_history.length && { evidence_history: f.evidence_history.filter(e => e.verified).map(cite) }),
   }
 }
-// One line per fact with its first verified source, for lists.
+// One line per fact with its first verified source, for lists. The quote keeps the id of the version it was cited from
+// (document_id); source.source is that document's latest version (id, title, library type, Works state), as on every evidence
+// row of /api/facts and cite() above (card c180), so a cited id never travels with another version's title or type.
 const brief = (f: FullFact, cals: Calendars) => {
   const e = f.evidence.find(x => x.verified)
-  return { fact_id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)), source: e ? { quote: e.quote, document_id: e.document_id, file: e.document_filename, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}` } : null }
+  return { fact_id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)), source: e ? { quote: e.quote, document_id: e.document_id, file: e.document_filename, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, source: e.source } : null }
 }
 
 const terms = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 2))]
@@ -181,7 +189,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     return reply({
       projects: [{ id: project.id, name: project.name, studio: studio.name, medium: project.medium, your_role: role, acting_for: user.name,
         documents: n(`select count(distinct filename) n from documents where project_id = ?`),
-        entities: n(`select count(*) n from entities where project_id = ?`),
+        entities: n(`select count(*) n from entities where project_id = ? and origin != 'stub'`),
         canon_facts: n(`select count(*) n from facts where project_id = ? and status = 'canon'`),
         pending_candidates: n(`select count(*) n from facts where project_id = ? and status = 'pending'`),
         open_conflicts: n(`select count(*) n from conflicts where project_id = ? and status = 'open'`),
@@ -225,7 +233,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const hits = scope.timeline ? seen(searchCanon(query, Infinity)).slice(0, limit ?? 10) : searchCanon(query, limit ?? 10)
     const cals = calendars()
     return reply({ status: hits.length ? 'ok' : 'unknown', query, ...(hits.length ? {} : { message: UNKNOWN }),
-      facts: hits.map(f => ({ id: f.id, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object, ...timeFields(f.time_label, cals.forFact(f)), origin: f.origin })) })
+      facts: hits.map(f => ({ id: f.id, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object, ...(f.speaker ? { speaker: f.speaker } : {}), ...timeFields(f.time_label, cals.forFact(f)), origin: f.origin })) })
   })
 
   server.registerTool('ct_get_fact', {
@@ -244,10 +252,12 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
 
   server.registerTool('ct_list_documents', {
     title: 'List source documents',
-    description: 'The imported source documents (scenes, lore, dialogue…) at their latest version: id, title, file name, folder, kind, role (canon: a canon source the AI reviews; reference: research material, never extracted), tags, version, how many canon facts cite it and how many of those need a re-check after a newer version. Paginated. Filters combine. Example: {"kind": "scene", "folder": "Act 1", "limit": 20}',
+    description: 'The imported source documents (scenes, lore, dialogue…) at their latest version: id, title, file name, folder, kind, library type set by a person in the Library (works: the story\'s own text, with work_state draft / finished / published; world: decided rules and history; research: real-world knowledge; notes: information, not facts), role (canon = works and world, the AI reviews them; reference = research and notes, never extracted), tags, version, how many canon facts cite it and how many of those need a re-check after a newer version. Precedence: published > finished > draft Works > World > Notes; Research is never a conflict. Paginated. Filters combine. Example: {"type": "works", "work_state": "finished", "limit": 20}',
     inputSchema: {
       kind: z.enum(DOCUMENT_KINDS).optional(),
-      role: z.enum(DOCUMENT_ROLES).optional().describe('Only canon sources or only reference documents'),
+      type: z.enum(DOCUMENT_TYPES).optional().describe('Only documents of this library type'),
+      work_state: z.enum(WORK_STATES).optional().describe('Only Works documents in this state'),
+      role: z.enum(DOCUMENT_ROLES).optional().describe('Only canon sources (works, world) or only reference documents (research, notes)'),
       folder: z.string().max(120).optional().describe('Folder name or path, e.g. "Act 1" or "Act 1 / Scenes" (case-insensitive; a folder includes its subfolders)'),
       tag: z.string().max(60).optional().describe('Tag name, case-insensitive'),
       query: z.string().max(120).optional().describe('Words in the title or file name'),
@@ -255,7 +265,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
       limit: z.number().int().min(1).max(100).default(50).optional(), cursor,
     },
     annotations: read,
-  }, ({ kind, role, folder, tag, query, needs_recheck, limit, cursor: at }) => {
+  }, ({ kind, type, work_state, role, folder, tag, query, needs_recheck, limit, cursor: at }) => {
     const tags = new Map((useDb().prepare('select id, name from tags where project_id = ?').all(pid()) as { id: string, name: string }[]).map(t => [t.id, t.name]))
     const paths = new Map<string, string | null>()
     const pathOf = (id: string | null) => (id ? paths.get(id) ?? paths.set(id, folderPath(id)).get(id)! : null)
@@ -264,13 +274,15 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const rows = latestDocuments().map(d => ({ d, folder: pathOf(d.folder_id), tags: d.tags.map(t => tags.get(t)!).filter(Boolean) })).filter(({ d, folder: p, tags: ts }) =>
       (!kind || d.kind === kind)
       && (!role || d.role === role)
+      && (!type || d.type === type)
+      && (!work_state || (d.type === 'works' && d.work_state === work_state))
       && (!f || (!!p && (p.toLowerCase() === f || p.toLowerCase().startsWith(`${f} / `) || p.toLowerCase().endsWith(` / ${f}`))))
       && (!tag || ts.some(t => normName(t) === normName(tag)))
       && words.every(w => `${d.title} ${d.name}`.toLowerCase().includes(w))
       && (!needs_recheck || d.stale_facts > 0))
     const page = paginate(rows, at, limit ?? 50)
     return reply({ total: page.total, next_cursor: page.next_cursor, documents: page.items.map(({ d, folder: p, tags: ts }) => ({
-      id: d.id, title: d.title, file: d.name, folder: p, kind: d.kind, role: d.role, tags: ts, version: d.version, passages: d.passages,
+      id: d.id, title: d.title, file: d.name, folder: p, kind: d.kind, type: d.type, work_state: d.work_state, role: d.role, tags: ts, version: d.version, passages: d.passages,
       canon_facts: d.canon_facts, pending_candidates: d.pending_facts, recheck: { facts: d.stale_facts, outdated: d.outdated_facts },
       updated_at: d.imported_at, updated_by: d.created_by_name, origin: d.origin, ...(d.archived_at && { archived: true }),
     })) })
@@ -347,18 +359,15 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     syncEntities()
     const types = entityTypes()
     if (type && !types.some(t => t.key === type)) return refuse('BAD_INPUT', `Unknown type "${type}". This project's types: ${types.map(t => t.key).join(', ')}.`)
-    const counts = new Map<string, number>()
-    for (const f of useDb().prepare(`select subject, object from facts where project_id = ? and status = 'canon'`).all(pid()) as { subject: string, object: string | null }[])
-      for (const n of new Set([normName(f.subject), normName(f.object)])) if (n) counts.set(n, (counts.get(n) ?? 0) + 1)
+    const counts = entityFactCounts() // the rule the web's Entities list and page count by
     const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
     const rows = listEntities().filter(e => (!type || e.kind === type) && words.every(w => namesOf(e).join(' ').toLowerCase().includes(w)))
     const page = paginate(rows, at, limit ?? 100)
     return reply({
       types: types.map(t => ({ key: t.key, label: t.one })), total: page.total, next_cursor: page.next_cursor,
       entities: page.items.map((e) => {
-        const names = namesOf(e)
         return { id: e.id, name: e.name, type: e.kind, aliases: aliasesOf(e), merged_names: mergedFrom(e),
-          canon_facts: [...new Set(names.map(normName))].reduce((n, k) => n + (counts.get(k) ?? 0), 0),
+          canon_facts: counts.get(e.id)?.canon ?? 0,
           summary_not_canon: e.summary ? (e.summary.length > 160 ? `${e.summary.slice(0, 159)}…` : e.summary) : null }
       }),
     })
@@ -558,7 +567,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
 
   server.registerTool('ct_list_recheck', {
     title: 'Citations to re-check',
-    description: 'Canon facts whose citation points at an older version of its source after a new version was imported. "outdated": the quoted words are gone from the latest version (or appear more than once), a person must decide; "unchanged": the words still read the same, a person only confirms. Read-only: re-pinning is done by a person in the web app. Paginated. Example: {"state": "outdated"}',
+    description: 'Canon facts whose citation points at an older version of its source after a new version was imported. "outdated" = support lost: the quoted words are gone from the latest version (or appear more than once), a person must decide. A new version re-pins by itself every citation whose words it still holds exactly once (a new citation on the new version; the old one stays as history), so "unchanged" (the words still read the same, a person only confirms) is left only for citations that predate that. Read-only: confirming and keeping are done by a person in the web app. Paginated. Example: {"state": "outdated"}',
     inputSchema: { state: z.enum(['outdated', 'unchanged', 'all']).default('all').optional(), limit: z.number().int().min(1).max(100).default(50).optional(), cursor },
     annotations: read,
   }, ({ state, limit, cursor: at }) => {
@@ -612,6 +621,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
       time_from: z.string().max(80).optional().describe(STORY_TIME),
       time_to: z.string().max(80).optional(),
       time_precision: z.enum(['exact', 'approximate']).optional(),
+      speaker: z.string().max(200).optional().describe('kind "claim" only: who says or believes it (the claim is about the subject)'),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, (p) => {
@@ -637,11 +647,12 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const d = asDetail({ predicate: p.predicate.trim(), object: p.object, value: p.value })
     tx(() => {
       db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence, origin, model_id,
-        created_at, project_id, proposed_by_token, proposed_by_user) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', null, 'agent:mcp', null, ?, ?, ?, ?)`)
+        created_at, project_id, proposed_by_token, proposed_by_user, speaker) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', null, 'agent:mcp', null, ?, ?, ?, ?, ?)`)
         .run(id, p.kind, p.subject.trim(), d.predicate, d.object?.trim() || null, d.value?.trim() || null, p.statement.trim(), tFrom, tTo,
-          timeLabel(tFrom, tTo, precision, day), precision, now(), pid(), token.id, a.user.id)
+          timeLabel(tFrom, tTo, precision, day), precision, now(), pid(), token.id, a.user.id, p.kind === 'claim' ? p.speaker?.trim() || null : null)
       db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
         .run(newId('ev'), id, doc.id, match.passage.id, match.quote, pid())
+      linkFactsByName([id]) // on its names' pages (c184)
       audit('candidate.created', 'fact', id, { via: 'mcp', token_id: token.id, token_name: token.name, document_id: doc.id, quote_verified: true })
     })
     return reply({ status: 'pending', fact_id: id, cites: { document_id: doc.id, file: doc.name, version: doc.version, passage_id: match.passage.id, quote: match.quote },
@@ -663,6 +674,8 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const name = String(req.params?.name)
     const where = humanOnly(name, req.params?.arguments)
     if (where) return refuse('FORBIDDEN', `${HUMAN_DECISION} Ask a person to decide it in ${where}.`, { human_only: true })
+    // A document's library type is a person's choice in the Library (card c180): naming one is refused before any tool runs.
+    if (typeChange(name, req.params?.arguments)) return refuse('FORBIDDEN', TYPE_CHANGE_MESSAGE, { reason: 'TYPE_CHANGE_ON_WEB', human_only: true })
     // The SDK answers an unknown tool with a JSON-RPC error; every other refusal here is the JSON error result (as it always was).
     return hasTool(server, name) ? next(req, extra) : refuse('BAD_INPUT', `Tool ${name} not found`)
   })

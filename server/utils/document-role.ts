@@ -9,13 +9,15 @@
 // A person's explicit act on a reference document still works (Add fact from a selection): only automatic AI review stops.
 // To make reference documents refuse those too, flip EXPLICIT_ACTS_ON_REFERENCE (the one check, explicitActAllowed).
 //
-// The switch (POST /api/library/role, human-only, editor+) is one transaction per document key, audited document.role_set:
+// The switch (POST /api/library/type, human-only, editor+; POST /api/library/role is its alias, card c180) is one transaction per
+// document key, audited document.type_set, and, when the role changes with the type, document.role_set:
 // - to reference: every PENDING candidate citing any version of the document, with no verified citation in a canon-source
-//   document, is rejected with facts.role_closed = the switch id, rationale "Source set to reference by <name> on <date>",
+//   document, is rejected with facts.role_closed = the switch id, rationale "Source set to Notes|Research by <name> on <date>",
 //   decided_by = the person, audited candidate.role_closed; reopenable (POST /api/facts/<id>/reopen). Canon citing it stays canon.
 // - to canon: the latest version is extracted again in the background (the extraction slots, like a re-extract): a candidate
 //   equal to canon is merged, one a role switch closed is made fresh, a person's rejection stands (extractInto).
 import type { DocumentRole } from '../../shared/utils/document-role'
+import { DOCUMENT_TYPES, WORK_STATES, defaultDocumentType, isDocumentType, isWorkState, roleOfType, workStateFor, TYPE_LABELS, type LibraryType, type WorkState } from '../../shared/utils/document-type'
 import { EXTRACTION_ACTIVE, extractAfterCurrent, extractionInFlight, markExtractionQueued, startQueuedExtraction } from './extractions'
 
 export const EXPLICIT_ACTS_ON_REFERENCE = true
@@ -40,8 +42,12 @@ export function roleOfDocument(documentId: string): DocumentRole {
   return r?.role === 'reference' ? 'reference' : 'canon'
 }
 
-export const referenceRefusal = (title: string) =>
-  fail(409, 'DOCUMENT_IS_REFERENCE', `“${title}” is a reference source, so AI review doesn’t read it. Set it as a canon source in the Library first.`)
+/** AI review doesn't read a reference source (Research or Notes). */
+export function referenceRefusal(title: string, documentId?: string) {
+  const d = documentId ? useDb().prepare('select type, role, kind, name from documents where id = ? and project_id = ?').get(documentId, pid()) as Pick<DocumentRow, 'role' | 'kind' | 'name' | 'type'> | undefined : undefined
+  const label = d ? TYPE_LABELS[typeOfRow(d).type] : 'Notes or Research'
+  return fail(409, 'DOCUMENT_IS_REFERENCE', `“${title}” is in ${label}, a reference source, so AI review doesn’t read it. Change its type to Works or World in the Library first.`)
+}
 
 /** A person's explicit act (Add fact from a selection) on this document: allowed unless EXPLICIT_ACTS_ON_REFERENCE is off. */
 export function explicitActAllowed(documentId: string) {
@@ -60,7 +66,7 @@ function closable(keys: string[]) {
 const citing = (keys: string[], status: string) => (useDb().prepare(`select count(distinct f.id) n from facts f join evidence e on e.fact_id = f.id join documents d on d.id = e.document_id
   where f.project_id = ?1 and f.status = ?3 and d.filename in (select value from json_each(?2))`).get(pid(), JSON.stringify(keys), status) as { n: number }).n
 
-const roleOf = (d: DocumentRow): DocumentRole => (d.role === 'reference' ? 'reference' : 'canon')
+const roleOf = (d: DocumentRow): DocumentRole => roleOfType(typeOfRow(d).type)
 
 // A canon source whose switch back from reference didn't get read (half-done): setting it as a canon source again reads it.
 // Only the version the last switch was made on can be half-done: a newer version was read by its own import, so it is done.
@@ -82,51 +88,124 @@ function unfinishedSwitch(d: DocumentRow) {
   return !pending
 }
 
-/** What a switch would do, for the confirm step: nothing changes. */
-export function rolePreview(docs: DocumentRow[], role: DocumentRole) {
-  const keys = docs.filter(d => roleOf(d) !== role).map(d => d.filename)
-  const resuming = role === 'canon' ? docs.filter(unfinishedSwitch).length : 0
-  const closing = role === 'reference' ? closable(keys).length : 0
+// ---------------------------------------------------------------- Library types (card c180)
+// The type (works | world | research | notes, shared/utils/document-type.ts) and a Works document's state are a person's choice:
+// POST /api/library/type (editor+, requireHuman) is the only path that changes them, through setDocumentTypes below. Every path
+// that stores a document (importDocument for uploads, manuscript chapters, /write Save, MCP import/write and ct_draft save,
+// recordings and sample loads; research promote; the guest copy copies the rows) gives it exactly one type:
+// - a new version keeps its document's type and state;
+// - an agent (an MCP call) never names one: a new document lands as notes, and a call that names a type, state or role is
+//   refused 409 TYPE_CHANGE_ON_WEB (the route; MCP refuses it before any tool runs);
+// - otherwise the person's choice, else defaultDocumentType (the existing-data mapping, from the legacy role and the kind).
+// The role (c168) follows the type (roleOfType): a switch that moves a document between canon (works, world) and reference
+// (research, notes) runs c168's switch with its side effects (closing pending candidates, reading the document again) and its
+// document.role_set audit; every switch is audited document.type_set.
+
+export interface TypeTarget { type: LibraryType, work_state: WorkState | null }
+
+/** A type from a request: undefined when not given; 400 BAD_TYPE otherwise. */
+export function cleanType(v: unknown): LibraryType | undefined {
+  if (v === undefined || v === null || v === '') return undefined
+  if (!isDocumentType(v)) throw fail(400, 'BAD_TYPE', `type must be one of ${DOCUMENT_TYPES.join(', ')}.`)
+  return v
+}
+/** A Works state from a request: undefined when not given; 400 BAD_WORK_STATE otherwise, and for any type but works. */
+export function cleanWorkState(v: unknown, type: LibraryType | undefined): WorkState | undefined {
+  if (v === undefined || v === null || v === '') return undefined
+  if (!isWorkState(v)) throw fail(400, 'BAD_WORK_STATE', `work_state must be one of ${WORK_STATES.join(', ')}.`)
+  if (type && type !== 'works') throw fail(400, 'BAD_WORK_STATE', 'Only Works documents have a state (draft, finished or published).')
+  return v
+}
+/** An agent (an MCP call) never sets or changes a type: a person does, in the Library. */
+export const typeChangeRefusal = () => fail(409, 'TYPE_CHANGE_ON_WEB', 'A document’s type is set by a person in the CanonTracker Library, not through an agent. New documents from an agent are Notes; a new version keeps its document’s type.')
+
+/** A document row's type and state as stored (a row from before the column reads as the existing-data mapping would set it). */
+export function typeOfRow(d: Pick<DocumentRow, 'role' | 'kind' | 'name'> & { type?: string | null, work_state?: string | null }): TypeTarget {
+  const type = isDocumentType(d.type) ? d.type : defaultDocumentType(d.role === 'reference' ? 'reference' : 'canon', d.kind, d.name)
+  return { type, work_state: workStateFor(type, isWorkState(d.work_state) ? d.work_state : null) }
+}
+
+// A switch target per document: the type route names one for every document; the role alias (POST /api/library/role) keeps a
+// document's type when its role already matches, else canon = works for a scene-like kind (else world), reference = notes.
+type Target = (d: DocumentRow) => TypeTarget
+export const typeTarget = (type: LibraryType, state?: WorkState): Target => (d) => {
+  const cur = typeOfRow(d)
+  // Works without a named state keeps a Works document's own state (moving World → Works starts it as a draft).
+  return { type, work_state: type === 'works' ? state ?? (cur.type === 'works' ? cur.work_state : 'draft') : null }
+}
+export const roleTarget = (role: DocumentRole): Target => (d) => {
+  const cur = typeOfRow(d)
+  if (roleOfType(cur.type) === role) return cur
+  const type = defaultDocumentType(role, d.kind, d.name)
+  return { type, work_state: workStateFor(type) }
+}
+const same = (a: TypeTarget, b: TypeTarget) => a.type === b.type && a.work_state === b.work_state
+
+/** What a switch would do, for the confirm step: nothing changes. Counts as c168's role preview, plus the type changes. */
+export function typePreview(docs: DocumentRow[], target: Target) {
+  const plan = docs.map(d => ({ d, cur: typeOfRow(d), to: target(d) }))
+  const changing = plan.filter(p => !same(p.cur, p.to))
+  const toRef = changing.filter(p => roleOfType(p.cur.type) === 'canon' && roleOfType(p.to.type) === 'reference').map(p => p.d.filename)
+  const toCanon = changing.filter(p => roleOfType(p.cur.type) === 'reference' && roleOfType(p.to.type) === 'canon')
+  // Half-done (c168): a canon source whose switch back never got read is read now, whatever else changes on it.
+  const resuming = plan.filter(p => roleOfType(p.to.type) === 'canon' && roleOfType(p.cur.type) === 'canon' && unfinishedSwitch(p.d)).length
+  const resumingSame = plan.filter(p => same(p.cur, p.to) && roleOfType(p.to.type) === 'canon' && unfinishedSwitch(p.d)).length
+  const closing = toRef.length ? closable(toRef).length : 0
+  const types = Object.fromEntries(DOCUMENT_TYPES.map(t => [t, changing.filter(p => p.to.type === t).length])) as Record<LibraryType, number>
   return {
-    role, documents: docs.length, changing: keys.length + resuming, unchanged: docs.length - keys.length - resuming, resuming,
-    // to reference: pending candidates closed / staying (a verified citation in another canon source), canon citing them (stays canon)
-    closing, keeping: role === 'reference' ? citing(keys, 'pending') - closing : 0, canon_citing: role === 'reference' ? citing(keys, 'canon') : 0,
-    // to canon: documents the AI reads again
-    reading: role === 'canon' ? keys.length + resuming : 0,
+    documents: docs.length, changing: changing.length + resumingSame, unchanged: docs.length - changing.length - resumingSame, resuming,
+    // the documents moving to each type, and those whose role (what AI review reads) changes with it
+    types, role_changing: toRef.length + toCanon.length,
+    // to reference (research / notes): pending candidates closed / staying (a verified citation in another canon source), canon citing them (stays canon)
+    closing, keeping: toRef.length ? citing(toRef, 'pending') - closing : 0, canon_citing: toRef.length ? citing(toRef, 'canon') : 0,
+    // to canon (works / world): documents the AI reads again
+    reading: toCanon.length + resuming,
   }
 }
 
 type Outcome = 'switched' | 'queued' | 'queued_after_current' | 'already_running' | 'resumed' | 'failed'
-type RoleResult = { id: string, title: string, from: DocumentRole, to: DocumentRole, outcome: Outcome, closed: number, extraction?: { status: string, queued_at: string }, reason?: string }
+interface TypeResult {
+  id: string, title: string
+  from: DocumentRole, to: DocumentRole // the role before and after (c168's shape; the same when only the type or state changed)
+  type_from: LibraryType, type_to: LibraryType, state_from: WorkState | null, state_to: WorkState | null
+  outcome: Outcome, closed: number, extraction?: { status: string, queued_at: string }, reason?: string
+}
 
-/** The switch. Per document key one transaction holds the role change, the candidates it closes, its audit and (back to a canon
- * source) the queued extraction row, so they succeed or fail together; the job starts once it has committed. A document that
- * fails is reported (`outcome: 'failed'`, a plain `reason`) and the others still switch: the call never fails half-way. */
-export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
+/** The switch. Per document key one transaction holds the type, state and role change, the candidates a move to reference closes,
+ * the audit (document.type_set; document.role_set when the role changes) and (a move back to a canon source) the queued
+ * extraction row, so they succeed or fail together; the job starts once it has committed. A document that fails is reported
+ * (`outcome: 'failed'`, a plain `reason`) and the others still switch: the call never fails half-way. */
+export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { via?: 'role' } = {}) {
   const db = useDb()
-  const switchId = newId('rsw')
+  const switchId = newId(opts.via === 'role' ? 'rsw' : 'tsw')
   const { user } = access()
   const at = now()
-  const rationale = roleClosedRationale(user.name, at)
-  const out: RoleResult[] = []
+  const out: TypeResult[] = []
   let closedTotal = 0
   for (const d of docs) {
-    const from = roleOf(d)
-    if (from === role && !(role === 'canon' && unfinishedSwitch(d))) continue
+    const cur = typeOfRow(d)
+    const want = target(d)
+    if (same(cur, want) && !(roleOfType(want.type) === 'canon' && unfinishedSwitch(d))) continue
     try {
       const r = tx(() => {
-        // Read again inside the transaction: the latest version and its role as they are now.
+        // Read again inside the transaction: the latest version, its type and role as they are now.
         const latest = latestDocument(d.filename)!
-        const now0 = roleOf(latest)
-        const resume = now0 === role && role === 'canon' && unfinishedSwitch(latest)
-        if (now0 === role && !resume) return null
+        const now0 = typeOfRow(latest)
+        const to = target(latest)
+        const roleFrom = roleOfType(now0.type)
+        const role = roleOfType(to.type)
+        const typeChanges = !same(now0, to)
+        const roleChanges = roleFrom !== role
+        const resume = !roleChanges && role === 'canon' && unfinishedSwitch(latest)
+        if (!typeChanges && !resume) return null
         let closed = 0
         let kept = 0
         let plan: 'queue' | 'after' | 'running' | null = null
-        let extraction: RoleResult['extraction']
-        if (!resume) {
-          db.prepare('update documents set role = ? where project_id = ? and filename = ?').run(role, pid(), d.filename)
-          if (role === 'reference') {
+        let extraction: TypeResult['extraction']
+        if (typeChanges) {
+          db.prepare('update documents set type = ?, work_state = ?, role = ? where project_id = ? and filename = ?').run(to.type, to.work_state, role, pid(), d.filename)
+          if (roleChanges && role === 'reference') {
+            const rationale = roleClosedRationale(user.name, at, to.type === 'research' ? 'research' : 'notes')
             const pendingBefore = citing([d.filename], 'pending')
             const close = db.prepare(`update facts set status = 'rejected', decided_at = ?, rationale = ?, decided_by = ?, decided_token = null, role_closed = ?
               where id = ? and status = 'pending'`)
@@ -137,12 +216,18 @@ export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
             }
             kept = pendingBefore - closed
           }
-          audit('document.role_set', 'document', latest.id, {
-            switch_id: switchId, filename: latest.name, title: latest.title, folder: folderPath(latest.folder_id), version: latest.version, from: now0, to: role,
-            ...(role === 'reference' ? { closed, kept_pending: kept, canon_citing: citing([d.filename], 'canon') } : { reextract: true }),
+          const where = { switch_id: switchId, filename: latest.name, title: latest.title, folder: folderPath(latest.folder_id), version: latest.version }
+          audit('document.type_set', 'document', latest.id, {
+            ...where, type_from: now0.type, type_to: to.type, state_from: now0.work_state, state_to: to.work_state, role_from: roleFrom, role_to: role, ...(opts.via && { via: opts.via }),
           })
+          if (roleChanges) {
+            audit('document.role_set', 'document', latest.id, {
+              ...where, from: roleFrom, to: role,
+              ...(role === 'reference' ? { closed, kept_pending: kept, canon_citing: citing([d.filename], 'canon') } : { reextract: true }),
+            })
+          }
         }
-        if (role === 'canon') {
+        if (role === 'canon' && (roleChanges || resume)) {
           // Back to a canon source: the latest version is read again. A job of it still running here either hasn't stored yet
           // (queued, reading: it stores now that the document is a canon source again) or stored before the switch to reference
           // closed its candidates (critic: read again once it ends). Otherwise the queued row is written in this transaction.
@@ -152,7 +237,7 @@ export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
           else if (running) { plan = 'after'; extraction = { status: row!.status, queued_at: row!.queued_at } }
           else { plan = 'queue'; extraction = { status: 'queued', queued_at: markExtractionQueued(latest.id) } }
         }
-        return { latest, closed, plan, extraction, resume }
+        return { latest, now0, to, roleFrom, role, roleChanges, closed, plan, extraction, resume }
       })
       if (!r) continue
       const doc = { ...r.latest, folder: folderPath(r.latest.folder_id) }
@@ -160,14 +245,26 @@ export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
       if (r.plan === 'after' && !extractAfterCurrent(doc, true)) startQueuedExtraction(doc, true) // it ended in between
       closedTotal += r.closed
       out.push({
-        id: r.latest.id, title: r.latest.title, from, to: role, closed: r.closed, extraction: r.extraction,
-        outcome: role === 'reference' ? 'switched' : r.resume ? 'resumed' : r.plan === 'after' ? 'queued_after_current' : r.plan === 'running' ? 'already_running' : 'queued',
+        id: r.latest.id, title: r.latest.title, from: r.roleFrom, to: r.role, type_from: r.now0.type, type_to: r.to.type, state_from: r.now0.work_state, state_to: r.to.work_state,
+        closed: r.closed, extraction: r.extraction,
+        outcome: !r.plan ? 'switched' : r.resume ? 'resumed' : r.plan === 'after' ? 'queued_after_current' : r.plan === 'running' ? 'already_running' : 'queued',
       })
     } catch (e) {
-      console.error('[document-role] switch failed', d.id, e)
-      out.push({ id: d.id, title: d.title, from, to: role, closed: 0, outcome: 'failed', reason: plainOf(e) })
+      console.error('[document-type] switch failed', d.id, e)
+      const t = target(d)
+      out.push({ id: d.id, title: d.title, from: roleOfType(cur.type), to: roleOfType(t.type), type_from: cur.type, type_to: t.type, state_from: cur.work_state, state_to: t.work_state, closed: 0, outcome: 'failed', reason: plainOf(e) })
     }
   }
   const done = out.filter(o => o.outcome !== 'failed')
-  return { switch_id: done.length ? switchId : null, role, documents: done.length, failed: out.length - done.length, closed: closedTotal, changed: out }
+  return { switch_id: done.length ? switchId : null, documents: done.length, failed: out.length - done.length, closed: closedTotal, changed: out }
+}
+
+/** c168's role preview, through the type switch (POST /api/library/role is an alias of the type route). */
+export function rolePreview(docs: DocumentRow[], role: DocumentRole) {
+  return { role, ...typePreview(docs, roleTarget(role)) }
+}
+/** c168's role switch: canon = works for a scene-like kind (else world), reference = notes; a document whose role already
+ * matches keeps its type. */
+export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
+  return { role, ...setDocumentTypes(docs, roleTarget(role), { via: 'role' }) }
 }

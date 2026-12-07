@@ -27,7 +27,7 @@ const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
 if (METRICS_ADMIN) await call('/api/auth/login', { method: 'POST', body: { email: METRICS_ADMIN, password: process.env.METRICS_ADMIN_PASSWORD ?? 'correct horse battery staple' } })
 else await call('/api/auth/signup', { method: 'POST', body: { name: 'Live', email: `voice-live-${run}@probe.test`, password: 'correct horse' } })
 const studio = (await call('/api/studios', { method: 'POST', body: { name: 'Voice Live' } })).data
-await call('/api/projects', { method: 'POST', body: { name: 'Voice live run', studio_id: studio.id } })
+await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Voice live run', studio_id: studio.id } })
 const NAMES = [['Harl', 'character'], ['Captain Rourke', 'character'], ['Pell', 'character'], ['Ysolde', 'character'], ['Corin', 'character'], ['Mother Brisk', 'character'],
   ['Kettlehold', 'location'], ['Ember Well', 'location'], ['Bell Gate', 'location'], ['Cinder Bridge', 'location'], ['Salt Gate', 'location'], ['Kettle & Coal', 'location'],
   ['Red Mule Caravan', 'faction'], ['Pass Guard', 'faction']]

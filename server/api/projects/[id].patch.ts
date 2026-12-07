@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   const project = useDb().prepare('select * from projects where id = ?').get(getRouterParam(event, 'id')!) as unknown as ProjectRow | undefined
   if (!project || !roleIn(project.studio_id, user.id)) throw createError({ statusCode: 404, statusMessage: 'NOT_FOUND', message: 'Project not found.' })
   requireStudioRole(project.studio_id, user.id, 'admin')
-  const body = await readObject<{ name?: string, medium?: string, art_style?: unknown, severity_defaults?: Record<string, unknown>, research_profile?: Record<string, unknown>, language?: unknown, calendar?: unknown }>(event)
+  const body = await readObject<{ name?: string, medium?: string, art_style?: unknown, severity_defaults?: Record<string, unknown>, research_profile?: Record<string, unknown>, language?: unknown, calendar?: unknown, auto_extract?: unknown }>(event)
   // The language has its own route, open to editors (PUT /api/projects/<id>/language).
   if (body.language !== undefined) throw createError({ statusCode: 400, statusMessage: 'USE_LANGUAGE_ROUTE', message: 'Set the language with PUT /api/projects/<id>/language.' })
   if (body.calendar !== undefined) throw createError({ statusCode: 400, statusMessage: 'USE_CALENDAR_ROUTE', message: 'Set the story calendar with PUT /api/projects/<id>/calendar.' })
@@ -38,9 +38,16 @@ export default defineEventHandler(async (event) => {
     for (const k of Object.keys(PROFILE_LIMITS) as (keyof typeof PROFILE_LIMITS)[])
       if (p[k] !== undefined) profile[k] = cleanText(p[k], LABEL[k], PROFILE_LIMITS[k])
   }
+  // auto_extract (c184): whether an upload runs AI extraction on the new version. Off for a new project; facts then come from
+  // Create entity, Add fact and MCP proposals. Audited when it changes (the request's project, not necessarily the open one).
+  if (body.auto_extract !== undefined && typeof body.auto_extract !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'INVALID', message: 'auto_extract must be true or false.' })
+  const autoExtract = body.auto_extract === undefined ? !!project.auto_extract : body.auto_extract
   tx(() => {
-    useDb().prepare('update projects set name = ?, medium = ?, art_style = ?, severity_defaults = ?, research_profile = ? where id = ?').run(name, medium, artStyle, severities, JSON.stringify(profile), project.id)
+    useDb().prepare('update projects set name = ?, medium = ?, art_style = ?, severity_defaults = ?, research_profile = ?, auto_extract = ? where id = ?').run(name, medium, artStyle, severities, JSON.stringify(profile), autoExtract ? 1 : 0, project.id)
     if (medium !== project.medium) retypeForMedium(project.id)
+    if (autoExtract !== !!project.auto_extract)
+      useDb().prepare('insert into audit_events (id, event_type, target_type, target_id, actor, detail, created_at, project_id) values (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(newId('aud'), 'project.auto_extract_set', 'project', project.id, user.id, JSON.stringify({ auto_extract: autoExtract, was: !!project.auto_extract }), now(), project.id)
   })
-  return { id: project.id, name, medium, art_style: artStyle, severity_defaults: projectSeverities(severities), research_profile: profile, language: project.language, language_name: languageName(project.language), language_source: project.language_source }
+  return { id: project.id, name, medium, art_style: artStyle, severity_defaults: projectSeverities(severities), research_profile: profile, language: project.language, language_name: languageName(project.language), language_source: project.language_source, auto_extract: autoExtract }
 })

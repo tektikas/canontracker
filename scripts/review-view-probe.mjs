@@ -5,8 +5,9 @@
 //   opened, with the source context widened, with Filters open, with the Bulk accept… menu open; and with the confirmation dialog
 //   open the dialog's own body is the one scroller and nothing inside it scrolls (the list of 409 is in the sheet's flow);
 // - the source context is a few passages in the page's flow, "Show more context" widens it and "Show less" folds it back;
-// - the decide bar is one short row (≤ 80 px, 44 px buttons on touch widths), fully inside the window on a card taller than the
-//   window, only on screen while the card is, and never over the queue header or the filters (10 scroll positions, elementFromPoint);
+// - the decide bar is one short row (≤ 80 px, 44 px buttons on touch widths; Accept's meaning one line in it, c192f), fully
+//   inside the window on a card taller than the window, only on screen while the card is, and never over the queue header or the
+//   filters (10 scroll positions, elementFromPoint);
 // - a queue row far down opens its candidate with the card's top in view; Accept opens the next one, scrolls only when the card's
 //   top was off the window, and the bar does not move after it settles; the confirmation toast sits above the bar;
 // - the queue shows 30 rows and "Show 30 more" adds rows; the open candidate's row is shown past the slice (?fact= deep link);
@@ -96,7 +97,7 @@ async function scenario(screen) {
     }
     await post('/api/auth/signup', { name: 'Reviewer', email: `review-view-${screen.name}-${run}@probe.test`, password: 'correct horse' })
     const studio = await post('/api/studios', { name: 'Review view studio' })
-    await post('/api/projects', { name: 'Sherlock (review view)', studio_id: studio.id, medium: 'prose' })
+    await post('/api/projects', { auto_extract: true, name: 'Sherlock (review view)', studio_id: studio.id, medium: 'prose' })
     await post('/api/demo/load', { set: 'sherlock-holmes' })
     const pending = await (await api.get('/api/facts?status=pending')).json()
     assert.ok(pending.length > 300, `long queue needed, got ${pending.length}`)
@@ -257,6 +258,9 @@ async function scenario(screen) {
     check('a card taller than the window is not sticky (it scrolls with the page, never inside itself)', (await sticky()) !== 'sticky')
     check('a short window makes the card taller than the window', g0.cardH > g0.vh - g0.top, JSON.stringify(g0))
     check(`the decide bar is one short row (${Math.round(g0.barH)} px, at most 80)`, g0.barH <= 80)
+    // c192f: Accept's meaning sits in the bar as one line whose wording follows the bar's width; never wrapped or cut.
+    const means = await page.evaluate(() => { const p = document.querySelector('[data-tour="decide"] [data-test="accept-means"]'); return p && { text: p.innerText, lines: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)), cut: p.scrollWidth > p.clientWidth } })
+    check('Accept\'s meaning is one line in the bar, nothing cut, "More" shown', !!means && means.lines === 1 && !means.cut && /^Accept = the text says this\b.* More$/.test(means.text), JSON.stringify(means))
     if (screen.viewport.width <= 720) check('its buttons are 44 px tall on phone widths', g0.btnMin >= 43.5, `${g0.btnMin}`)
     check('the bar is fully inside the window under the tall card, and its buttons are on top', g0.barTop >= g0.top && g0.barBottom <= g0.floor + 1 && g0.hit.every(Boolean), JSON.stringify(g0))
     let stuck = 0

@@ -1,8 +1,5 @@
-// Send a Create entity proposal to Review: { target: 'match' | 'new', match_key?: string | null, type?, aliases?: string[], facts?: number[] }
-// (match_key: the preview's match.key; a changed match is 409 PROPOSAL_STALE). Makes pending
-// candidates only (a person still accepts each one); the page gets the type and kept aliases when the first is accepted.
-// Editors and up; agents too with any token (ct_entity proposal_apply: it only proposes).
-export default defineEventHandler(async (event) => {
-  const body = await readObject<{ target?: unknown, type?: unknown, aliases?: unknown, facts?: unknown, match_key?: unknown }>(event)
-  return applyEntityProposal(getRouterParam(event, 'id')!, body)
+// Sending a c169 proposal to Review is retired (c182): entity generation makes its candidates itself. Dismiss stays; nothing
+// is stored here.
+export default defineEventHandler(() => {
+  throw createError({ statusCode: 410, statusMessage: 'USE_ENTITY_GENERATION', message: 'This proposal can no longer be sent to Review. Run Create entity on the document again.', data: { code: 'USE_ENTITY_GENERATION' } })
 })

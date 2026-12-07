@@ -166,14 +166,17 @@ export async function checkSources(cited: Cited[], projectId?: string): Promise<
 // web. A research run in a project that has them is offered search_reference (their latest versions, archived ones left out)
 // and may cite a passage as {"document": "<id>", "title", "quote"}; the quote is checked word for word in that document with
 // findQuotePassage, as a web quote is checked on its page. Canon mode never reads them (no evidence = unknown).
+// Since library types (card c180, PM decision Q2) only Notes count: a Research document is real-world knowledge, and a research
+// promote's basis document is a model's answer with its own sources, so reading one back would let a model-only answer become a
+// verified source for a later answer. Research documents are never offered or accepted as a reference source.
 const REF_RESULTS = 8
 const REF_TEXT = 1500
 const referencePassages = (projectId: string) => useDb().prepare(`select d.id document_id, d.title, d.name, p.id passage_id, p.start_line, p.end_line, p.text
   from passages p join documents d on d.id = p.document_id
-  where d.project_id = ?1 and d.role = 'reference' and d.archived_at is null
+  where d.project_id = ?1 and d.type = 'notes' and d.archived_at is null
     and d.version = (select max(version) from documents x where x.project_id = ?1 and x.filename = d.filename) order by d.rowid, p.ordinal`)
   .all(projectId) as { document_id: string, title: string, name: string, passage_id: string, start_line: number, end_line: number, text: string }[]
-const referenceCount = (projectId: string) => (useDb().prepare(`select count(distinct filename) n from documents where project_id = ? and role = 'reference' and archived_at is null`).get(projectId) as { n: number }).n
+const referenceCount = (projectId: string) => (useDb().prepare(`select count(distinct filename) n from documents where project_id = ? and type = 'notes' and archived_at is null`).get(projectId) as { n: number }).n
 
 /** The research agent's look into the project's reference documents: passages holding the most of the query's words. */
 export function referenceTool(projectId: string): AgentTool {
@@ -195,14 +198,14 @@ export function referenceTool(projectId: string): AgentTool {
   }
 }
 
-/** A cited reference passage, checked: the document must be one of this project's reference documents (by id of any version, key
- * or file name), and the quote word for word in its latest version. */
+/** A cited reference passage, checked: the document must be one of this project's reference documents, Notes only (by id of any
+ * version, key or file name), and the quote word for word in its latest version. */
 export function checkReferenceSource(projectId: string, ref: string, quote: string): Omit<ResearchSource, 'n' | 'url' | 'title'> {
   const db = useDb()
   const key = (db.prepare('select filename from documents where project_id = ? and (id = ? or filename = ? or name = ?) order by version desc limit 1').get(projectId, ref, ref, ref) as { filename: string } | undefined)?.filename
-  const latest = key ? db.prepare('select id, role from documents where project_id = ? and filename = ? order by version desc limit 1').get(projectId, key) as { id: string, role: string } : undefined
+  const latest = key ? db.prepare('select id, type from documents where project_id = ? and filename = ? order by version desc limit 1').get(projectId, key) as { id: string, type: string | null } : undefined
   const base = { kind: 'reference' as const, quote, document_id: latest?.id }
-  if (!latest || latest.role !== 'reference') return { ...base, status: 'unverified', reason: 'Not one of this project\'s reference documents.' }
+  if (!latest || latest.type !== 'notes') return { ...base, status: 'unverified', reason: 'Not one of this project\'s reference documents.' }
   if (!quote) return { ...base, status: 'unverified', reason: 'No quote was given for this source.' }
   const passages = db.prepare('select id, text, start_line from passages where document_id = ? order by ordinal').all(latest.id) as { id: string, text: string, start_line: number }[]
   const hit = findQuotePassage(passages, quote)

@@ -32,10 +32,14 @@ export default defineEventHandler(async (event) => {
   // keep_whole=1 ("Keep as one document" in the uploader; MCP ct_document import sends it unless asked to split).
   // Only prose files split: a screenplay, dialogue or data file stays one document.
   const keepWhole = field('keep_whole') === '1' || !!target
-  // role: canon (default) or reference for new documents (server/utils/document-role.ts); a new version keeps its document's role.
-  // An agent's call (MCP ct_document import) asking for a role an existing document doesn't have is refused per file (409
-  // ROLE_CHANGE_ON_WEB); the web uploader's batch choice applies to new documents only.
-  const roleOpts = { role: cleanRole(field('role')), strictRole: !!event.context.mcpAccess }
+  // type (+ work_state for works): the library type of new documents, as the person chose it once for the batch (card c180,
+  // server/utils/document-role.ts); a new version keeps its document's type. role (c168, legacy): reference = notes, canon = works
+  // or world by kind; type wins when both are sent. An agent's call (MCP ct_document import) never names a type, state or role:
+  // the whole request is refused 409 TYPE_CHANGE_ON_WEB before anything is stored, and its new documents are notes.
+  const agent = !!event.context.mcpAccess
+  if (agent && (field('type') || field('work_state') || field('role'))) throw typeChangeRefusal()
+  const type = cleanType(field('type'))
+  const typeOpts = { type, workState: cleanWorkState(field('work_state'), type), role: type ? undefined : cleanRole(field('role')), agent }
   if (!parts.length) throw createError({ statusCode: 400, statusMessage: 'NO_FILES', message: 'Attach at least one file.' })
   const results = []
   // One bad file never undoes the others.
@@ -56,9 +60,9 @@ export default defineEventHandler(async (event) => {
       if (docx && p.type && ![DOCX_MIME, 'application/octet-stream', 'application/zip'].includes(p.type)) throw createError({ statusCode: 415, statusMessage: 'UNSUPPORTED_FILE', message: 'This is not a Word document (.docx).' })
       const { text, comments } = docx ? docxToText(p.data) : { text: p.data.toString('utf8'), comments: [] }
       const book = keepWhole || !/\.(md|markdown|txt|docx)$/i.test(filename) ? null : splitManuscript(text, filename)
-      if (book?.parts.length) results.push(await importManuscript(filename, book, folderId, comments, roleOpts))
+      if (book?.parts.length) results.push(await importManuscript(filename, book, folderId, comments, typeOpts))
       else {
-        const r = await importDocument(target?.name ?? filename, text, undefined, folderId, undefined, docx ? { original: p.data, comments } : undefined, undefined, background, undefined, roleOpts)
+        const r = await importDocument(target?.name ?? filename, text, undefined, folderId, undefined, docx ? { original: p.data, comments } : undefined, undefined, background, undefined, typeOpts)
         results.push(target ? { ...r, filename, as: target.name } : r)
       }
     } catch (e) {

@@ -4,7 +4,12 @@ import type { IconName } from '~/components/ui/Icon.vue'
 useHead({ title: 'Entities · CanonTracker' })
 const me = useMe()
 const route = useRoute()
+const nuxtApp = useNuxtApp()
 const { data: list, refresh } = await useEntityList()
+// The shell holds this list under one key, and Nuxt doesn't fetch a loaded key again when a page asks for it. So a candidate
+// rejected in Review or made by Create entity since the shell's last read left this page's counts behind the entity page's
+// (c200: "5 waiting" here, 4 on the page). Opening the list in the app reads it fresh before it shows.
+if (import.meta.client && !nuxtApp.isHydrating) await refresh()
 const editable = computed(() => canEdit(me.value))
 const fill = useFillAction()
 const { data: types } = await useEntityTypes()
@@ -169,7 +174,7 @@ async function create() {
               <span v-if="e.summary" class="sum">{{ e.summary }}</span>
               <span v-else-if="e.first_fact" class="sum fact">{{ e.first_fact }}</span>
               <span class="meta">
-                <span>{{ counted(e.facts, 'canon fact') }}</span>
+                <span class="counts">{{ e.facts }} canon<template v-if="e.pending"> · {{ e.pending }} waiting</template></span>
                 <span v-if="e.aliases.length" class="alias">aka {{ e.aliases.join(', ') }}</span>
               </span>
             </span>

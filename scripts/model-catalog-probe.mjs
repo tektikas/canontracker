@@ -94,7 +94,7 @@ async function owner(label) {
   const c = client()
   ok(await c('/api/auth/signup', { method: 'POST', body: { name: `Catalog ${label}`, email: `${label}-${run}@model-catalog-probe.test`, password: PASSWORD } }), `${label} signup`)
   const studio = ok(await c('/api/studios', { method: 'POST', body: { name: `Catalog ${label}` } }), `${label} studio`)
-  const project = ok(await c('/api/projects', { method: 'POST', body: { name: `Catalog ${label}`, studio_id: studio.id } }), `${label} project`)
+  const project = ok(await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Catalog ${label}`, studio_id: studio.id } }), `${label} project`)
   ok(await c(`/api/projects/${project.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), `${label} keeps story days`)
   ok(await admin('/api/admin/wallets/adjust', { method: 'POST', body: { studio_id: studio.id, amount_usd: 5, note: 'model-catalog probe credits' } }), `${label} credits`)
   return { c, studio, project }

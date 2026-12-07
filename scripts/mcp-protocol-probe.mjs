@@ -45,7 +45,7 @@ async function api(path, body) {
 }
 assert.equal((await api('/api/auth/signup', { name: 'Protocol', email: `protocol-${run}@mcp-protocol.test`, password: 'correct horse battery staple' })).status, 200, 'sign-up')
 const studio = (await api('/api/studios', { name: 'Protocol Studio' })).data
-assert.equal((await api('/api/projects', { name: 'Protocol (probe)', studio_id: studio.id, medium: 'prose' })).status, 200, 'project')
+assert.equal((await api('/api/projects', { auto_extract: true, name: 'Protocol (probe)', studio_id: studio.id, medium: 'prose' })).status, 200, 'project')
 const projectToken = (await api('/api/agent-tokens', { name: 'Protocol probe' })).data.secret
 assert.match(projectToken, /^sb_/, 'token')
 

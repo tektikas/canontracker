@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
     signup_open,
     studios,
     projects: projects.map(p => ({ id: p.id, name: p.name, studio_id: p.studio_id, studio_name: p.studio_name })),
-    current: current ? { project: { id: current.id, name: current.name, medium: mediumOf(current.medium), calendar: readCalendar(current.calendar), calendar_version: calendarVersion(readCalendar(current.calendar)), timeline_calendars: timelineCalendars(current.id) }, studio: { id: current.studio_id, name: current.studio_name }, role: current.role, billing: { plan: studioPlan(current.studio_id), payment_issue: billingState(current.studio_id).payment_issue } } : null,
+    current: current ? { project: { id: current.id, name: current.name, medium: mediumOf(current.medium), language: current.language ?? null, calendar: readCalendar(current.calendar), calendar_version: calendarVersion(readCalendar(current.calendar)), timeline_calendars: timelineCalendars(current.id) }, studio: { id: current.studio_id, name: current.studio_name }, role: current.role, billing: { plan: studioPlan(current.studio_id), payment_issue: billingState(current.studio_id).payment_issue } } : null,
   }
 })
 

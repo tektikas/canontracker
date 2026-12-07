@@ -2,6 +2,7 @@
 // Kept apart from settings.ts because it reads the code's prompts from model.ts, research.ts and continuity.ts.
 import type { ModelPurpose, PriceView } from './settings.ts'
 import type { Usage } from './usage.ts'
+import { answeredModel } from './usage.ts'
 
 const CODE_PROMPTS: Record<PromptPurpose, () => string> = {
   extract: () => EXTRACT_PROMPT, answer: () => ANSWER_PROMPT, rule_check: () => RULE_CHECK_PROMPT, critic: () => CRITIC_PROMPT,
@@ -57,12 +58,14 @@ export async function testPurposeModel(purpose: ModelPurpose): Promise<ModelTest
   const model = modelFor(purpose)
   const started = Date.now()
   let reply: string | null = null, error: string | null = null, usage: Usage = NO_USAGE
+  let reportedModel: string | null = null
   try {
     if (!conn.key) throw Object.assign(new Error('No key is set for this connection.'), { plain: true })
-    const res = await $fetch<{ choices?: { message?: { content?: string | null }, finish_reason?: string }[], usage?: unknown }>(`${conn.base}/chat/completions`, {
+    const res = await $fetch<{ model?: unknown, choices?: { message?: { content?: string | null }, finish_reason?: string }[], usage?: unknown }>(`${conn.base}/chat/completions`, {
       method: 'POST', timeout: 30_000, headers: { Authorization: `Bearer ${conn.key}` },
       body: { model, messages: [{ role: 'user', content: TEST_PROMPT }], max_completion_tokens: 5 },
     })
+    reportedModel = answeredModel(res.model)
     const choice = res.choices?.[0]
     reply = (choice?.message?.content ?? '').trim().slice(0, 200)
     if (!reply && choice?.finish_reason) reply = `(no text: finish reason ${choice.finish_reason})`
@@ -79,9 +82,9 @@ export async function testPurposeModel(purpose: ModelPurpose): Promise<ModelTest
   }
   const latency = Date.now() - started
   const meter = meterValues(model, usage)
-  useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
-    latency_ms, output_summary, error, created_at, project_id, effort, tokens, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(newId('mc'), purpose, model, 'model-test-v1', 'model_test', purpose, '[]', TEST_PROMPT, error ? 'failed' : 'ok', latency, reply, error, now(), '', null,
+  useDb().prepare(`insert into model_calls (id, purpose, model_id, answered_model, prompt_version, target_type, target_id, input_refs, input, status,
+    latency_ms, output_summary, error, created_at, project_id, effort, tokens, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(newId('mc'), purpose, model, reportedModel, 'model-test-v1', 'model_test', purpose, '[]', TEST_PROMPT, error ? 'failed' : 'ok', latency, reply, error, now(), '', null,
       usage.input_tokens != null ? usage.input_tokens + (usage.output_tokens ?? 0) : null, ...meter)
   return { ok: !error, purpose, model, connection: conn.name, latency_ms: latency, reply, error, cost_usd: meter[6], price_missing: meter[9] === 1 }
 }

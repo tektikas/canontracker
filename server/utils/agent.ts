@@ -17,7 +17,7 @@ import { searchViaAiproxy } from '../../shared/utils/search-api.ts'
 import { sourceHref } from '../../shared/utils/research.ts'
 import { modelFor, type ModelPurpose } from './settings.ts'
 import { refreshIfUnpriced } from './price-refresh.ts'
-import { caller, estimateTokens, METER_COLUMNS, meterValues, NO_USAGE, providerTokens, REPLAY, type Usage } from './usage.ts'
+import { answeredModel, caller, estimateTokens, METER_COLUMNS, meterValues, NO_USAGE, providerTokens, REPLAY, type Usage } from './usage.ts'
 import { holdForCall, settleCall } from './wallet.ts'
 
 // A tool the model may call: a calculator, or one of our MCP read tools (server/utils/continuity.ts). run may be async.
@@ -47,7 +47,7 @@ interface OutputItem {
   results?: { title?: string, url?: string }[]
   content?: { type: string, text?: string, annotations?: { type: string, url?: string, title?: string }[] }[]
 }
-interface Reply { output?: OutputItem[], usage?: { total_tokens?: number, input_tokens?: number, output_tokens?: number }, error?: { message?: string } | null, status?: string, incomplete_details?: { reason?: string } | null }
+interface Reply { model?: unknown, output?: OutputItem[], usage?: { total_tokens?: number, input_tokens?: number, output_tokens?: number }, error?: { message?: string } | null, status?: string, incomplete_details?: { reason?: string } | null }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const short = (v: unknown, max = 400) => {
@@ -59,13 +59,13 @@ export function recordStep(row: {
   purpose: keyof typeof PROMPT_VERSIONS, target: { type: string, id: string }, modelId: string, projectId: string, step: number, tool: string | null
   input: string | null, status: 'ok' | 'failed', latency: number, summary: string | null, error: string | null, tokens: number | null, effort?: string
   /** What a model request used. Absent: no model request (a tool run, a note), or recorded output when the model id is mock:. */
-  usage?: Usage
+  usage?: Usage, answeredModel?: unknown
 }) {
   const usage = row.usage ?? (row.modelId.startsWith('mock:') ? REPLAY : NO_USAGE)
   const id = newId('mc')
-  useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
-    latency_ms, output_summary, error, created_at, project_id, step, tool, tokens, effort, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, row.purpose, row.modelId, promptVersion(row.purpose), row.target.type, row.target.id, row.input, row.status,
+  useDb().prepare(`insert into model_calls (id, purpose, model_id, answered_model, prompt_version, target_type, target_id, input_refs, input, status,
+    latency_ms, output_summary, error, created_at, project_id, step, tool, tokens, effort, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, row.purpose, row.modelId, row.modelId.startsWith('mock:') ? null : answeredModel(row.answeredModel), promptVersion(row.purpose), row.target.type, row.target.id, row.input, row.status,
       row.latency, row.summary, row.error, now(), row.projectId, row.step, row.tool, row.tokens, row.effort ?? null, ...meterValues(row.modelId, usage))
   return id
 }
@@ -297,7 +297,7 @@ export async function runAgent(o: {
       // url_citation annotations, or (they can be empty) URLs written in its answer.
       const cited = messages.flatMap(i => i.content ?? []).flatMap(c => c.annotations ?? []).filter(a => a.type === 'url_citation' && a.url).map(a => ({ url: a.url!, title: a.title ?? '' }))
       run.citations.push(...opens.map(url => ({ url, title: '' })), ...(cited.length ? cited : (text.match(URL_IN_TEXT) ?? []).map(url => ({ url, title: '' }))))
-      const stepId = recordStep({ ...base, step, tool: webCalls.length ? 'web_search' : null, input: step ? null : o.input, status: 'ok', latency: Date.now() - t0, tokens, usage, error: null,
+      const stepId = recordStep({ ...base, answeredModel: reply.model, step, tool: webCalls.length ? 'web_search' : null, input: step ? null : o.input, status: 'ok', latency: Date.now() - t0, tokens, usage, error: null,
         summary: [searches.length && `${plural(searches.length, 'web search')}: ${short(searches.join(' | '), 300)}`,
           opens.length && `opened ${plural(opens.length, 'page')}: ${short(opens.join(' | '), 300)}`,
           results.length && `${plural(results.length, 'result')}: ${short(results.map(r => `${r.title || 'untitled'} <${r.url}>`).join(' | '), 600)}`,

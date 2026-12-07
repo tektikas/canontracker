@@ -198,7 +198,7 @@ const login = await web()('/api/auth/login', { method: 'POST', body: { email: ow
 check('the new owner can log in', login.status === 200, login.status)
 
 // The owner's project and API token (for the 403 and the studio's landing project).
-const project = await owner('/api/projects', { method: 'POST', body: { name: 'Probe project', studio_id: studioId, medium: 'game' } })
+const project = await owner('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Probe project', studio_id: studioId, medium: 'game' } })
 const ownerToken_ = await owner('/api/agent-tokens', { method: 'POST', body: { name: 'probe agent' } })
 check('owner makes a project and an sb_ token', project.status === 200 && /^sb_/.test(ownerToken_.data.secret ?? ''), [project.status, ownerToken_.status])
 const sb = ownerToken_.data.secret

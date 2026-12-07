@@ -124,7 +124,8 @@ function chain(c: Record<string, any>, i: Item) {
 }
 const evidence = computed(() => {
   const m = new Map<string, Record<string, any>>()
-  for (const f of [...canon.value ?? [], ...superseded.value ?? []]) for (const e of f.evidence) m.set(e.id, e)
+  // A saved report names the citations as they were when it ran: one a later version re-pinned is in the fact's history (c181).
+  for (const f of [...canon.value ?? [], ...superseded.value ?? []]) for (const e of [...f.evidence, ...f.evidence_history ?? []]) m.set(e.id, e)
   return m
 })
 const sources = (i: Item) => i.evidence_ids.map(id => evidence.value.get(id)).filter(e => !!e)

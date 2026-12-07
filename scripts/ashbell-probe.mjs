@@ -51,7 +51,7 @@ const step = n => console.log(`\n-- step ${n}`)
 const a = client()
 check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Ashbell Studio' } })).data
-check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass (demo)', studio_id: studio.id } })).status, 200)
+check('create project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass (demo)', studio_id: studio.id } })).status, 200)
 
 // 1. Load: 28 documents in 8 folders with the manifest's kinds and tags; wiki pages preloaded; recorded candidates pending.
 step(1)
@@ -213,13 +213,15 @@ canon = (await a('/api/facts?status=canon')).data
 const ev = s => fact(s).evidence.find(e => e.document_filename === gold.recheck.file)
 check('(a) outdated, quote gone', [fact(gold.recheck.outdated_gone).recheck, ev(gold.recheck.outdated_gone).recheck_count], ['outdated', 0])
 check('(b) outdated, appears twice', [fact(gold.recheck.outdated_twice).recheck, ev(gold.recheck.outdated_twice).recheck_count], ['outdated', 2])
-for (const s of gold.recheck.unchanged) check(`unchanged: ${s}`, fact(s).recheck, 'unchanged')
+// c181: the import re-pins every other quote itself (a new row on v2); only the two above lose support.
+for (const s of gold.recheck.unchanged) check(`re-pinned to v2: ${s}`, [fact(s).recheck, fact(s).support_lost, fact(s).evidence.map(e => e.document_version), fact(s).evidence_history.map(e => e.document_version)], [null, false, [2], [1]])
 const s03Facts = canon.filter(f => f.evidence.some(e => e.document_filename === gold.recheck.file))
 const others = s03Facts.filter(f => ![gold.recheck.outdated_gone, gold.recheck.outdated_twice].includes(f.statement))
-check('every other S03 fact unchanged', [...new Set(others.map(f => f.recheck))], ['unchanged'])
+check('every other S03 fact re-pinned, nothing waits for a confirm', [...new Set(others.map(f => f.recheck))], [null])
+check('support lost: exactly the two', sorted(s03Facts.filter(f => f.support_lost).map(f => f.statement)), sorted([gold.recheck.outdated_gone, gold.recheck.outdated_twice]))
 const diff = (await a(`/api/documents/${up.document_id}/diff?from=${s03.id}`)).data
 check('diff: three passages changed or added', diff.counts.changed + diff.counts.added + diff.counts.removed, 3)
-check('confirm the unchanged ones', sorted((await a('/api/facts/recheck', { method: 'POST', body: { action: 'confirm', fact_ids: others.map(f => f.id) } })).data.done), sorted(others.map(f => f.id)))
+check('nothing left to confirm', (await a('/api/facts/recheck', { method: 'POST', body: { action: 'confirm', fact_ids: others.map(f => f.id) } })).data.done, [])
 check('re-extracting v2 proposes nothing new', up.candidates, 0)
 
 // 10. Ask: five grounded questions are answered from canon, two unsupported ones are unknown.
@@ -270,7 +272,7 @@ if (dbPath) {
 // 13. Recorded output is keyed by the sample's own text, not its filename: unrelated files that share a demo name, in a fresh
 // project, get no candidates and no "Recorded demo run" provenance; re-extract says recorded mode has no output for them.
 step(13)
-const fresh = (await a('/api/projects', { method: 'POST', body: { name: `Unrelated ${run}`, studio_id: studio.id } })).data
+const fresh = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Unrelated ${run}`, studio_id: studio.id } })).data
 check('switch to a fresh project', (await a(`/api/projects/${fresh.id}/switch`, { method: 'POST' })).status, 200)
 const strangers = new FormData()
 for (const name of ['S01-homecoming.md', 'S01.md']) strangers.append('files', new Blob([`# ${name}\n\nA short, unrelated note about a lighthouse keeper named ${run}.\n`], { type: 'text/markdown' }), name)

@@ -25,7 +25,7 @@ const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
 if (METRICS_ADMIN) await call(mockBase, '/api/auth/login', { email: METRICS_ADMIN, password: process.env.METRICS_ADMIN_PASSWORD ?? 'correct horse battery staple' })
 else await call(mockBase, '/api/auth/signup', { name: 'Critic', email: `critic-${run}@probe.test`, password: 'correct horse' })
 const studio = await call(mockBase, '/api/studios', { name: 'Critic Studio' })
-await call(mockBase, '/api/projects', { name: `Critic ${set}`, studio_id: studio.id })
+await call(mockBase, '/api/projects', { auto_extract: true, name: `Critic ${set}`, studio_id: studio.id })
 await call(mockBase, '/api/demo/load', { set })
 const pending = await call(mockBase, '/api/facts?status=pending')
 const verified = pending.filter(f => f.evidence.some(e => e.verified))

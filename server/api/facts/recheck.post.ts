@@ -1,8 +1,9 @@
 // A person re-checks canon citations that point at an older version of their source (server/utils/recheck.ts). The client
 // sends what it showed; each is re-classified now, so only what is still true is done and the rest is named as skipped.
-//   confirm (fact_ids):  citations whose quote reads the same, exactly once, in the latest version now cite that version's
-//                        passage, holding the quote as that version writes it
-//                        (new_quote in the audit when its typography changed). One citation.confirmed per fact.
+//   confirm (fact_ids):  citations whose quote reads the same, exactly once, in the latest version are re-pinned there (c181:
+//                        an import does this by itself; this is for what predates it): a new evidence row on that version's
+//                        passage holding the quote as that version writes it (new_quote in the audit when its typography
+//                        changed), the old row stays as history. One citation.confirmed per fact.
 //   keep (evidence_ids): each named outdated citation stays on its old version, marked as checked against the latest one.
 //                        Citation by citation: keeping one source of a fact says nothing about its others. One citation.kept
 //                        per citation.
@@ -45,18 +46,13 @@ export default defineEventHandler(async (event) => {
     }
     const byFact = new Map<string, StaleCitation[]>()
     for (const c of citations) if (c.state === 'unchanged') byFact.set(c.fact_id, [...(byFact.get(c.fact_id) ?? []), c])
-    for (const id of new Set(ids as string[])) {
-      const cs = byFact.get(id)
-      if (!cs) {
-        skipped.push({ id, reason: 'nothing_to_do' })
-        continue
-      }
-      audit('citation.confirmed', 'fact', id, { citations: cs.map((c) => {
-        db.prepare('update evidence set document_id = ?, passage_id = ?, quote = ?, checked_version = null where id = ?').run(c.latest_id, c.to!.passage_id, c.to!.quote, c.evidence_id)
-        return { evidence_id: c.evidence_id, filename: filenameOf(c), quote: c.quote, ...(c.to!.quote !== c.quote && { new_quote: c.to!.quote }), from: fromOf(c), to: { document_id: c.latest_id, version: c.latest_version, passage_id: c.to!.passage_id, line: c.to!.start_line } }
-      }) })
-      done.push(id)
+    // Same re-pin as an import's (c181): a new evidence row on the latest version, the old one stays as history.
+    const wanted = new Set(ids as string[])
+    for (const id of wanted) {
+      if (!byFact.has(id)) skipped.push({ id, reason: 'nothing_to_do' })
+      else done.push(id)
     }
+    repinCitations(done.flatMap(id => byFact.get(id)!), 'recheck')
     return { action, done, skipped }
   })
 })

@@ -1,8 +1,11 @@
 // Re-check probe against a running server: node scripts/recheck-probe.mjs <baseUrl> <server cwd>/.data/storybible.db
 // Broken Tide demo: accept every verified candidate of one scene and add facts from its other sentences by hand, then upload
-// a v2 with two cited sentences changed. Only the two facts resting on them show "evidence outdated" (API, stats, Library row,
-// upload result, audit, diff); the rest read the same and wait for one human confirmation that re-pins them to v2 (audited).
-// "Keep as is" leaves a citation on v1, marked as checked against v2, until a v3 asks again; a v4 restoring a sentence makes its fact unchanged again. Viewers cannot re-check.
+// a v2 with two cited sentences changed. Only the two facts resting on them show "evidence outdated" / support lost (API, stats,
+// Library row, upload result, audit, diff); the rest are re-pinned to v2 by the import itself (c181: a new evidence row, the v1
+// row stays as history; see versions-keep-work-probe.mjs). The person's confirm (POST /api/facts/recheck) is for what predates that:
+// the probe puts the database back in the pre-c181 state for those facts (the new row gone, repinned_to cleared: unchanged
+// citations waiting for a confirm) and walks the confirm path, which re-pins the same way.
+// "Keep as is" leaves a citation on v1, marked as checked against v2, until a v3 asks again; a v4 restoring a sentence re-pins its fact. Viewers cannot re-check.
 // A v5 repeating a confirmed quote as a new paragraph makes that fact outdated ("appears twice"), and the diff lists it though its passage reads the same.
 // Keep is per citation: a fact citing two documents, both quotes gone, keeps one citation and the other stays outdated.
 // A version that only changes typography (curly → straight quotes, a line break) leaves the quote unchanged, for canon re-check
@@ -44,7 +47,7 @@ const form = (name, text) => {
 
 const a = await account('Ada')
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Recheck Studio' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })
 check('demo loads', (await a('/api/demo/load', { method: 'POST' })).status, 200)
 
 // 1. Canon on one scene (the one with the most candidates): its verified candidates, accepted, plus facts a person adds from
@@ -92,11 +95,27 @@ check('the upload says: 2 outdated of all canon on it', [up2.outdated_facts, up2
 canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
 const state = id => canon.get(id).recheck
 check('outdated: exactly the two facts whose sentence changed', sorted([...canon.values()].filter(f => f.recheck === 'outdated').map(f => f.id)), sorted(targets.map(t => t.id)))
-check('unchanged: every other fact on the document', sorted([...canon.values()].filter(f => f.recheck === 'unchanged').map(f => f.id)), sorted(rest))
+check('no fact waits for a confirm after the import; none outside the two is flagged', [[...canon.values()].filter(f => f.recheck === 'unchanged').length, [...canon.values()].filter(f => f.support_lost).length], [0, 2])
 const tEv = canon.get(targets[0].id).evidence[0]
 check('an outdated citation stays on v1 and points at v2 for the diff', [tEv.recheck, tEv.document_id, tEv.latest_document_id, tEv.latest_version], ['outdated', docV1.id, up2.document_id, 2])
-const uEv = canon.get(rest[0]).evidence[0]
 const v2doc = (await a(`/api/documents/${up2.document_id}`)).data
+check('every other fact was re-pinned by the import: it cites v2 (a new row), the v1 row is history', rest.map((id) => {
+  const f = canon.get(id)
+  return [f.recheck, f.support_lost, f.evidence.map(e => e.document_id), f.evidence_history.map(e => e.document_id), v2doc.passages.some(p => p.id === f.evidence[0].passage_id && p.text.includes(f.evidence[0].quote))]
+}), rest.map(() => [null, false, [up2.document_id], [docV1.id], true]))
+// Back to the state before c181 for those facts (their v1 citations unchanged and waiting for a person): the new rows go, the old ones are current again.
+{
+  const w = new DatabaseSync(dbPath, { timeout: 5000 })
+  for (const id of rest) {
+    const row = w.prepare('select id, repinned_to from evidence where fact_id = ? and repinned_to is not null').get(id)
+    w.prepare('delete from evidence where id = ?').run(row.repinned_to)
+    w.prepare('update evidence set repinned_to = null where id = ?').run(row.id)
+  }
+  w.close()
+}
+canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
+check('(pre-c181 state) unchanged: every other fact on the document waits for a confirm', sorted([...canon.values()].filter(f => f.recheck === 'unchanged').map(f => f.id)), sorted(rest))
+const uEv = canon.get(rest[0]).evidence[0]
 check('an unchanged citation knows its line in v2', [uEv.recheck, uEv.document_id, v2doc.passages.some(p => p.start_line === uEv.recheck_line && p.text.includes(uEv.quote))], ['unchanged', docV1.id, true])
 stats = (await a('/api/stats')).data
 check('stats: 2 outdated, the rest to confirm', [stats.recheck_outdated, stats.recheck_unchanged], [2, rest.length])
@@ -148,21 +167,22 @@ check('audit citation.kept: the fact, its quote, checked against v2', [kept.targ
 
 // 7. v3 asks again about the kept one; the confirmed ones (now on v2) read the same in v3.
 const up3 = (await a('/api/documents', { method: 'POST', form: form(name, `${textV2}\n\nA closing line added in v3.\n`) })).data.results[0]
-check('v3: 2 outdated again (kept asks again), the rest unchanged', [up3.version, up3.outdated_facts, up3.stale_facts], [3, 2, ids.length])
+check('v3: 2 outdated again (kept asks again), the rest re-pinned to v3', [up3.version, up3.outdated_facts, up3.stale_facts, up3.repinned_facts], [3, 2, ids.length, rest.length])
 canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
 check('kept fact is outdated against v3', state(targets[0].id), 'outdated')
-check('confirmed facts are unchanged against v3', rest.map(state), rest.map(() => 'unchanged'))
+check('confirmed facts cite v3 now, with v1 and v2 as history', rest.map(id => [state(id), canon.get(id).evidence.map(e => e.document_id), canon.get(id).evidence_history.map(e => e.document_id)]), rest.map(() => [null, [up3.document_id], [docV1.id, up2.document_id]]))
 
 // 8. v4 restores the second target's sentence: derived on read, so that fact reads the same again.
 const up4 = (await a('/api/documents', { method: 'POST', form: form(name, textV2.replace(changeOf(quote(targets[1])), quote(targets[1]))) })).data.results[0]
 canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
-check('v4: the restored sentence’s fact is unchanged, the other still outdated', [up4.version, state(targets[1].id), state(targets[0].id)], [4, 'unchanged', 'outdated'])
+check('v4: the restored sentence’s fact is re-pinned (flag gone), the other still outdated', [up4.version, state(targets[1].id), state(targets[0].id), canon.get(targets[1].id).evidence.map(e => e.document_id)], [4, null, 'outdated', [up4.document_id]])
 check('pending candidates were never touched by re-check', (await a('/api/facts?status=pending')).data.every(f => f.recheck === null), true)
 
 // 9. v5 repeats a confirmed quote as a new paragraph. Its own passage reads the same, but the quote no longer sits in one place.
 const textV4 = (await a(`/api/documents/${up4.document_id}`)).data.content
 // A confirmed fact (cites v2) whose passage reads the same in v5: not the passage v4 restored.
-const dup = rest.map(id => canon.get(id)).find(f => !v2doc.passages.find(p => p.id === f.evidence[0].passage_id).text.includes(changeOf(quote(targets[1]))))
+const v4passages = (await a(`/api/documents/${up4.document_id}`)).data.passages
+const dup = rest.map(id => canon.get(id)).find(f => !v4passages.find(p => p.id === f.evidence[0].passage_id).text.includes(quote(targets[1])))
 check('the repeated quote is once in v4', count(textV4, quote(dup)), 1)
 const up5 = (await a('/api/documents', { method: 'POST', form: form(name, `${textV4.trimEnd()}\n\n${quote(dup)}\n`) })).data.results[0]
 canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
@@ -171,8 +191,8 @@ check('v5: the repeated quote makes its fact outdated, appearing twice', [up5.ve
 check('v5: the gone quote counts 0', canon.get(targets[0].id).evidence[0].recheck_count, 0)
 const diff5 = (await a(`/api/documents/${up5.document_id}/diff?from=${dupEv.document_id}`)).data
 const dupRow = diff5.rows.find(r => r.facts.some(f => f.id === dup.id))
-check('diff v2→v5 lists it on its unchanged passage, outdated, quote twice', [dupRow?.op, dupRow?.facts.find(f => f.id === dup.id)?.outdated, dupRow?.facts.find(f => f.id === dup.id)?.quote_count], ['same', true, 2])
-check('diff v2→v5 counts it', [diff5.recheck >= 1, diff5.outdated >= 1], [true, true])
+check('diff v4→v5 lists it on its unchanged passage, outdated, quote twice', [dupRow?.op, dupRow?.facts.find(f => f.id === dup.id)?.outdated, dupRow?.facts.find(f => f.id === dup.id)?.quote_count], ['same', true, 2])
+check('diff v4→v5 counts it', [diff5.recheck >= 1, diff5.outdated >= 1], [true, true])
 
 // 10. Keep is per citation. A fact citing two documents, both quotes changed: keeping one leaves the other outdated.
 const docs = (await a('/api/documents')).data.filter(d => d.name !== name && d.kind === 'scene').slice(0, 2)
@@ -224,20 +244,18 @@ const tc = (await a('/api/facts', { method: 'POST', body: { to: 'canon', documen
 const tp = (await a('/api/facts', { method: 'POST', body: { to: 'review', document_id: tu1.document_id, quote: pendQ, kind: 'claim', subject: 'Lantern', predicate: 'lights', statement: `The lantern lights the tide (${run})` } })).data
 check('a canon fact and a pending candidate on the curly text', [tc.status, tp.status], ['canon', 'pending'])
 const tu2 = (await a('/api/documents', { method: 'POST', form: form(typo, `# Typography\n\n${canonV2}\n\n${pendV2}\n`) })).data.results[0]
-check('typography v2: nothing outdated, the canon fact to re-check, the pending candidate re-pinned', [tu2.version, tu2.outdated_facts, tu2.stale_facts, tu2.evidence_moved], [2, 0, 1, 1])
+check('typography v2: nothing outdated, the canon fact re-pinned by the import, the pending candidate re-pinned', [tu2.version, tu2.outdated_facts, tu2.stale_facts, tu2.repinned_facts, tu2.evidence_moved], [2, 0, 1, 1, 1])
 let tcF = (await a('/api/facts?status=canon')).data.find(f => f.id === tc.id)
-check('canon citation: unchanged, the quote once in v2', [tcF.recheck, tcF.evidence[0].recheck, tcF.evidence[0].recheck_count, tcF.evidence[0].document_id], ['unchanged', 'unchanged', 1, tu1.document_id])
+check('canon citation: re-pinned to v2 with v2’s exact characters, the curly v1 quote stays as history', [tcF.recheck, tcF.support_lost, tcF.evidence.map(e => [e.document_id, e.quote]), tcF.evidence_history.map(e => [e.document_id, e.quote])], [null, false, [[tu2.document_id, canonV2]], [[tu1.document_id, canonQ]]])
 const tpF = (await a('/api/facts?status=pending')).data.find(f => f.id === tp.id)
 check('pending candidate: cites v2 with v2’s exact characters', [tpF.evidence[0].document_id, tpF.evidence[0].quote], [tu2.document_id, pendV2])
 const typoDiff = (await a(`/api/documents/${tu2.document_id}/diff?from=${tu1.document_id}`)).data
 check('diff: the canon fact sits on a changed passage, not outdated, quote once', typoDiff.rows.flatMap(r => r.facts).filter(f => f.id === tc.id).map(f => [f.outdated, f.quote_count]), [[false, 1]])
-check('confirm the typography-only citation', (await a('/api/facts/recheck', { method: 'POST', body: { action: 'confirm', fact_ids: [tc.id] } })).data.done, [tc.id])
-tcF = (await a('/api/facts?status=canon')).data.find(f => f.id === tc.id)
-check('confirmed: cites v2, stores v2’s exact characters, verbatim in its passage', [tcF.evidence[0].document_id, tcF.evidence[0].quote, tcF.recheck], [tu2.document_id, canonV2, null])
+check('nothing to confirm for it', (await a('/api/facts/recheck', { method: 'POST', body: { action: 'confirm', fact_ids: [tc.id] } })).data.skipped.map(x => x.id), [tc.id])
 const tv2 = (await a(`/api/documents/${tu2.document_id}`)).data
 check('the stored quote is verbatim in the cited v2 passage', tv2.passages.find(p => p.id === tcF.evidence[0].passage_id)?.text.includes(tcF.evidence[0].quote), true)
-const typoConf = (await a('/api/audit')).data.find(e => e.event_type === 'citation.confirmed' && e.target_id === tc.id)
-check('audit citation.confirmed records old and new quote', [typoConf.detail.citations[0].quote, typoConf.detail.citations[0].new_quote], [canonQ, canonV2])
+const typoConf = (await a('/api/audit')).data.find(e => e.event_type === 'citation.repinned' && e.target_id === tc.id)
+check('audit citation.repinned records old and new quote', [typoConf.detail.citations[0].quote, typoConf.detail.citations[0].new_quote, typoConf.detail.via], [canonQ, canonV2, 'import'])
 const typoMoved = (await a('/api/audit')).data.find(e => e.event_type === 'candidate.evidence_moved' && e.target_id === tp.id)
 check('audit candidate.evidence_moved records old and new quote', [typoMoved.detail.quote, typoMoved.detail.new_quote], [pendQ, pendV2])
 
@@ -245,7 +263,7 @@ check('audit candidate.evidence_moved records old and new quote', [typoMoved.det
 // lists the v1 citation on the changed passage, outdated (as re-check says), not "no canon cites the changed text".
 const h = await account('Hal')
 const hs = (await h('/api/studios', { method: 'POST', body: { name: 'History Studio' } })).data
-await h('/api/projects', { method: 'POST', body: { name: 'History', studio_id: hs.id } })
+await h('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'History', studio_id: hs.id } })
 const P1 = 'The lighthouse keeper rings the bell at dusk.'
 const P2 = 'Mara keeps the harbour ledger in a locked drawer.'
 const P3 = 'The ferry leaves at noon on market days.'
@@ -256,10 +274,10 @@ const hV2 = (await h('/api/documents', { method: 'POST', form: form(hName, `${P1
 const hV3 = (await h('/api/documents', { method: 'POST', form: form(hName, `${P1}\n\nMara keeps the harbour ledger in an open drawer.\n\nThe ferry leaves at dawn on market days.\n`) })).data.results[0]
 check('three versions', [hV1.version, hV2.version, hV3.version], [1, 2, 3])
 const d12 = (await h(`/api/documents/${hV2.document_id}/diff?from=${hV1.document_id}`)).data
-check('v1 → v2: the v1 citation reads the same', [d12.recheck, d12.unchanged_citations], [0, 1])
+check('v1 → v2: the v1 citation reads the same (and was re-pinned)', [d12.recheck, d12.unchanged_citations], [0, 1])
 const d23 = (await h(`/api/documents/${hV3.document_id}/diff?from=${hV2.document_id}`)).data
 const d23row = d23.rows.find(r => r.op === 'changed')
-check('v2 → v3: the v1 citation of the changed passage is listed, outdated', [d23.recheck, d23.outdated, d23row?.from.text, d23row?.facts.map(f => [f.id, f.version, f.outdated, f.quote_count])], [1, 1, P2, [[hFact.id, 1, true, 0]]])
+check('v2 → v3: the citation of the changed passage (re-pinned to v2 by the v2 import) is listed, outdated', [d23.recheck, d23.outdated, d23row?.from.text, d23row?.facts.map(f => [f.id, f.version, f.outdated, f.quote_count])], [1, 1, P2, [[hFact.id, 2, true, 0]]])
 const hRecheck = (await h('/api/facts?status=canon')).data.find(f => f.id === hFact.id)
 check('…consistent with re-check', hRecheck.evidence[0].recheck, 'outdated')
 const d13 = (await h(`/api/documents/${hV3.document_id}/diff?from=${hV1.document_id}`)).data

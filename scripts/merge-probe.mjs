@@ -35,7 +35,7 @@ const names = f => [f.subject, f.object]
 const a = client()
 assert.equal((await enter(a, { name: 'Mo', email: `mo-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Merge Studio' } })).data
-const project = (await a('/api/projects', { method: 'POST', body: { name: 'Merge Probe', studio_id: studio.id } })).data
+const project = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Merge Probe', studio_id: studio.id } })).data
 check('demo loads', (await a('/api/demo/load', { method: 'POST' })).status, 200)
 
 // Accept every candidate whose quote is verified, then scan. Two get other decisions so the re-extractions below can tell
@@ -241,7 +241,7 @@ check('the pending candidate still maps Lighthouse to the identity fixed at merg
 const recheck = new Map((await a('/api/facts?status=canon')).data.filter(f => s10canon.some(x => x.id === f.id)).map(f => [f.id, f.recheck]))
 const wantOutdated = s10canon.filter(f => f.evidence.some(e => count(s10v2text, e.quote) === 0)).map(f => f.id).sort()
 check('re-check: outdated are exactly the facts whose quote is gone', [...recheck].filter(([, r]) => r === 'outdated').map(([id]) => id).sort().join(), wantOutdated.join())
-check('re-check: every other S10 fact unchanged', [...recheck].filter(([id]) => !wantOutdated.includes(id)).every(([, r]) => r === 'unchanged'), true)
+check('re-check: every other S10 fact was re-pinned by the import, nothing waits for a confirm (c181)', [...recheck].filter(([id]) => !wantOutdated.includes(id)).every(([, r]) => r === null), true)
 check('some S10 facts on each side', wantOutdated.length > 0 && wantOutdated.length < s10canon.length, true)
 check('accept the re-pinned candidate', (await a(`/api/facts/${pend.id}/review`, { method: 'POST', body: { decision: 'accept' } })).status, 200)
 const pendSaved = (await a('/api/facts?status=canon')).data.find(f => f.id === pend.id)
@@ -259,7 +259,7 @@ check('unknown field "constructor" refused', (await a(`/api/entities/${market.id
 // Fresh project, no demo: an approximate Lighthouse fact is authored from a scratch doc, then S06.md arrives and its exact
 // candidate (same names, same bounds) must still come; re-extracting S06 (same precision) collapses.
 const s06text = (await a(`/api/documents/${(await a('/api/documents')).data.find(d => d.filename === 'S06.md').id}`)).data.content
-await a('/api/projects', { method: 'POST', body: { name: 'Precision Probe', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Precision Probe', studio_id: studio.id } })
 const quote = 'From 21:30 to 22:30 on Day 1, Arin keeps the lamp lit at the Lighthouse and never leaves the gallery.'
 await upload('Scratch.md', `# Scratch\n\n${quote}\n`)
 const scratchDoc = (await a('/api/documents')).data.find(d => d.filename === 'Scratch.md')

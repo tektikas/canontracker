@@ -30,11 +30,16 @@ export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
   const hits: { a: Fact, b: Fact, rule: string, rationale: string, confidence: number, near?: boolean }[] = []
   // Acts after death: canon says someone dies (shared/utils/detail.ts diesIn) and a fact timed after that death has them, as
   // subject, doing something (actsAlive). Both need a time; a day-only death ("D3") ends with that day, so only a later day counts.
+  // A spoken claim (a speaker, c184) is its speaker speaking, never its subject acting: the actor is the speaker.
   for (const [death, act] of [[a, b], [b, a]] as const) {
     const dead = diesIn(death)
-    if (dead && death.t_from != null && act.t_from != null && normEntity(dead) === normEntity(act.subject) && act.t_from > end(death) && actsAlive(act))
+    const spoken = spokenClaim(act)
+    const actor = spoken ? act.speaker! : act.subject
+    if (dead && death.t_from != null && act.t_from != null && normEntity(dead) === normEntity(actor) && act.t_from > end(death) && (spoken || actsAlive(act)))
       hits.push({ a: death, b: act, rule: 'ACTS_AFTER_DEATH',
-        rationale: `${dead} dies at ${death.time_label} ("${death.statement}"), but acts at ${act.time_label}: "${act.statement}".`,
+        rationale: spoken
+          ? `${dead} dies at ${death.time_label} ("${death.statement}"), but says at ${act.time_label}: "${act.statement}".`
+          : `${dead} dies at ${death.time_label} ("${death.statement}"), but acts at ${act.time_label}: "${act.statement}".`,
         confidence: 0.85 })
   }
   if (normEntity(a.subject) !== normEntity(b.subject)) return hits
@@ -43,7 +48,8 @@ export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
     || (normEntity(t.subject) === normEntity(y) && normEntity(t.object) === normEntity(x)))
 
   // A day-only time ("D5") is "some time that day": it can't clash with another place that day, so overlap and travel rules need clock times on both.
-  if (a.predicate === 'located_at' && b.predicate === 'located_at' && a.t_from != null && b.t_from != null
+  // A spoken claim of where someone is places nobody (c184): what someone says is no presence.
+  if (a.predicate === 'located_at' && b.predicate === 'located_at' && !spokenClaim(a) && !spokenClaim(b) && a.t_from != null && b.t_from != null
     && !isDayOnlyLabel(a.time_label) && !isDayOnlyLabel(b.time_label)
     && normEntity(a.object) !== normEntity(b.object)) {
     const exact = a.precision === 'exact' && b.precision === 'exact'
@@ -71,7 +77,7 @@ export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
       : b.t_to != null && a.t_from != null && a.t_from > b.t_to ? [b, a] : []
     if (ended && later)
       hits.push({ a: ended, b: later, rule: 'RELATIONSHIP_AFTER_END',
-        rationale: `"${ended.predicate}" between ${ended.subject} and ${ended.object} ended at ${formatStoryTime(ended.t_to!, isDayOnlyLabel(ended.time_label, 'to'))}, but is used as active at ${later.time_label}.`,
+        rationale: `“${ended.predicate.replaceAll('_', ' ')}” between ${ended.subject} and ${ended.object} ended at ${formatStoryTime(ended.t_to!, isDayOnlyLabel(ended.time_label, 'to'))}, but is used as active at ${later.time_label}.`,
         confidence: 0.85 })
   }
 
@@ -134,7 +140,7 @@ export function conflictsWithOlderVersions(factId: string) {
       select e.fact_id from evidence e join documents d on d.id = e.document_id
       join (select d2.filename, max(d2.version) v from evidence e2 join documents d2 on d2.id = e2.document_id where e2.fact_id = ?1 group by d2.filename) mine
         on mine.filename = d.filename
-      where d.project_id = ?2 and d.version < mine.v) order by rowid`).all(factId, pid()) as unknown as Fact[]
+      where d.project_id = ?2 and d.version < mine.v and e.repinned_to is null) order by rowid`).all(factId, pid()) as unknown as Fact[]
   if (!older.length) return 0
   const travel = db.prepare(`select * from facts where project_id = ? and status = 'canon'`).all(pid()) as unknown as Fact[]
   const severityOf = severityFor(access().project.severity_defaults)
@@ -269,7 +275,7 @@ export function analyzeImpact(targetId: string): ImpactItem[] {
   const canon = (db.prepare(`select * from facts where project_id = ? and status = 'canon' and id != ?`).all(pid(), targetId) as unknown as Fact[])
     .filter(f => view.none || view.visibleFrom(view.of(f), target))
   const docsCiting = db.prepare(`select d.id, d.title, d.kind, d.filename, e.id evidence_id from evidence e
-    join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 order by e.rowid`)
+    join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 and e.repinned_to is null order by e.rowid`)
   type Cite = { id: string, title: string, kind: string, filename: string, evidence_id: string }
   const items: ImpactItem[] = []
   const seenDocs = new Set<string>()
@@ -290,7 +296,7 @@ export function analyzeImpact(targetId: string): ImpactItem[] {
   for (const f of canon) {
     const shared = names(f).find(e => entities.has(normEntity(e)))
     if (!shared) continue
-    const ev = db.prepare('select id from evidence where fact_id = ? and verified = 1').all(f.id) as { id: string }[]
+    const ev = db.prepare('select id from evidence where fact_id = ? and verified = 1 and repinned_to is null').all(f.id) as { id: string }[]
     items.push({ target_type: 'fact', target_id: f.id, label: f.statement, dependency_type: 'shared_entity', path: [targetId, f.id],
       via: shared, evidence_ids: ev.map(e => e.id), hop_count: 1, confidence: 0.85,
       rationale: `Shares "${shared}" with the changed fact; re-check that this still holds.` })

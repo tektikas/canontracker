@@ -5,3 +5,5 @@ const MUSE_NAMES: Record<string, string> = { 'muse-spark-1.3': 'Muse Spark 1.3',
 const bare = (id: string) => id.replace(/^meta\//, '')
 export const isMetaModel = (id: string) => bare(id).startsWith('muse-')
 export const liveModelLabel = (id: string) => isMetaModel(id) ? `${MUSE_NAMES[bare(id)] ?? id} via Meta Model API` : id
+// A run, or a chunked transcription, can report several distinct answering models.
+export const liveModelLabels = (ids: string) => ids.split(' + ').map(liveModelLabel).join(' + ')

@@ -31,7 +31,7 @@ async function account(name) {
 
 const a = await account('Ada')
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Authoring Studio' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Own Story', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Own Story', studio_id: studio.id } })
 check('new project starts empty', (await a('/api/stats')).data.documents, 0)
 
 // 1. Write a scene: draft (autosave) → save to story → a read-only document with passages.
@@ -141,13 +141,14 @@ check('version 1 is unchanged', (await a(`/api/documents/${doc.id}`)).data.conte
 const v2doc = (await a(`/api/documents/${v2.document_id}`)).data
 check('v2 is the latest', v2doc.latest.id, v2.document_id)
 check('v1 points at v2 as latest', (await a(`/api/documents/${doc.id}`)).data.latest.version, 2)
-const stale = (await a('/api/facts?status=canon')).data.find(f => f.id === atHarbor.data.id).evidence[0]
-check('citation to v1 is flagged stale', stale.latest_version > stale.document_version, true)
+const harborFact = (await a('/api/facts?status=canon')).data.find(f => f.id === atHarbor.data.id)
+// c181: its quote is not in the edited sentence, so the import re-pinned it to v2; the v1 row stays as history.
+check('citation re-pinned to v2, the v1 row kept as history, nothing flagged', [harborFact.evidence.map(e => e.document_version), harborFact.evidence_history.map(e => e.document_version), harborFact.support_lost, harborFact.recheck].join('|'), '2|1|false|')
 const listed = (await a('/api/documents')).data.filter(d => d.filename === doc.filename)
 check('sources list the document once, at its latest version', listed.map(d => d.version).join(), '2')
 check('the listed document counts canon citing any version', listed[0].canon_facts, 3)
 check('stats count documents, not versions', (await a('/api/stats')).data.documents, 1)
-check('v2 lists the facts that cite v1, so they can be re-checked', v2doc.facts.some(f => f.id === atHarbor.data.id), true)
+check('v2 lists the facts that cite it (any version)', v2doc.facts.some(f => f.id === atHarbor.data.id), true)
 check('note from v1 shows on v2 where its words still are', v2doc.notes.find(n => n.id === note.id)?.anchor, v2doc.passages[2].id)
 check('facts can’t cite an old version', (await a('/api/facts', { method: 'POST', body: fact({ passage_id: harbor.id, quote: 'Arin waits', object: 'Harbor', statement: 'x' }) })).status, 409)
 const form = new FormData()

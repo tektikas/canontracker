@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Manual LIVE tool. c169 is isolated in legacyAdapter; replace it when c182 lands.
+// Manual LIVE tool. All entity generation uses the shared c182 adapter.
 import { readFile, mkdir, writeFile, realpath } from 'node:fs/promises'
-import { resolve, dirname, basename, join } from 'node:path'
+import { resolve, dirname, join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
+import { entityGenerationAdapter } from './lib/baseline-entity-adapter.mjs'
 import { z } from 'zod'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -35,7 +35,6 @@ for (const doc of key.documents) {
   if (ids.has(doc.id)) throw new Error(`Duplicate document id: ${doc.id}`)
   ids.add(doc.id)
   if ((doc.type === 'works') !== (doc.state !== null)) throw new Error(`${doc.id}: only Works has a state.`)
-  if (doc.instructions.some(i => i !== '')) throw new Error('The c169 adapter supports only empty instructions. Filled-box runs require c182; nothing was uploaded or called.')
   const path = await realpath(resolve(dirname(keyPath), doc.filename))
   if (paths.has(path)) throw new Error(`Repeated source: ${doc.id}`)
   paths.add(path)
@@ -80,40 +79,7 @@ async function mcp(name, args) {
   return JSON.parse(content.text)
 }
 
-// ALL c169 route/tool and import assumptions live here. No silent fallback to the
-// old flow after an instruction-aware flow fails. The key is never a prompt.
-const legacyAdapter = {
-  id: 'c169-single-entity-empty-box',
-  limitation: 'One entity, empty instruction only. Type/state are metadata, not applied: reference imports prevent unrelated auto-extraction. No proposal is applied or accepted.',
-  async upload(doc) {
-    const { source, path } = sources.get(doc.id)
-    if (client) return mcp('ct_document', { action: 'import', filename: basename(path), text: source, role: 'reference' })
-    const form = new FormData()
-    form.append('files', new Blob([source], { type: 'text/markdown' }), basename(path))
-    form.append('keep_whole', '1')
-    form.append('role', 'reference')
-    return (await api('/api/documents', { method: 'POST', form })).results[0]
-  },
-  async generate(documentId, instruction) {
-    if (instruction !== '') throw new Error('c169 cannot run a filled instruction.')
-    let p = client ? await mcp('ct_entity', { action: 'from_document', document: documentId })
-      : await api(`/api/documents/${documentId}/entity-proposal`, { method: 'POST', body: {} })
-    const deadline = Date.now() + 600_000
-    while (p.status === 'reading' && Date.now() < deadline) {
-      await delay(1000)
-      p = client ? await mcp('ct_entity', { action: 'proposal_status', proposal: p.id }) : await api(`/api/entity-proposals/${p.id}`)
-    }
-    if (p.status !== 'proposed') throw new Error(`Proposal ${p.id}: ${p.status}; no score emitted.`)
-    return p
-  },
-  trace(proposal, projectId) {
-    const row = db.prepare(`select m.id, m.model_id, m.prompt_version, m.status, m.created_at, m.target_type, m.target_id
-      from model_calls m join entity_proposals p on p.model_call_id = m.id
-      where p.id = ? and p.project_id = ? and m.project_id = ? and m.detached_at is null`).get(proposal.id, projectId, projectId)
-    if (!row || row.status !== 'ok' || row.model_id.startsWith('mock')) throw new Error(`Missing successful live model_calls provenance for ${proposal.id}.`)
-    return row
-  },
-}
+const adapter = () => entityGenerationAdapter({ api, mcp, client, db, sources })
 const percent = n => n === null ? 'n/a' : `${(n * 100).toFixed(1)}%`
 function table(run) {
   console.log(`\nRun ${run.id} | ${run.date}`)
@@ -131,12 +97,12 @@ try {
   if (health.model !== 'meta') throw new Error('Baseline requires a live meta-mode server; recorded mode is not a baseline.')
   console.log(`Key ${key.id} sha256 ${hash(keyBytes)} | ${RULE.version}`)
   console.log(RULE.description)
-  console.log(`Adapter ${legacyAdapter.id}: ${legacyAdapter.limitation}`)
+  console.log(`Adapter ${adapter().id}: ${adapter().limitation}`)
   console.log(`Author decisions excluded from recall: ${key.documents.reduce((n, d) => n + d.author_decisions.length, 0)}; held-back pairs: ${key.held_back.length}`)
   const projectIds = new Set()
   for (let index = 0; index < runs; index++) {
     const run = { id: `${batchId}-r${index + 1}`, date: new Date().toISOString(), key_id: key.id, key_sha256: hash(keyBytes),
-      adapter: { id: legacyAdapter.id, limitation: legacyAdapter.limitation }, rule: RULE, documents: [] }
+      adapter: { id: adapter().id, limitation: adapter().limitation }, rule: RULE, documents: [] }
     if (values.token) {
       const arg = values.token[index]
       const token = arg.startsWith('env:') ? process.env[arg.slice(4)] : arg
@@ -156,15 +122,16 @@ try {
     if (!db.prepare('select 1 from projects where id = ?').get(run.project_id)) throw new Error('--db does not belong to the target app/project.')
     if (projectIds.has(run.project_id)) throw new Error('Each run needs a distinct fresh project.')
     projectIds.add(run.project_id)
-    for (const table of ['documents', 'facts', 'entities', 'entity_proposals', 'model_calls']) {
+    for (const table of ['documents', 'facts', 'entities', 'entity_runs', 'model_calls']) {
       if (db.prepare(`select count(*) n from ${table} where project_id = ?`).get(run.project_id).n) throw new Error(`Project must be empty: existing ${table}.`)
     }
     for (const doc of key.documents) {
-      const uploaded = await legacyAdapter.upload(doc)
+      const uploaded = await adapter().upload(doc)
       if (uploaded.status !== 'imported' || !uploaded.document_id || uploaded.extraction_error) throw new Error(`${doc.id}: import failed; no score emitted.`)
       for (const [instructionIndex, instruction] of doc.instructions.entries()) {
-        const proposal = await legacyAdapter.generate(uploaded.document_id, instruction)
-        const trace = legacyAdapter.trace(proposal, run.project_id)
+        const proposal = await adapter().generate(uploaded.document_id, instruction)
+        const trace = adapter().trace(proposal, run.project_id)
+        if (trace.status !== 'ok') throw new Error(`Run ${proposal.id}: a model call failed; no score emitted.`)
         // Confirm the quote belongs to the passage cited, not just anywhere in the document.
         for (const f of proposal.facts) {
           const p = db.prepare('select text from passages where id = ? and document_id = ? and project_id = ?').get(f.passage_id, uploaded.document_id, run.project_id)

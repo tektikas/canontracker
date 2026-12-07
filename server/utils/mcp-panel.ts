@@ -24,10 +24,21 @@ const HUMAN_ONLY: Record<string, (a: Args) => string | null> = {
   ct_recheck: () => 'Canon > Re-check',
   ct_change: a => (['decide', 'accept', 'reject', 'apply', 'revert'].includes(a.action) ? 'Changes' : null),
   ct_conflict: a => (['decide', 'confirm', 'confirmed', 'false_positive', 'uncertain', 'severity'].includes(a.action) ? 'Conflicts' : null),
-  ct_entity: a => (a.action === 'merge' ? 'the entity page (Merge)' : null),
-  // Setting a document to reference closes its pending candidates (a rejection), so the switch is a person's (c168).
-  ct_library: a => (a.action === 'set_role' ? 'the Library (Set as reference / Set as canon source)' : null),
+  ct_entity: a => (['merge', 'unmerge'].includes(a.action) ? 'the entity page (Merge or Unmerge)' : null),
 }
+// A document's library type (works | world | research | notes) and a Works document's state are set only by a person in the
+// Library (card c180): no tool offers it, and a call naming a type, a state or a role on a tool that stores or organises
+// documents (ct_document, ct_draft, ct_library; c168's ct_library set_role included; ct_research, whose promote makes a basis
+// document) is refused TYPE_CHANGE_ON_WEB before any tool runs (buildMcpServer). An agent's new document lands as notes (a
+// research basis document as research); a new version keeps its document's type. Reading and filtering by type
+// (ct_list_documents) is not a change.
+const TYPE_KEYS = ['type', 'work_state', 'role']
+export function typeChange(tool: string, args: unknown) {
+  if (!['ct_document', 'ct_draft', 'ct_library', 'ct_research'].includes(tool)) return false
+  const a = args && typeof args === 'object' ? args as Args : {}
+  return (tool === 'ct_library' && ['set_type', 'set_role', 'set_state', 'set_work_state'].includes(a.action)) || TYPE_KEYS.some(k => a[k] !== undefined && a[k] !== null)
+}
+export const TYPE_CHANGE_MESSAGE = 'A document\'s type (Works, World, Research, Notes) and a Works document\'s state are set by a person in the CanonTracker Library, not through an agent. Leave type, work_state and role out: a new document from an agent is Notes, and a new version keeps its document\'s type.'
 function isCanonFact(id: unknown) {
   if (typeof id !== 'string') return false
   try {
@@ -100,7 +111,8 @@ const b64 = (s: string, what: string) => {
   return buf
 }
 const evidence = (e: Record<string, any>) => ({ evidence_id: e.id, quote: e.quote, verified: !!e.verified, document_id: e.document_id, file: e.document_filename,
-  version: e.document_version, latest_version: e.latest_version, passage_id: e.passage_id, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}` })
+  version: e.document_version, latest_version: e.latest_version, passage_id: e.passage_id, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, source: e.source,
+  ...(e.support_lost && { support_lost: true }) }) // c181: canon only, the quote is gone from the latest version
 
 export function registerPanelTools(server: McpServer, token: { id: string, name: string, level?: TokenLevel }) {
   function tool(name: string, title: string, description: string, schema: Record<string, z.ZodTypeAny>, actions: Record<string, Action>) {
@@ -149,7 +161,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
         return { status, ...(timeline && { timeline }), total: page.total, next_cursor: page.next_cursor, facts: page.items.map(f => ({
           id: f.id, statement: f.statement, kind: f.kind, subject: f.subject, predicate: f.predicate, object: f.object, value: f.value, ...timeFields(f.time_label, cals.of(f.timeline_id)), origin: f.origin,
           timeline: f.timeline_id, ...(f.timeline_set && { timeline_set_on_fact: true }),
-          evidence: f.evidence.map(evidence),
+          ...(f.support_lost && { support_lost: true }), evidence: f.evidence.map(evidence),
           ...(f.agent_name && { proposed_by_agent: f.agent_name, proposed_for: f.proposed_by_name }),
           ...(f.decided_by_name && { decided_by: f.decided_by_name, ...(f.decided_via && { via_agent: f.decided_via }), rationale: f.rationale }),
           ...(status === 'pending' && { renamed_on_accept: f.identity, ai_critic: f.critic }),
@@ -210,30 +222,32 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
 
   // ---------------------------------------------------------------- Entities and the project
   tool('ct_entity', 'Edit entity pages',
-    'Wiki pages (read them with ct_get_entity / ct_list_entities). The page text is editorial, never canon. All full-token, editor+, except merge_preview and proposal_status (read) and the three other proposal actions (propose, editor+). '
+    'Wiki pages (read them with ct_get_entity / ct_list_entities). The page text is editorial, never canon. All full-token, editor+, except merge_preview and generate_status (read) and generate (propose, editor+). '
     + 'create: name, type (a key from ct_project types), summary. update: name, type, summary, aliases, fields, notes. merge_preview: what merging this page (the duplicate) into another would move, without doing it; '
     + 'the merge itself is an identity decision that re-points canon, made by a person on the entity page, never by an agent. '
     + 'delete: only when no canon or candidate names it. portrait_set: a PNG/JPEG/WebP as base64 (max 4 MB). portrait_remove. '
-    + 'from_document (propose; live AI only): the AI reads the latest version of a document and proposes ONE page (name, type, aliases, summary) with facts, each quote checked word for word (unverified ones are dropped and counted). '
-    + 'It answers at once with the proposal id and status "reading"; the AI takes up to a minute. proposal_status {proposal}: the preview once status is "proposed" (or "failed" with error): the facts ("time" as stored, "time_text" in the calendar) and the existing page it matches by analysis name, if any, with its key. Nothing becomes a candidate, canon or a page. '
-    + 'proposal_apply (propose): sends a proposal to Review as PENDING candidates, target "match" (on the matched page\'s name) or "new" (the proposed name); match_key is required = the preview\'s match.key from proposal_status (null when it had no match), left out it is refused MATCH_KEY_REQUIRED; if the pages changed since, it is refused PROPOSAL_STALE, read proposal_status again. Optional type, aliases (some of the proposed ones) and facts (indices to keep). '
-    + 'Duplicates of what the project already has are skipped (equal to canon = merged). A person accepts each candidate in Review; the page gets the type and aliases when the first is accepted. proposal_dismiss (propose). '
+    + 'generate (propose; live AI only): Create entity from a document, entity first, then its facts. Step 1 {document, instruction?}: without an instruction the AI lists the entities the document mentions (a tick-list: each name with aliases, its matching page if any, and for an ambiguous name one same-person question with options); '
+    + 'with an instruction it does only what it asks (a full name selects that entity only: "update Thomas Brandt\'s entity" = Thomas Brandt, never "Alternatif Thomas"; "update Thomas\'s entity from this" = update mode: each fact marked new, changed (the page says X, the text says Y) or conflicting) and, when no question needs an answer, extracts at once. A word that fits more than one name ("Thomas") leaves the run offered with scope_question: tick the one it means in step 2. The instruction only narrows: it never adds a fact the text does not say. '
+    + 'Step 2 {document, run, names: [the names to extract, from the run\'s list], answers: {name: an option value of its question}}: per name its facts as PENDING candidates (each quote checked word for word, and the quote must hold the fact\'s value and both sides), written with its page (an existing page, or a new one only when a fact is made for it). Existing facts are never changed: a repeat is skipped and counted. A run on an older version of the document is refused DOCUMENT_CHANGED. '
+    + 'Both answer at once with the run (status "reading" or "extracting"); the AI takes up to a few minutes. generate_status {run}: the run (status offered = waiting for names/answers, done, failed with error), its names, missing (the names the instruction asks for that the document\'s text does not hold: nothing was read for them), unsupported_words (the words and numbers the instruction says that the document never does: no fact holding one is added, the instruction only chooses what to read), and per entity the candidates made with their class and review status. '
+    + 'A person accepts each candidate in Review; nothing here is canon. '
     + 'Example: {"action": "merge_preview", "entity": "Salt Gate", "into": "Saltgate"}',
     {
       entity: z.string().max(200).optional().describe('Entity id or name'), into: z.string().max(200).optional().describe('merge_preview: the page to keep (id or name)'),
       name: z.string().max(80).optional(), type: z.string().max(40).optional().describe('Entity type key, e.g. "character"'), summary: z.string().max(2000).optional(),
       aliases: z.array(z.string().max(80)).max(50).optional(), fields: z.record(z.string(), z.string().max(2000)).optional().describe('Medium fields by key'), notes: z.string().max(20000).optional(),
       image_base64: z.string().max(B64_MAX).optional(), filename: z.string().max(200).optional(),
-      document: z.string().max(200).optional().describe('from_document: document id or file name'), proposal: id.optional().describe('proposal_apply / proposal_dismiss: the proposal id from_document gave'),
-      target: z.enum(['match', 'new']).optional().describe('proposal_apply: "match" adds the facts to the matched page, "new" gives the proposed name its own page'),
-      facts: z.array(z.number().int().min(0).max(1000)).max(100).optional().describe('proposal_apply: indices of the proposal\'s facts to keep (default all)'),
-      match_key: z.string().max(400).nullable().optional().describe('proposal_apply (required): the preview\'s match.key from proposal_status, or null when the preview showed no match'),
+      document: z.string().max(200).optional().describe('generate: document id or file name'), instruction: z.string().max(1000).optional().describe('generate step 1: what to do, in plain words (empty: list every entity)'),
+      run: id.optional().describe('generate step 2 / generate_status: the run id step 1 gave'), names: z.array(z.string().max(200)).max(100).optional().describe('generate step 2: the names to extract, as the run lists them'),
+      answers: z.record(z.string(), z.string().max(400)).optional().describe('generate step 2: for each name with a question, the value of the option chosen (a page id, "name:<other name>", or "new")'),
     }, {
       create: { level: 'full', run: (a) => (need(a, 'name', 'type'), panelCall('POST', '/api/entities', { body: { name: a.name, kind: a.type, summary: a.summary } })) },
-      from_document: { level: 'propose', run: (a) => (need(a, 'document'), panelCall('POST', `/api/documents/${doc(a.document)}/entity-proposal`, { body: { background: true } })) },
-      proposal_status: { level: 'read', run: (a) => (need(a, 'proposal'), panelCall('GET', `/api/entity-proposals/${enc(a.proposal)}`)) },
-      proposal_apply: { level: 'propose', run: (a) => (need(a, 'proposal', 'target'), panelCall('POST', `/api/entity-proposals/${enc(a.proposal)}/apply`, { body: { ...pick(a, 'target', 'type', 'aliases', 'facts'), ...(a.match_key !== undefined && { match_key: a.match_key }) } })) },
-      proposal_dismiss: { level: 'propose', run: (a) => (need(a, 'proposal'), panelCall('POST', `/api/entity-proposals/${enc(a.proposal)}/dismiss`, { body: {} })) },
+      generate: { level: 'propose', run: (a) => {
+        need(a, 'document')
+        if (a.run) return (need(a, 'names'), panelCall('POST', `/api/documents/${doc(a.document)}/entities/extract`, { body: { run: a.run, names: a.names, answers: a.answers ?? {}, background: true } }))
+        return panelCall('POST', `/api/documents/${doc(a.document)}/entities`, { body: { instruction: a.instruction ?? null, background: true } })
+      } },
+      generate_status: { level: 'read', run: (a) => (need(a, 'run'), panelCall('GET', `/api/entity-runs/${enc(a.run)}`)) },
       update: { level: 'full', run: (a) => (need(a, 'entity'), panelCall('PATCH', `/api/entities/${ent(a.entity)}`, { body: { ...pick(a, 'name', 'summary', 'aliases', 'fields', 'notes'), ...(a.type && { kind: a.type }) } })) },
       merge_preview: { level: 'read', run: (a) => (need(a, 'entity', 'into'), panelCall('POST', `/api/entities/${ent(a.entity)}/merge`, { body: { into: ent(a.into), preview: true } })) },
       delete: { level: 'full', run: (a) => (need(a, 'entity'), panelCall('DELETE', `/api/entities/${ent(a.entity)}`)) },
@@ -314,7 +328,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
     + 'write (full): save new text as a new version of a document (or a new document without one), like Save to story. extract (propose): run extraction again (pending candidates only). '
     + 'import, write and extract answer as soon as the version is stored; extraction (then the AI critic) runs in the background: the answer carries extraction.status (queued), and status (read) gives it later (queued | reading | critic | done | failed, with candidates created) for one document, or every recent run without one. '
     + 'history / diff (read): versions, and what changed from one version to another with the canon citing changed passages. transcribe (full): a recording\'s stored audio again. script (read) / script_link (full): a recording vs its script. '
-    + 'role (import, write): "canon" (default: a canon source, the AI reads it and proposes candidates) or "reference" (research material: searchable and read by Research, never extracted, no candidates; extract is refused DOCUMENT_IS_REFERENCE). It applies to a new document; a new version keeps its document\'s role, and asking for another is refused ROLE_CHANGE_ON_WEB (a person changes roles in the Library). '
+    + 'Library type: a new document you import or write is Notes (information, not facts: never extracted; extract is refused DOCUMENT_IS_REFERENCE until a person sets it to Works or World); a new version keeps its document\'s type. Only a person sets a type (Works with its state draft / finished / published, World, Research, Notes) in the Library: a call naming type, work_state or role is refused TYPE_CHANGE_ON_WEB. history and ct_list_documents read it. '
     + 'Read the text with ct_read_document. Example: {"action": "import", "filename": "S29-the-ferry.md", "text": "# The ferry\\n\\nOdo waits at the Salt Gate."}',
     {
       document: z.string().max(200).optional().describe('Document id or file name'),
@@ -325,7 +339,6 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
       include_unchanged: z.boolean().optional().describe('diff: also list passages that read the same'),
       split: z.boolean().optional().describe('import: split a whole book into one document per chapter (default: one document)'),
       script_document: z.string().max(200).nullable().optional().describe('script_link: the script document (id or file name), null to unlink'),
-      role: z.enum(DOCUMENT_ROLES).optional().describe('import / write: canon (default) or reference, for a new document'),
     }, {
       import: { level: 'full', run: async (a) => {
         need(a, 'filename')
@@ -334,21 +347,20 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
         if (a.folder_id) form.append('folder_id', a.folder_id)
         if (a.document) form.append('document_id', doc(a.document))
         if (!a.split) form.append('keep_whole', '1')
-        if (a.role) form.append('role', a.role)
         // Store and answer at once; extraction runs after the response (server/utils/extractions.ts). A live extraction of one
         // chapter takes tens of seconds, longer than an agent client waits for a tool call (Divan: 30 s, 4 Dec 2026).
         form.append('background', '1')
         form.append('files', a.text != null ? new Blob([a.text], { type: 'text/markdown' }) : new Blob([b64(a.docx_base64, 'docx_base64')], { type: DOCX_MIME }), a.filename)
         const { results } = await panelCall('POST', '/api/documents', { form }) as { results: Record<string, any>[] }
         const r = results[0]!
-        if (r.status === 'error') throw new McpToolError('BAD_INPUT', r.error, { reason: r.reason === 'ROLE_CHANGE_ON_WEB' ? r.reason : 'IMPORT_REFUSED', ...(r.code && { status: r.code }) })
+        if (r.status === 'error') throw new McpToolError('BAD_INPUT', r.error, { reason: 'IMPORT_REFUSED', ...(r.code && { status: r.code }) })
         // A split book whose every part was refused stored nothing: an error, not a success with failed counts. Some refused =
         // success, each part with its own status and reason.
         const parts = (r.parts ?? []) as { filename: string, status: string, error?: string, code?: number, reason?: string }[]
         if (r.status === 'split' && parts.length && parts.every(p => p.status === 'error')) {
           const reasons = [...new Set(parts.map(p => p.reason ?? 'IMPORT_REFUSED'))]
           throw new McpToolError('BAD_INPUT', `No part of the book was imported: ${parts[0]!.error}`, {
-            reason: reasons.length === 1 && reasons[0] === 'ROLE_CHANGE_ON_WEB' ? 'ROLE_CHANGE_ON_WEB' : 'IMPORT_REFUSED',
+            reason: reasons.length === 1 ? reasons[0] : 'IMPORT_REFUSED',
             parts: parts.map(p => ({ filename: p.filename, reason: p.reason ?? 'IMPORT_REFUSED', ...(p.code && { status: p.code }) })),
           })
         }
@@ -364,7 +376,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
         const draft = await panelCall('POST', '/api/drafts', { body: { ...(target && { document_id: target.id }), ...pick(a, 'title', 'kind', 'content') } }) as { id: string }
         try {
           await panelCall('PUT', `/api/drafts/${draft.id}`, { body: pick(a, 'title', 'kind', 'content') })
-          return await panelCall('POST', `/api/drafts/${draft.id}/save`, { body: { background: true, ...pick(a, 'role') } })
+          return await panelCall('POST', `/api/drafts/${draft.id}/save`, { body: { background: true } })
         } catch (e) {
           await panelCall('DELETE', `/api/drafts/${draft.id}`).catch(() => {})
           throw e
@@ -380,7 +392,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
       history: { level: 'read', run: async (a) => {
         need(a, 'document')
         const d = await panelCall('GET', `/api/documents/${doc(a.document)}`)
-        return { ...pick(d, 'id', 'title', 'name', 'kind', 'role', 'version', 'origin', 'imported_at', 'created_by_name', 'folder', 'tags', 'recording', 'original'), latest: d.latest, versions: d.versions,
+        return { ...pick(d, 'id', 'title', 'name', 'kind', 'type', 'work_state', 'role', 'version', 'origin', 'imported_at', 'created_by_name', 'folder', 'tags', 'recording', 'original'), latest: d.latest, versions: d.versions,
           canon_and_pending_facts: d.facts.length, notes: d.notes.length }
       } },
       diff: { level: 'read', run: async (a) => {
@@ -397,17 +409,16 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
 
   tool('ct_draft', 'Your private drafts',
     'Drafts in /write are private to the token\'s owner until saved. list / get (read). create (full): a new draft, or with document an edit of that document starting from its latest text. update (full): title, kind, content. '
-    + 'save (full): Save to story, a new read-only document version (overwrite_base: the latest version id, when the draft started from an older one; role: canon (default) or reference for a new document, see ct_document); extraction runs in the background (ct_document status), never for a reference. delete (full). Example: {"action": "create", "title": "The ferry", "content": "Odo waits at the Salt Gate."}',
+    + 'save (full): Save to story, a new read-only document version (overwrite_base: the latest version id, when the draft started from an older one). A new document from an agent is Notes and a new version keeps its document\'s type (see ct_document; only a person sets a type); extraction runs in the background (ct_document status) for Works and World only. delete (full). Example: {"action": "create", "title": "The ferry", "content": "Odo waits at the Salt Gate."}',
     {
       draft_id: id.optional(), document: z.string().max(200).optional(), title: z.string().max(120).optional(), kind: z.enum(DOCUMENT_KINDS).optional(),
       content: z.string().max(4_000_000).optional(), overwrite_base: id.optional(),
-      role: z.enum(DOCUMENT_ROLES).optional().describe('save: canon (default) or reference, for a new document'),
     }, {
       list: { level: 'read', run: () => panelCall('GET', '/api/drafts') },
       get: { level: 'read', run: (a) => (need(a, 'draft_id'), panelCall('GET', `/api/drafts/${enc(a.draft_id)}`)) },
       create: { level: 'full', run: (a) => panelCall('POST', '/api/drafts', { body: { ...(a.document && { document_id: doc(a.document) }), ...pick(a, 'title', 'kind', 'content') } }) },
       update: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('PUT', `/api/drafts/${enc(a.draft_id)}`, { body: pick(a, 'title', 'kind', 'content') })) },
-      save: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('POST', `/api/drafts/${enc(a.draft_id)}/save`, { body: { ...pick(a, 'overwrite_base', 'role'), background: true } })) },
+      save: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('POST', `/api/drafts/${enc(a.draft_id)}/save`, { body: { ...pick(a, 'overwrite_base'), background: true } })) },
       delete: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('DELETE', `/api/drafts/${enc(a.draft_id)}`)) },
     })
 
@@ -429,7 +440,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
     })
 
   tool('ct_library', 'Library folders, tags and labels',
-    'Folders (two levels), tags and document labels: editorial, never the text or its hash. get (read): folders, tags, colours, kinds, and how many documents are canon sources or reference (roles; ct_list_documents gives each document\'s role). A document\'s role is set at import (ct_document role); changing it is a person\'s decision in the Library, not here. folder_create / folder_rename / folder_delete (documents move up, nothing is deleted), '
+    'Folders (two levels), tags and document labels: editorial, never the text or its hash. get (read): folders, tags, colours, kinds, and how many documents have each library type (types: works, world, research, notes; work_states of Works: draft, finished, published) and role (canon: works and world; reference: research and notes); ct_list_documents gives each document\'s. A type is set only by a person in the Library, never here (TYPE_CHANGE_ON_WEB); moving, renaming, tagging or archiving a document never changes it. folder_create / folder_rename / folder_delete (documents move up, nothing is deleted), '
     + 'tag_create / tag_update / tag_delete, organise (move to a folder (null = root), add/remove tags, set kind, rename one document, archived: true hides documents from the Library, reading order and book exports, false brings them back; canon citing them stays canon): all full, editor+. '
     + 'set_timeline (full, editor+): put documents on a timeline ("main" or a timeline id or name; get lists the timelines): their pending candidates follow; accepted canon from them stays where it is (moving canon is a person\'s decision in the app). '
     + 'Example: {"action": "organise", "documents": ["S03-the-kettle-and-coal.md"], "folder_id": "fld_0123abcd", "add_tags": ["tag_0123abcd"]}',

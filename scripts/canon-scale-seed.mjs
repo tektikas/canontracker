@@ -50,7 +50,7 @@ const run = Date.now().toString(36)
 const email = `scale-${run}@probe.test`
 await call('/api/auth/signup', { method: 'POST', body: { name: 'Scale', email, password: 'correct horse' } })
 const studio = await call('/api/studios', { method: 'POST', body: { name: 'Scale Studio' } })
-await call('/api/projects', { method: 'POST', body: { name: 'Three hundred facts', studio_id: studio.id } })
+await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Three hundred facts', studio_id: studio.id } })
 for (const [kind, names] of Object.entries(types)) for (const name of names) await call('/api/entities', { method: 'POST', body: { name, kind } })
 
 const list = [...facts.values()]

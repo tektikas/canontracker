@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { liveModelLabels } from '~~/shared/utils/model-label'
 // Agent activity ("receipts"): every AI run in the project with its model, prompt version and effort, each step it took (tool,
 // arguments, result, time, tokens), and what people did with it afterwards. ?run=<id> opens one run with its full step inputs;
 // "How was this made?" links land here. Like Metrics, this is the developer view: it names the model, and it is for site admins only
@@ -92,7 +93,8 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
 
         <div class="run-body">
           <dl class="facts small">
-            <div><dt>Model</dt><dd class="mono">{{ r.model_id }}</dd></div>
+            <div><dt>Requested model</dt><dd class="mono">{{ liveModelLabels(r.model_id) }}</dd></div>
+            <div><dt>Answered by</dt><dd class="mono">{{ r.answered_model ? liveModelLabels(r.answered_model) : 'Not reported' }}</dd></div>
             <div><dt>Prompt</dt><dd class="mono">{{ r.prompt_version }}</dd></div>
             <div><dt>Effort</dt><dd>{{ r.effort ?? 'default' }}</dd></div>
             <div><dt>For</dt><dd><span class="mono">{{ r.target_type }} {{ r.target_id }}</span> <NuxtLink v-if="link(r)" :to="link(r)!.to">{{ link(r)!.label }}</NuxtLink></dd></div>
@@ -106,7 +108,7 @@ watch(runs, (list) => { if (one.value && list?.[0]) loadReport(list[0]) }, { imm
               <tbody>
                 <tr v-for="s in r.steps" :key="s.id" :class="{ failed: s.status === 'failed' }">
                   <td class="mono" data-l="Step">{{ s.step == null ? 1 : s.step + 1 }}</td>
-                  <td data-l="What"><span :class="{ mono: s.tool && s.tool !== 'web_search' }">{{ what(s) }}</span></td>
+                  <td data-l="What"><span :class="{ mono: s.tool && s.tool !== 'web_search' }">{{ what(s) }}</span><div v-if="s.usage_source !== 'none'" class="small muted">Requested model: {{ s.model_id.startsWith('mock:') ? 'AI' : liveModelLabels(s.model_id) }}<br>Answered by: {{ s.answered_model ? liveModelLabels(s.answered_model) : 'Not reported' }}</div></td>
                   <td data-l="Input" class="io"><span v-if="s.input" class="mono small">{{ s.input }}</span><span v-else-if="s.inputs" class="small muted">{{ s.inputs }} source{{ s.inputs === 1 ? '' : 's' }}</span></td>
                   <td data-l="Result" class="io small">{{ s.error ?? s.result }}</td>
                   <td data-l="Time" class="mono small nowrap">{{ secs(s.latency_ms) }}<template v-if="s.tokens"> · {{ s.tokens.toLocaleString('en') }}</template><template v-if="s.cost && !s.cost.replay && (s.cost.usd || s.cost.unpriced)"> · {{ costLabel(s.cost) }}</template></td>

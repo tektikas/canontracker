@@ -24,7 +24,7 @@ let request = { user: { id: 'usr_siteadmin' } } // what access() reads: a site a
 let search = { searchBaseUrl: '', searchApiKey: '', searchApi: '' }
 Object.assign(globalThis, {
   useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId: 'muse-spark-1.3', metaApiKey: 'fixture', modelMode: 'meta', ...search }),
-  useDb: () => ({ prepare: () => ({ all: () => [], run: (...a) => rows.push({ purpose: a[1], input: a[6], status: a[7], summary: a[9], error: a[10], step: a[13], tool: a[14] }) }) }),
+  useDb: () => ({ prepare: () => ({ all: () => [], run: (...a) => rows.push({ purpose: a[1], answered_model: a[3], input: a[7], status: a[8], summary: a[10], error: a[11], step: a[14], tool: a[15] }) }) }),
   access: () => request,
   siteAdminEntries: () => ({ ids: new Set(['usr_siteadmin']), ignored: [] }),
   newId: p => `${p}_${rows.length}`,

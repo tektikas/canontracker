@@ -17,8 +17,8 @@
 // post-check again after the commit on a fresh connection.
 // Exit 0 done / clean dry run, 1 refused (nothing changed; also --expect 0: nothing to purge, no audit row), 2 usage.
 //
-// What it deletes: facts with status 'rejected' in the project (exactly --expect of them, else refused), their evidence rows and
-// their critic opinions. What it changes: review_rerun_docs.created_ids / conflict_fact_ids lose the deleted ids (the run's counts
+// What it deletes: facts with status 'rejected' in the project (exactly --expect of them, else refused), their evidence rows,
+// their critic opinions and their fact_entities links (c184; a stub page left with no fact stays, hidden like every stub). What it changes: review_rerun_docs.created_ids / conflict_fact_ids lose the deleted ids (the run's counts
 // stay: they are what the run did). What it keeps: audit_events and admin_audit (append-only, never touched; old events naming a
 // deleted candidate stay) and model_calls (the usage ledger and AI trace; the Agent activity outcome counts only rows that exist).
 // One audit event `candidates.purged` (target: the project) records { count, rerun_id, reason, fact_ids_sha256 } (sha256 of the
@@ -221,6 +221,11 @@ function plan(d, schema, { refs: withRefs = true } = {}) {
   for (const r of d.prepare(`select 'evidence' t, id, project_id, fact_id from evidence where project_id != ?1 and fact_id in (select value from json_each(?2))
     union all select 'critic_opinions', id, project_id, fact_id from critic_opinions where project_id != ?1 and fact_id in (select value from json_each(?2))`).all(project, json))
     problems.push(`${r.t} ${r.id} of another project (${r.project_id}) names ${r.fact_id}; nothing of another project is changed`)
+  // fact_entities (c184, a database from before it has none): the facts' links to their pages go with them; no id column of its own.
+  const hasLinks = schema.has('fact_entities')
+  const linkCount = hasLinks ? d.prepare('select count(*) n from fact_entities where project_id = ? and fact_id in (select value from json_each(?))').get(project, json).n : 0
+  if (hasLinks) for (const r of d.prepare('select fact_id, entity_id, project_id from fact_entities where project_id != ? and fact_id in (select value from json_each(?))').all(project, json))
+    problems.push(`fact_entities link to ${r.entity_id} of another project (${r.project_id}) names ${r.fact_id}; nothing of another project is changed`)
   if (expect !== null && facts.length !== expect) problems.push(`found ${facts.length} ${NOUN} in ${project}, expected exactly ${expect}`)
   const factIdsSha = idsHash(factIds)
   if (expectSha && factIdsSha !== expectSha) problems.push(`the ${NOUN} are not the set the dry run listed: fact_ids_sha256 ${factIdsSha}, expected ${expectSha} (${oldPending ? 'a candidate was accepted, rejected, added' : 'a candidate was reopened, rejected'} or deleted since); run the dry run again`)
@@ -235,17 +240,17 @@ function plan(d, schema, { refs: withRefs = true } = {}) {
   const stripRows = d.prepare(`select count(*) n from review_rerun_docs where ${OWN_RERUN_DOC} and (exists (select 1 from json_each(created_ids) j where j.value in (select value from json_each(?2)))
     or exists (select 1 from json_each(conflict_fact_ids) j where j.value in (select value from json_each(?2))))`).get(project, json).n
   const ids = [...factIds, ...evidenceIds, ...opinionIds]
-  if (!withRefs) return { proj, facts, factIds, factIdsSha, evidenceIds, opinionIds, ids, problems, stripRows, old }
+  if (!withRefs) return { proj, facts, factIds, factIdsSha, evidenceIds, opinionIds, linkCount, ids, problems, stripRows, old }
 
   // A hit is fine when its row is deleted with the facts, or is one of the id arrays this tool cleans; history is kept as it is.
   const deleted = { facts: new Set(factIds), evidence: new Set(evidenceIds), critic_opinions: new Set(opinionIds) }
   const ownStrip = new Set(d.prepare(`select rowid from review_rerun_docs where ${OWN_RERUN_DOC}`).all(project).map(r => r.rowid))
   const classified = scan(d, schema, ids).map(r => ({ ...r, kind: HISTORY.has(r.table) ? 'kept (history)'
     : STRIP.some(([t, c]) => t === r.table && c === r.column) && ownStrip.has(r.rowid) ? 'id removed from the JSON list'
-      : deleted[r.table]?.has(r.row.id) ? 'row deleted'
+      : deleted[r.table]?.has(r.row.id) || (r.table === 'fact_entities' && r.column === 'fact_id' && r.row.project_id === project && r.ids.every(i => deleted.facts.has(i))) ? 'row deleted'
         : 'BLOCKING' }))
   problems.push(...blockingLines(classified.filter(r => r.kind === 'BLOCKING')))
-  return { proj, facts, factIds, factIdsSha, evidenceIds, opinionIds, ids, classified, problems, stripRows, old }
+  return { proj, facts, factIds, factIdsSha, evidenceIds, opinionIds, linkCount, ids, classified, problems, stripRows, old }
 }
 
 // --target old-pending: the project's pending candidates split into targets (model:extract-v<N>[+o<hash8>], N ≤ OLD_MAX), kept
@@ -393,7 +398,7 @@ function showRefs(p) {
     line(`  ${col.padEnd(40)} ${String(rows.size).padStart(6)} rows  ${kind}`)
   }
   line('Would write:')
-  line(`  delete ${p.evidenceIds.length} evidence, ${p.opinionIds.length} critic_opinions, ${p.factIds.length} facts`)
+  line(`  delete ${p.evidenceIds.length} evidence, ${p.opinionIds.length} critic_opinions, ${p.linkCount} fact_entities links, ${p.factIds.length} facts`)
   line(`  update ${p.stripRows} review_rerun_docs rows (ids out of created_ids / conflict_fact_ids)`)
   line(`  insert 1 audit_events row candidates.purged (target project ${project})`)
 }
@@ -510,13 +515,13 @@ function main() {
     keptBefore = keptPrints(d, p.factIds)
     const json = JSON.stringify(p.factIds)
     const del = (t, col) => d.prepare(`delete from ${t} where project_id = ? and ${col} in (select value from json_each(?))`).run(project, json).changes
-    const n = { critic_opinions: del('critic_opinions', 'fact_id'), evidence: del('evidence', 'fact_id'), facts: d.prepare(`delete from facts where project_id = ? and status = ? ${oldPending ? `and origin like 'model:extract-v%' ` : ''}and id in (select value from json_each(?))`).run(project, oldPending ? 'pending' : 'rejected', json).changes }
+    const n = { critic_opinions: del('critic_opinions', 'fact_id'), evidence: del('evidence', 'fact_id'), fact_entities: schema.has('fact_entities') ? del('fact_entities', 'fact_id') : 0, facts: d.prepare(`delete from facts where project_id = ? and status = ? ${oldPending ? `and origin like 'model:extract-v%' ` : ''}and id in (select value from json_each(?))`).run(project, oldPending ? 'pending' : 'rejected', json).changes }
     let stripped = 0
     for (const [t, c] of STRIP)
       stripped += d.prepare(`update ${t} set ${c} = (select json_group_array(j.value) from json_each(${t}.${c}) j where j.value not in (select value from json_each(?2)))
         where ${OWN_RERUN_DOC} and exists (select 1 from json_each(${t}.${c}) j where j.value in (select value from json_each(?2)))`).run(project, json).changes
-    if (n.facts !== p.factIds.length || n.evidence !== p.evidenceIds.length || n.critic_opinions !== p.opinionIds.length)
-      throw new Refused(`deleted ${JSON.stringify(n)}, planned ${p.factIds.length} facts / ${p.evidenceIds.length} evidence / ${p.opinionIds.length} opinions`)
+    if (n.facts !== p.factIds.length || n.evidence !== p.evidenceIds.length || n.critic_opinions !== p.opinionIds.length || n.fact_entities !== p.linkCount)
+      throw new Refused(`deleted ${JSON.stringify(n)}, planned ${p.factIds.length} facts / ${p.evidenceIds.length} evidence / ${p.opinionIds.length} opinions / ${p.linkCount} fact_entities links`)
     const runs = [...new Set(p.facts.map(f => f.rerun_closed).filter(Boolean))]
     const rerunId = runs.length === 1 ? runs[0] : runs.length ? runs : null
     const detail = oldPending
@@ -529,7 +534,7 @@ function main() {
     if (inside.length) throw new Refused(`post-check inside the transaction: ${inside.length} row(s) still name a deleted id:\n${blockingLines(inside).map(m => `  - ${m}`).join('\n')}`)
     if (!samePrints(keptPrints(d, p.factIds), keptBefore)) throw new Refused('a kept fact, its evidence or a critic opinion on it changed inside the transaction')
     d.exec('commit')
-    line(`Committed (write lock held ${Date.now() - t0} ms): deleted ${n.facts} facts, ${n.evidence} evidence, ${n.critic_opinions} critic_opinions; ${stripped} review_rerun_docs column(s) cleaned; audit ${auditId} candidates.purged ${JSON.stringify(detail)}`)
+    line(`Committed (write lock held ${Date.now() - t0} ms): deleted ${n.facts} facts, ${n.evidence} evidence, ${n.critic_opinions} critic_opinions, ${n.fact_entities} fact_entities links; ${stripped} review_rerun_docs column(s) cleaned; audit ${auditId} candidates.purged ${JSON.stringify(detail)}`)
   } catch (e) {
     if (began) d.exec('rollback')
     d.close()

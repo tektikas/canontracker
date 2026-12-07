@@ -31,7 +31,7 @@ const folderSel = param('folder') // '' all · 'none' unfiled · folder id (incl
 const tagSel = param('tag')
 const kindSel = param('kind')
 const tlSel = param('timeline') // '' all · 'main' · branch id (the documents on it, not its shared history)
-const roleSel = param('role') // '' all · 'canon' canon sources · 'reference' (server/utils/document-role.ts)
+const typeSel = param('type') // '' all · 'works' | 'world' | 'research' | 'notes' · 'works:draft' | 'works:finished' | 'works:published' (shared/utils/document-type.ts)
 const staleOnly = computed({ get: () => route.query.stale === '1', set: v => router.replace({ query: { ...route.query, stale: v ? '1' : undefined } }) })
 const archivedOnly = computed({ get: () => route.query.archived === '1', set: v => router.replace({ query: { ...route.query, archived: v ? '1' : undefined } }) })
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -64,6 +64,13 @@ const tagById = computed(() => new Map(tags.value.map(t => [t.id, t])))
 const tagCount = (id: string) => docs.value.filter(d => d.tags.includes(id)).length
 
 type Doc = typeof docs.value[number]
+// The type filter: a type, or Works in one state. Counts are of the documents the list shows (the archived ones with Archived on).
+const typeMatches = (d: Doc) => { const [t, st] = typeSel.value.split(':'); return d.type === t && (!st || d.work_state === st) }
+const typeOptions = computed(() => {
+  const list = archivedOnly.value ? archivedDocs.value : docs.value // the same list the rows come from (Archived on shows the archived)
+  return DOCUMENT_TYPES.flatMap(t => [{ value: t as string, label: documentTypeText(t, null), n: list.filter(d => d.type === t).length },
+    ...(t === 'works' ? WORK_STATES.map(st => ({ value: `works:${st}`, label: `\u2003${documentTypeText('works', st)}`, n: list.filter(d => d.type === 'works' && d.work_state === st).length })) : [])])
+})
 const shown = computed(() => {
   const s = q.value.trim().toLowerCase()
   const list = (archivedOnly.value ? archivedDocs : docs).value.filter(d =>
@@ -71,7 +78,7 @@ const shown = computed(() => {
     && (!tagSel.value || d.tags.includes(tagSel.value))
     && (!kindSel.value || d.kind === kindSel.value)
     && (!tlSel.value || d.timeline_id === tlSel.value)
-    && (!roleSel.value || d.role === roleSel.value)
+    && (!typeSel.value || typeMatches(d))
     && (!staleOnly.value || d.stale_facts > 0)
     && (!s || d.title.toLowerCase().includes(s) || d.name.toLowerCase().includes(s)))
   const key: Record<SortKey, (d: Doc) => string | number> = {
@@ -82,7 +89,11 @@ const shown = computed(() => {
   const byTitle = (a: Doc, b: Doc) => byReadingOrder({ folder: null, title: a.title, filename: a.filename }, { folder: null, title: b.title, filename: b.filename })
   return [...list].sort((a, b) => (sortKey.value === 'title' ? byTitle(a, b) : k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : byTitle(a, b)) * (desc.value ? -1 : 1))
 })
-const filtered = computed(() => !!(folderSel.value || tagSel.value || kindSel.value || tlSel.value || roleSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
+// Phones: the filters other than the search sit behind one Filter button; it says how many are on, and opens by itself when a
+// link arrives already filtered.
+const activeFilters = computed(() => [folderSel.value, tagSel.value, kindSel.value, tlSel.value, typeSel.value, staleOnly.value, archivedOnly.value].filter(Boolean).length)
+const filtersOpen = ref(activeFilters.value > 0)
+const filtered = computed(() => !!(folderSel.value || tagSel.value || kindSel.value || tlSel.value || typeSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
 function clearFilters() {
   q.value = ''
   router.replace({ query: { sort: route.query.sort, dir: route.query.dir } })
@@ -109,6 +120,7 @@ const actionError = ref('')
 const working = ref(false)
 async function organise(body: Record<string, unknown>, done: string, ids = [...selected.value]) {
   working.value = true
+  status.value = ''
   actionError.value = ''
   try {
     await $fetch('/api/library/organise', { method: 'POST', body: { document_ids: ids, ...body } })
@@ -134,6 +146,7 @@ const setArchived = (on: boolean, ids = [...selected.value]) => organise({ archi
 // with it, and open conflicts the move separates close as resolved_by_timeline.
 async function setTimeline(id: string, ids = [...selected.value]) {
   working.value = true
+  status.value = ''
   actionError.value = ''
   try {
     const r = await $fetch<{ documents: number, canon_moved: number, conflicts_closed: number }>('/api/library/timeline', { method: 'POST', body: { document_ids: ids, timeline_id: id } })
@@ -147,59 +160,39 @@ async function setTimeline(id: string, ids = [...selected.value]) {
     working.value = false
   }
 }
-// Role (server/api/library/role.post.ts): a canon source is read by AI review; a reference is research material, never sent
-// to Review. The confirm says what the switch does, from the server's own preview: candidates closed (reopenable) and canon
-// that stays, or documents the AI reads again.
-type RolePreview = { changing: number, closing: number, keeping: number, canon_citing: number, reading: number }
-async function setRole(role: DocumentRole, ids = [...selected.value]) {
+// Type (server/api/library/type.post.ts, shared/utils/document-type.ts): Works (draft | finished | published), World, Research, Notes.
+// LibraryTypeDialog asks the route for a preview, words it, and confirms; this is what the page does with the route's answer, one
+// line per kind of outcome so a failing document never hides the others.
+const typeDlg = ref<{ open: (d: { id: string, title: string, type: LibraryType, work_state: WorkState | null }[], preset?: { type: LibraryType, state?: WorkState | null }) => void }>()
+const openType = (list: Doc[], preset?: { type: LibraryType, state?: WorkState | null }) => typeDlg.value?.open(list.map(d => ({ id: d.id, title: d.title, type: d.type, work_state: d.work_state })), preset)
+// Whether the type filter, as it stands, hides any of these documents in the list the rows come from (the archived ones with
+// Archived on, else the rest): the same list `shown` filters, so an archived row is judged too.
+const typeFilterHides = (ids: string[]) => {
+  if (!typeSel.value) return false
+  const list = archivedOnly.value ? archivedDocs.value : docs.value
+  return ids.some((id) => { const d = list.find(x => x.id === id); return !!d && !typeMatches(d) })
+}
+// A type changed on a document's page (useState, kept across the client-side route change): coming back to a Library still
+// filtered on the old type clears that filter and says so, instead of silently hiding the document.
+const movedOnPage = useState<{ id: string, title: string, text: string }[]>('library-type-moved', () => [])
+onMounted(() => {
+  const moved = movedOnPage.value
+  movedOnPage.value = []
+  if (!moved.length || !typeFilterHides(moved.map(m => m.id))) return
+  typeSel.value = ''
+  status.value = `${moved.length === 1 ? `“${moved[0]!.title}” is now ${moved[0]!.text}.` : `${counted(moved.length, 'document')} changed type.`} The type filter is cleared so you still see ${moved.length === 1 ? 'it' : 'them'}.`
+})
+async function typeChanged(r: TypeChange) {
   actionError.value = ''
-  status.value = ''
-  let p: RolePreview
-  try {
-    p = await $fetch<RolePreview>('/api/library/role', { method: 'POST', body: { document_ids: ids, role, preview: true } })
-  } catch (e) {
-    actionError.value = errorMessage(e)
-    return
-  }
-  const one = ids.length === 1
-  if (!p.changing) {
-    status.value = one ? `Already ${role === 'reference' ? 'a reference' : 'a canon source'}.` : `All ${ids.length} are already ${role === 'reference' ? 'reference' : 'canon sources'}.`
-    return
-  }
-  const n = nDocs(p.changing)
-  const ok = role === 'reference'
-    ? await askConfirm({
-        title: `Set ${n} as reference?`,
-        body: [
-          `The AI stops reviewing ${p.changing === 1 ? 'it' : 'them'}. Reference stays searchable and Research can read it.`,
-          p.closing ? `${counted(p.closing, 'pending candidate')} from ${p.changing === 1 ? 'it' : 'them'} ${p.closing === 1 ? 'is' : 'are'} closed. They stay in history; Reopen in Review brings one back.` : 'No pending candidates are closed.',
-          p.keeping ? `${counted(p.keeping, 'pending candidate')} ${p.keeping === 1 ? 'stays' : 'stay'} in Review: another canon source backs ${p.keeping === 1 ? 'it' : 'them'}.` : '',
-          p.canon_citing ? `${counted(p.canon_citing, 'canon fact')} citing ${p.changing === 1 ? 'it' : 'them'} ${p.canon_citing === 1 ? 'stays' : 'stay'} canon.` : '',
-        ].filter(Boolean).join(' '),
-        confirm: 'Set as reference',
-        danger: p.closing > 0,
-      })
-    : await askConfirm({
-        title: `Set ${n} as ${p.changing === 1 ? 'a canon source' : 'canon sources'}?`,
-        body: `The AI reads ${p.changing === 1 ? 'it' : `these ${p.changing}`} again and sends what it finds to Review. This uses AI on your plan. Facts already in canon aren’t proposed again, and candidates someone rejected stay rejected.`,
-        confirm: 'Set as canon source',
-      })
-  if (!ok) return
-  working.value = true
-  try {
-    const r = await $fetch<{ documents: number, failed: number, closed: number, changed: { id: string, title: string, outcome: string, reason?: string, extraction?: { status: string, queued_at: string } }[] }>('/api/library/role', { method: 'POST', body: { document_ids: ids, role } })
-    for (const c of r.changed) if (c.extraction) track(c.id, c.extraction, { title: c.title })
-    await refreshAll()
-    if (r.documents) status.value = role === 'reference'
-      ? `Set ${nDocs(r.documents)} as reference.${r.closed ? ` ${counted(r.closed, 'pending candidate')} closed.` : ''}`
-      : `Set ${nDocs(r.documents)} as ${r.documents === 1 ? 'a canon source' : 'canon sources'}. The AI is reading ${r.documents === 1 ? 'it' : 'them'} now.`
-    const failed = r.changed.filter(c => c.outcome === 'failed')
-    if (failed.length) actionError.value = failed.map(c => `“${c.title}” didn’t change: ${c.reason}`).join(' ')
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  } finally {
-    working.value = false
-  }
+  for (const c of r.changed) if (c.extraction) track(c.id, c.extraction, { title: c.title })
+  await refreshAll()
+  const t = typeChangeText(r)
+  // A type filter that no longer fits a document that just changed would hide it under "No documents match", which reads as a
+  // failed change: clear the filter and say so, so the changed rows stay on screen.
+  const hidden = typeFilterHides(r.changed.filter(c => c.outcome !== 'failed').map(c => c.id))
+  if (hidden) typeSel.value = ''
+  status.value = t.ok ? `${t.ok}${hidden ? ' The type filter is cleared so you still see the change.' : ''}` : ''
+  actionError.value = t.failed ?? ''
 }
 const toggleTag = (id: string) => tagState(id) === 'all'
   ? organise({ remove_tags: [id] }, `Removed “${tagById.value.get(id)?.name}” from ${nDocs()}.`)
@@ -396,6 +389,9 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
             <UiIcon name="search" :size="16" />
             <input v-model="q" type="search" placeholder="Search titles and file names">
           </label>
+          <!-- Phones: the search and one Filter button come first so the documents show on the first screen; the rest opens under it. -->
+          <button type="button" class="filter-btn" :class="{ on: filtersOpen }" :aria-expanded="filtersOpen" aria-controls="lib-filters" data-test="filter-toggle" @click="filtersOpen = !filtersOpen"><UiIcon name="filter" :size="16" />Filter<span v-if="activeFilters" class="filter-n">{{ activeFilters }}</span></button>
+          <div id="lib-filters" class="filters" :class="{ open: filtersOpen }" data-test="filters">
           <select v-model="folderSel" class="only-sm" aria-label="Folder">
             <option value="">All folders</option>
             <option value="none">Library root</option>
@@ -408,10 +404,9 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
             <option value="">All kinds</option>
             <option v-for="k in kindOptions" :key="k.value" :value="k.value">{{ k.label }}</option>
           </select>
-          <select v-model="roleSel" aria-label="Role" data-test="role-filter">
-            <option value="">All roles</option>
-            <option value="canon">Canon sources</option>
-            <option value="reference">Reference</option>
+          <select v-model="typeSel" aria-label="Type" data-test="type-filter">
+            <option value="">All types</option>
+            <option v-for="o in typeOptions" :key="o.value" :value="o.value">{{ o.label }} ({{ o.n }})</option>
           </select>
           <!-- Below 1120px the Last change / Cited / Re-check column headers are not shown, so their sorting lives here: the same
                sortBy(), the same state (?sort=&dir=), one select for the key and one button for the direction. -->
@@ -435,6 +430,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           </select>
           <label class="check"><input v-model="staleOnly" type="checkbox">To re-check only</label>
           <label v-if="archivedDocs.length || archivedOnly" class="check" title="Archived documents are hidden from the Library, reading order and book exports. Canon citing them stays canon."><input v-model="archivedOnly" type="checkbox">Archived ({{ archivedDocs.length }})</label>
+          </div>
         </div>
 
         <div v-if="editor && selected.size" class="selbar" role="region" aria-label="Selected documents">
@@ -447,7 +443,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                 <button type="button" class="menu-item" :title="f.name" @click="close(); moveTo(f.id)"><UiIcon name="folder" :size="16" />{{ f.name }}</button>
                 <button v-for="c in childrenOf(f.id)" :key="c.id" type="button" class="menu-item indent" :title="c.name" @click="close(); moveTo(c.id)"><UiIcon name="folder" :size="16" />{{ c.name }}</button>
               </template>
-              <p v-if="!folders.length" class="menu-label">No folders yet. Add one on the left.</p>
+              <p v-if="!folders.length" class="menu-label">No folders yet. Create one under Folders.</p>
             </template>
           </UiMenu>
           <UiMenu label="Tag" class="bar-menu">
@@ -457,7 +453,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                 <UiIcon :name="tagState(t.id) === 'all' ? 'checked' : 'square'" :size="16" /><span class="swatch" :class="t.color" />{{ t.name }}
                 <span v-if="tagState(t.id) === 'some'" class="faint small">some</span>
               </button>
-              <p v-if="!tags.length" class="menu-label">No tags yet. Add one on the left.</p>
+              <p v-if="!tags.length" class="menu-label">No tags yet. Create one under Tags.</p>
             </template>
           </UiMenu>
           <UiMenu label="Set kind" class="bar-menu">
@@ -473,12 +469,16 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
               <button v-for="t in timelines" :key="t.id" type="button" class="menu-item" :class="{ indent: t.depth > 0 }" :title="t.name" @click="close(); setTimeline(t.id)"><UiIcon :name="t.id === 'main' ? 'outline' : 'branch'" :size="16" />{{ t.name }}</button>
             </template>
           </UiMenu>
-          <UiMenu label="Set role" class="bar-menu" data-test="role-menu">
-            <template #trigger><UiIcon name="canon" :size="16" />Role</template>
+          <UiMenu label="Set type" class="bar-menu" data-test="type-menu">
+            <template #trigger><UiIcon name="canon" :size="16" />Type</template>
             <template #default="{ close }">
-              <button type="button" class="menu-item" @click="close(); setRole('canon')"><UiIcon name="canon" :size="16" />Set as canon source</button>
-              <button type="button" class="menu-item" @click="close(); setRole('reference')"><UiIcon name="library" :size="16" />Set as reference</button>
-              <p class="menu-label menu-help">Canon sources are read by AI review. Reference is research material: searchable, never sent to Review.</p>
+              <template v-for="t in DOCUMENT_TYPES" :key="t">
+                <template v-if="t === 'works'">
+                  <button v-for="st in WORK_STATES" :key="st" type="button" class="menu-item" :data-test="`bulk-works-${st}`" @click="close(); openType(selDocs, { type: 'works', state: st })"><UiIcon name="library" :size="16" />{{ documentTypeText('works', st) }}</button>
+                </template>
+                <button v-else type="button" class="menu-item" :data-test="`bulk-${t}`" @click="close(); openType(selDocs, { type: t })"><UiIcon name="library" :size="16" />{{ TYPE_LABELS[t] }}</button>
+              </template>
+              <p class="menu-label menu-help">Works and World are read by the AI. Research and Notes are searchable and never sent to Review. You confirm before anything changes.</p>
             </template>
           </UiMenu>
           <UiButton v-if="archivedOnly" size="sm" icon="archive" @click="setArchived(false)">Unarchive</UiButton>
@@ -486,7 +486,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <UiButton size="sm" variant="ghost" @click="selected = new Set()">Clear</UiButton>
           <span v-if="working" class="spinner" aria-label="Saving" />
         </div>
-        <p v-if="status && !actionError" class="small status-line" role="status"><UiIcon name="check" :size="14" />{{ status }}</p>
+        <p v-if="status" class="small status-line" role="status"><UiIcon name="check" :size="14" />{{ status }}</p>
         <p v-if="actionError" class="field-error status-line" role="alert">{{ actionError }}</p>
 
         <UiEmptyState v-if="!allDocs.length" icon="upload" :title="editor ? 'Drop your lore here' : 'No sources yet'">
@@ -531,7 +531,9 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                   <div class="sub-line"><div class="runs">
                     <span class="mono faint sep">{{ d.name }}</span>
                     <UiBadge v-if="d.archived_at" tone="pencil">Archived</UiBadge>
-                    <UiBadge v-if="d.role === 'reference'" title="Reference: searchable and read by Research, never sent to Review" data-test="role-chip">Reference</UiBadge>
+                    <button v-if="editor" type="button" class="tag-btn type-btn" :title="`${documentTypeText(d.type, d.work_state)}. Change type`" :aria-label="`${documentTypeText(d.type, d.work_state)}. Change type of ${d.title}`" data-test="type-chip" @click="openType([d])"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ documentTypeText(d.type, d.work_state) }}</UiBadge></button>
+                    <span v-else data-test="type-chip"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ documentTypeText(d.type, d.work_state) }}</UiBadge></span>
+                    <button v-if="editor" type="button" class="row-entity small" data-test="row-create-entity" :aria-label="`Create entity from ${d.title}`" title="The AI lists the entities this document mentions and finds each one’s facts; they go to Review" @click="fromDoc?.open({ id: d.id, title: d.title })"><UiIcon name="entities" :size="14" />Create entity</button>
                     <TimelineChip v-if="branched && d.timeline_id !== 'main'" :id="d.timeline_id" />
                     <span v-if="d.origin === 'written'" class="small faint sep">latest saved here</span>
                     <span v-else-if="/\.docx$/i.test(d.name)" class="small faint sep">converted from Word</span>
@@ -565,14 +567,13 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                   <UiMenu :label="`Actions for ${d.title}`" class="row-menu">
                     <template #trigger><UiIcon name="more" :size="16" /></template>
                     <template #default="{ close }">
+                      <button type="button" class="menu-item" @click="close(); fromDoc?.open({ id: d.id, title: d.title })"><UiIcon name="entities" :size="16" />Create entity from this document</button>
                       <NuxtLink :to="`/documents/${d.id}`" class="menu-item"><UiIcon name="file" :size="16" />Open</NuxtLink>
                       <NuxtLink :to="`/documents/${d.id}/history`" class="menu-item"><UiIcon name="history" :size="16" />History{{ d.version > 1 ? ` (${d.version} versions)` : '' }}</NuxtLink>
                       <NuxtLink :to="`/write?doc=${d.id}`" class="menu-item"><UiIcon name="review" :size="16" />Edit text</NuxtLink>
-                      <button type="button" class="menu-item" @click="close(); fromDoc?.open({ id: d.id, title: d.title })"><UiIcon name="entities" :size="16" />Create entity from this document</button>
                       <button type="button" class="menu-item" @click="close(); startRename(d)"><UiIcon name="review" :size="16" />Rename</button>
                       <button type="button" class="menu-item" @click="close(); setArchived(!d.archived_at, [d.id])"><UiIcon name="archive" :size="16" />{{ d.archived_at ? 'Unarchive' : 'Archive' }}</button>
-                      <button v-if="d.role === 'reference'" type="button" class="menu-item" @click="close(); setRole('canon', [d.id])"><UiIcon name="canon" :size="16" />Set as canon source</button>
-                      <button v-else type="button" class="menu-item" @click="close(); setRole('reference', [d.id])"><UiIcon name="library" :size="16" />Set as reference</button>
+                      <button type="button" class="menu-item" data-test="change-type" @click="close(); openType([d])"><UiIcon name="library" :size="16" />Change type…</button>
                       <template v-if="branched">
                         <p class="menu-label">Timeline</p>
                         <button v-for="t in timelines" :key="t.id" type="button" class="menu-item" :class="{ indent: t.depth > 0 }" role="menuitemradio" :aria-checked="d.timeline_id === t.id" :title="t.name" @click="close(); setTimeline(t.id, [d.id])">
@@ -583,7 +584,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                       <button v-for="t in tags" :key="t.id" type="button" class="menu-item" :title="t.name" role="menuitemcheckbox" :aria-checked="d.tags.includes(t.id)" @click="organise(d.tags.includes(t.id) ? { remove_tags: [t.id] } : { add_tags: [t.id] }, `${d.tags.includes(t.id) ? 'Removed' : 'Added'} “${t.name}” ${d.tags.includes(t.id) ? 'from' : 'to'} “${d.title}”.`, [d.id])">
                         <UiIcon :name="d.tags.includes(t.id) ? 'checked' : 'square'" :size="16" /><span class="swatch" :class="t.color" />{{ t.name }}
                       </button>
-                      <p v-if="!tags.length" class="menu-label">No tags yet. Add one on the left.</p>
+                      <p v-if="!tags.length" class="menu-label">No tags yet. Create one under Tags.</p>
                     </template>
                   </UiMenu>
                 </td>
@@ -595,6 +596,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
       </section>
     </div>
     <EntityFromDocument v-if="editor" ref="fromDoc" />
+    <LibraryTypeDialog v-if="editor" ref="typeDlg" @changed="typeChanged" />
   </div>
 </template>
 
@@ -646,6 +648,14 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); }
 .search input { padding-left: 32px; }
 .toolbar select { width: auto; flex: 0 1 auto; }
+/* Wide screens: the wrapper adds no box, so the controls flow in the toolbar as before. */
+.filters { display: contents; }
+.filter-btn { display: none; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); color: var(--ink); font: 500 var(--text-base) var(--font-ui); cursor: pointer; }
+.filter-btn.on { background: var(--accent-soft); border-color: var(--action-edge); }
+.filter-n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--action); color: var(--action-ink); font-size: var(--text-xs); font-weight: 700; }
+.type-btn { border-radius: var(--r-pill); }
+.row-entity { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; white-space: nowrap; }
+.row-entity:hover { text-decoration: underline; text-underline-offset: 3px; }
 .check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-height: 36px; padding: 0 4px; font-weight: 500; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .check input { width: 16px; height: 16px; accent-color: var(--action-edge); }
 .only-sm, .only-compact { display: none !important; }
@@ -732,6 +742,12 @@ tbody tr.picked { background: var(--accent-soft); }
 @media (max-width: 720px) {
   .side { grid-template-columns: minmax(0, 1fr); }
   .toolbar { padding: var(--s-3); }
+  .search { flex: 1 1 0; min-width: 0; }
+  .filter-btn { display: inline-flex; }
+  .filters { display: none; }
+  .filters.open { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); flex: 1 1 100%; }
+  .type-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--s-1); }
+  .row-entity { min-height: 44px; padding: 0 var(--s-1); } /* phones too (c200): the path's first step, a 44px target on the row */
   .toolbar select { flex: 1 1 40%; }
   .sort-pick { flex: 1 1 100%; }
   .sort-pick select { flex: 1 1 auto; }

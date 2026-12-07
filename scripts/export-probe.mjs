@@ -21,7 +21,7 @@ const api = async (path, { method = 'GET', body, form } = {}) => {
 }
 assert.equal((await api('/api/auth/signup', { method: 'POST', body: { name: `Eve ${run}`, email: `eve-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await api('/api/studios', { method: 'POST', body: { name: `Press ${run}` } })).data
-await api('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })
+await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })
 assert.equal((await api('/api/demo/load', { method: 'POST' })).status, 200)
 
 // A document with a forbidden control char, a lone surrogate and an XML-special title.

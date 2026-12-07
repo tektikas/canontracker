@@ -7,5 +7,6 @@ export const DOCUMENT_ROLES = ['canon', 'reference'] as const
 export type DocumentRole = typeof DOCUMENT_ROLES[number]
 export const ROLE_LABELS: Record<DocumentRole, string> = { canon: 'Canon source', reference: 'Reference' }
 export const isDocumentRole = (v: unknown): v is DocumentRole => DOCUMENT_ROLES.includes(v as DocumentRole)
-/** The rationale a role switch writes on the pending candidates it closes ("Source set to reference by Ada on 2026-12-05"). */
-export const roleClosedRationale = (name: string, at: string) => `Source set to reference by ${name} on ${at.slice(0, 10)}`
+/** The rationale a type change writes on the pending candidates it closes, naming the type the document became
+ * ("Source set to Notes by Ada on 2026-12-05"). Rows closed before c190f keep the older "set to reference" wording. */
+export const roleClosedRationale = (name: string, at: string, type: 'research' | 'notes') => `Source set to ${type === 'research' ? 'Research' : 'Notes'} by ${name} on ${at.slice(0, 10)}`

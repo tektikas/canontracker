@@ -30,7 +30,7 @@ async function account(n) {
 const ada = await account('adaP')
 const bob = await account('bobP')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Probe Studio' } })).data
-await ada('/api/projects', { method: 'POST', body: { name: 'P', studio_id: studio.id } })
+await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'P', studio_id: studio.id } })
 
 check('signed-out cannot change profile', (await client()('/api/account/profile', { method: 'PATCH', body: { name: 'x', email: 'x@y.zz' } })).status, 401)
 check('signed-out cannot change password', (await client()('/api/account/password', { method: 'POST', body: { current: 'a', next: 'bbbbbbbb' } })).status, 401)

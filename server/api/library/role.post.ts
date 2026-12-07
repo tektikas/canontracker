@@ -1,7 +1,8 @@
-// Sets documents' role: canon source or reference (server/utils/document-role.ts), every version of each. Human-only (editor+
-// in the web app; requireHuman refuses an in-process MCP call, and MCP refuses ct_library set_role before any tool runs):
-// switching to reference closes pending candidates, and no agent may reject a candidate.
-// { document_ids, role, preview: true } answers what the switch would do (counts for the confirm step) and changes nothing.
+// c168's role switch, kept as an alias of POST /api/library/type (card c180): canon = Works when the document's kind is the story's
+// own text (scene, recording, a manuscript chapter) else World; reference = Notes; a document whose role already matches keeps its
+// type. Same rules as the type route (server/utils/document-role.ts): human-only (editor+ in the web app; requireHuman refuses an
+// in-process MCP call, and MCP refuses any type or role change before any tool runs), audited document.type_set (via: 'role') and
+// document.role_set. { document_ids, role, preview: true } answers what the switch would do and changes nothing.
 export default defineEventHandler(async (event) => {
   requireHuman(event)
   requireRole('editor')

@@ -103,7 +103,7 @@ rmSync(tmp, { recursive: true, force: true })
 
 const a = await account('Ada', true)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Voice Studio' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Ashbell', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell', studio_id: studio.id } })
 check('Ashbell Pass loads', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const docs = (await a('/api/documents')).data
 const script = docs.find(d => d.name === 'dlg-town-crier.md')
@@ -210,7 +210,7 @@ check('empty upload: 400', (await a('/api/recordings', { method: 'POST', form: n
 // 7. Isolation and roles.
 const b = await account('Bea')
 const sb = (await b('/api/studios', { method: 'POST', body: { name: 'Other Voice Studio' } })).data
-await b('/api/projects', { method: 'POST', body: { name: 'Other', studio_id: sb.id } })
+await b('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other', studio_id: sb.id } })
 check('other studio: audio 404', (await b(`/api/documents/${doc.id}/audio`)).status, 404)
 check('other studio: script diff 404', (await b(`/api/documents/${doc.id}/script`)).status, 404)
 check('other studio: transcribe again 404', (await b(`/api/documents/${doc.id}/transcribe`, { method: 'POST' })).status, 404)
@@ -235,7 +235,7 @@ check('nothing stored by dictation', (await a('/api/documents')).data.length, be
 // 8. Hourly audio limits (seconds of audio; a failed transcription counts too). A fresh project so the counts start at 0.
 const lim = await account('Lim')
 const ls = (await lim('/api/studios', { method: 'POST', body: { name: 'Limit Studio' } })).data
-await lim('/api/projects', { method: 'POST', body: { name: 'Limits', studio_id: ls.id } })
+await lim('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Limits', studio_id: ls.id } })
 const clip = (c, seconds) => {
   const f = new FormData()
   f.append('audio', new Blob([silenceWav(seconds)]), 'clip.wav')
@@ -273,7 +273,7 @@ check('the other project is not affected', (await a('/api/voice/transcribe', { m
 for (const status of ['pending', 'rejected']) {
   const d = await account(`Dup${status}`)
   const ds = (await d('/api/studios', { method: 'POST', body: { name: `Dup ${status}` } })).data
-  await d('/api/projects', { method: 'POST', body: { name: 'Ashbell dup', studio_id: ds.id } })
+  await d('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell dup', studio_id: ds.id } })
   await d('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })
   const dScript = (await d('/api/documents')).data.find(x => x.name === 'dlg-town-crier.md')
   const sp = (await d(`/api/documents/${dScript.id}`)).data.passages.find(p => p.text.length > 60)

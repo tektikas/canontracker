@@ -105,7 +105,7 @@ const calendarRuns = async () => {
 const health = await (await fetch(`${base}/api/health`)).json()
 ok(await api('/api/auth/signup', { method: 'POST', body: { name: 'Cal Ender', email: `cal-${run}@calendar-suggest-probe.test`, password: 'correct horse battery staple' } }), 'signup')
 const studio = ok(await api('/api/studios', { method: 'POST', body: { name: 'Calendar Studio' } }), 'studio')
-const newProject = async name => ok(await api('/api/projects', { method: 'POST', body: { name: `${name} (probe)`, studio_id: studio.id, medium: 'prose' } }), name)
+const newProject = async name => ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: `${name} (probe)`, studio_id: studio.id, medium: 'prose' } }), name)
 
 const REAL = `# Launch
 
@@ -377,7 +377,7 @@ try {
   const payerEmail = `wallet-${run}@calendar-suggest-probe.test`
   ok(await payer('/api/auth/signup', { method: 'POST', body: { name: 'Wallet Writer', email: payerEmail, password: PASSWORD } }), 'wallet owner signup')
   const payerStudio = ok(await payer('/api/studios', { method: 'POST', body: { name: 'Wallet studio' } }), 'wallet studio')
-  const payerProject = ok(await payer('/api/projects', { method: 'POST', body: { name: 'Wallet (probe)', studio_id: payerStudio.id, medium: 'prose' } }), 'wallet project')
+  const payerProject = ok(await payer('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Wallet (probe)', studio_id: payerStudio.id, medium: 'prose' } }), 'wallet project')
   const payerState = async () => {
     for (let i = 0; i < 100; i++) {
       const s = ok(await payer(`/api/projects/${payerProject.id}`), 'project').project

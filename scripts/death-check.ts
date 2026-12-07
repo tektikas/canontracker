@@ -52,6 +52,23 @@ assert.deepEqual(rules(dies, fact('Y', 'greets', 'X', 'D5')), [], 'only the dead
 assert.deepEqual(rules(dies, fact('X', 'buried_at', 'Kettlehold', 'D5')), [], 'a burial is not an act')
 assert.deepEqual(rules(fact('Isolde', 'killed', 'X', 'D3'), fact('x ', 'greets', 'Y', 'D5')), ['ACTS_AFTER_DEATH'], 'killed by someone else; names compared as analysis compares them')
 assert.deepEqual(rules(fact('Teodric', 'status_is', null, 'D700', 'dead'), fact('Teodric', 'status_is', null, 'D2000', 'alive')), ['ACTS_AFTER_DEATH'], 'dead, then alive')
+// A claim (c184: kind 'claim', facts.speaker) is someone SAYING something: never its subject acting, never a death; its speaker
+// speaks at its time. "On Day 1, Ines died. On Day 2, Tobin said Ines had taught him the trade." is no conflict.
+const claim = (about: string, speaker: string | null, from: string, predicate = 'says') => ({ ...(fact(about, predicate, null, from) as object), kind: 'claim', speaker, statement: `${about} had taught him the trade.` }) as never
+const inesDies = fact('Ines', 'dies', null, 'D1')
+assert.deepEqual(rules(inesDies, claim('Ines', 'Tobin', 'D2')), [], 'Tobin says (D2) Ines taught him: Ines does not act after her death')
+assert.deepEqual(rules(claim('Ines', 'Tobin', 'D2'), inesDies), [], 'either order')
+assert.deepEqual(rules(inesDies, claim('Ines', null, 'D2', 'taught')), ['ACTS_AFTER_DEATH'], 'a claim without a speaker (Add fact\'s default kind, older extraction) still reads as its subject acting')
+assert.deepEqual(rules(fact('Tobin', 'dies', null, 'D1'), claim('Ines', 'Tobin', 'D2')), ['ACTS_AFTER_DEATH'], 'the speaker speaks at the claim\'s time: Tobin dead on D1 cannot say it on D2')
+assert.deepEqual(rules(claim('Ines', 'Tobin', 'D1', 'dies'), fact('Ines', 'greets', 'Tobin', 'D2')), [], 'a claimed death is no death')
+assert.equal(actsAlive({ kind: 'claim', speaker: 'Tobin', subject: 'Ines', predicate: 'taught', object: null }), false, 'a spoken claim never has its subject acting')
+assert.equal(diesIn({ kind: 'claim', speaker: 'Tobin', subject: 'Ines', predicate: 'dies', object: null }), null, 'a spoken claim never says someone dies')
+// Presence: a claim of where someone is places nobody (no overlap with the subject's own location).
+const at = (subject: string, place: string, from: string, kind = 'event', speaker: string | null = null) => ({ ...(fact(subject, 'located_at', place, from) as object), kind, speaker }) as never
+assert.deepEqual(rules(at('Ines', 'Harbor', 'D2 08:00'), at('Ines', 'Bell Tower', 'D2 08:00')), ['EXACT_TIME_LOCATION_OVERLAP'], 'two places at once')
+assert.deepEqual(rules(at('Ines', 'Harbor', 'D2 08:00'), at('Ines', 'Bell Tower', 'D2 08:00', 'claim', 'Tobin')), [], 'a spoken claim of a place is no presence')
+assert.deepEqual(rules(at('Moth', 'Ember Well', 'D2 21:00', 'claim'), at('Moth', 'Bell Gate', 'D2 21:00', 'claim')), ['EXACT_TIME_LOCATION_OVERLAP'], 'claims without a speaker still place their subject (the voice take)')
+
 const hit = ruleHits(dies, fact('X', 'greets', 'Y', 'D5'), [])[0]!
 assert.equal(hit.rationale, 'X dies at D3 ("X dies"), but acts at D5: "X greets Y".')
 assert.equal((hit.a as { predicate: string }).predicate, 'dies', 'the death is the left fact')

@@ -97,7 +97,7 @@ async function live(base) {
   }
   const a = await account('Ada')
   const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Tidewright' } })).data
-  await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })
+  await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })
   check('A loads the demo', (await a('/api/demo/load', { method: 'POST' })).status, 200)
   const leya = (await a('/api/entities', { method: 'POST', body: { name: `Leya ${run}`, kind: 'character' } })).data
   const dup = (await a('/api/entities', { method: 'POST', body: { name: `Leya Dup ${run}`, kind: 'character' } })).data
@@ -318,7 +318,7 @@ async function live(base) {
   // Another studio: 404 on everything of A's; a viewer: may look, may not upload.
   const b = await account('Bo')
   const sb = (await b('/api/studios', { method: 'POST', body: { name: 'Other Studio' } })).data
-  await b('/api/projects', { method: 'POST', body: { name: 'Other Game', studio_id: sb.id } })
+  await b('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other Game', studio_id: sb.id } })
   check('B gets 404 on A’s uploaded image', (await b(`/api/images/${pngRow.id}`)).status, 404)
   check('B gets 404 uploading to A’s entity', (await b('/api/images/upload', { method: 'POST', form: files(L, [['x.png', png(2, 2), 'image/png']]) })).status, 404)
   check('B gets 404 captioning A’s image', (await b(`/api/images/${pngRow.id}`, { method: 'PATCH', body: { caption: 'x' } })).status, 404)

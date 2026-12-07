@@ -353,7 +353,7 @@ export default [
         steps: [
           'Open the project’s page and find **Re-run review**. Only studio owners see it.',
           'Read the numbers: sources, about how many words, candidates waiting and canon facts.',
-          'Click **Re-run review…** and read the dialog: waiting candidates are closed first, canon is not changed, and the AI then reads the latest version of every canon source (reference documents are skipped; see [Library](/help/library)). This is an AI run on your plan.',
+          'Click **Re-run review…** and read the dialog: waiting candidates are closed first, canon is not changed, and the AI then reads the latest version of every Works and World document (Research and Notes are skipped; see [Library](/help/library)). This is an AI run on your plan.',
           'Confirm with **Re-run review**. Reading goes on in the background and you can leave the page; the bar shows how many sources are read.',
           'When it finishes, click **Go to Review**. If it stopped (for example your AI balance ran out) or a restart cut it off, the page says how far it got and offers **Resume**; open candidates are not closed a second time.',
         ],
@@ -609,7 +609,7 @@ export default [
       {
         title: 'Override a price',
         steps: [
-          'Open the **Prices** tab. Each field shows the connection’s price under it.',
+          'Open the **Prices** tab. Each field shows the connection’s price under it. An aiproxy combo is priced like the model behind it; the connection lists that model\'s price.',
           'Type the price you want to use instead in one or more fields and click **Save override**. Fields you leave blank keep the connection’s price.',
           'Click **Clear override** to go back to the connection’s prices.',
         ],

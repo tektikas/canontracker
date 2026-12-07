@@ -51,11 +51,13 @@ const dir = await mkdtemp(resolve(tmpdir(), 'ct-baseline-score-'))
 try {
   const bad = structuredClone(key)
   for (const d of bad.documents) d.filename = new URL(d.filename, new URL('docs/baseline/ashbell.draft.json', root)).pathname
+  for (const pair of bad.held_back) for (const field of ['before', 'after']) pair[field] = new URL(pair[field], new URL('docs/baseline/ashbell.draft.json', root)).pathname
   bad.documents[0].instructions = ['Create only Ves.']
   const path = resolve(dir, 'key.json')
   await writeFile(path, JSON.stringify(bad))
   const result = spawnSync(process.execPath, [new URL('scripts/baseline.mjs', root).pathname, 'http://localhost:4386', path, '--db', resolve(dir, 'nonexistent.db')], { encoding: 'utf8' })
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /supports only empty instructions/)
-  console.log('baseline-score-check: schema, grounded matches, fuzzy guards, visible unjudged, negative priority, unique recall, run comparison, and instruction refusal passed (0 failures).')
+  assert.match(result.stderr, /nonexistent\.db/)
+  assert.doesNotMatch(result.stderr, /supports only empty instructions|cannot run a filled instruction/)
+  console.log('baseline-score-check: schema, grounded matches, fuzzy guards, visible unjudged, negative priority, unique recall, run comparison, and filled-instruction validation passed (0 failures).')
 } finally { await rm(dir, { recursive: true, force: true }) }

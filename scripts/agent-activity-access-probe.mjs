@@ -66,7 +66,7 @@ const CLEAN = { href: false, nav: false, how: false }
 // ---------- The owner's project, an editor and a viewer ----------
 const owner = await account('Olga')
 const studio = ok(await owner('/api/studios', { method: 'POST', body: { name: 'Agent Activity Access Studio' } }), 'studio')
-const project = ok(await owner('/api/projects', { method: 'POST', body: { name: 'Agent Activity Access', studio_id: studio.id } }), 'project')
+const project = ok(await owner('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Agent Activity Access', studio_id: studio.id } }), 'project')
 ok(await owner('/api/demo/load', { method: 'POST', body: { set: 'lantern-row' } }), 'load lantern-row')
 // An answer in Ask carries a "How was this made?" link (trace_id) for a site admin: the page must not hold it for anyone else.
 const asked = ok(await owner('/api/conversations', { method: 'POST', body: { text: 'Where is Ines at 20:30 on Day 1?' } }), 'ask')

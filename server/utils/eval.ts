@@ -111,9 +111,14 @@ export async function runEval() {
   const cited = canon.filter(f => f.evidence.some(e => e.verified))
   results.push(ratio('citations', 'Canon facts with a verified citation', '100%', cited.length, canon.length, (n, d) => n === d))
 
+  // A gold line is a line of the sample's own text (its first version). A citation a later version re-pinned keeps its row on that
+  // version (evidence_history, c181), so the line is checked on the fact's earliest version of the file, never against the line
+  // numbers of a revision the gold set was not written for.
   const located = gold.passages.filter((g) => {
     const f = byStatement(g.statement)
-    return f?.evidence.some(e => e.document_filename === g.file && e.start_line != null && e.start_line <= g.line && g.line <= e.end_line!)
+    const rows = f ? [...f.evidence, ...f.evidence_history].filter(e => e.document_filename === g.file && e.start_line != null) : []
+    const first = Math.min(...rows.map(e => e.document_version))
+    return rows.some(e => e.document_version === first && e.start_line! <= g.line && g.line <= e.end_line!)
   })
   results.push(ratio('passages', 'Claims linked to the correct passage', '≥ 95%', located.length, gold.passages.length, (n, d) => n / d >= 0.95))
 

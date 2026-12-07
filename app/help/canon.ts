@@ -10,10 +10,10 @@ export default [
     shot: { name: 'review', alt: 'The Review queue in The Ashbell Pass sample: a blocked candidate whose quote is not in the source, the source passage under it, and the queue beside it.' },
     see: [
       { label: 'Progress', text: 'How many candidates have a decision and how many are left.' },
-      { label: 'Candidate', text: 'The proposed fact: its statement, who or what it names, its story time, the quote it rests on and where that quote comes from. A badge shows the AI’s confidence, or **Agent proposal** when an agent sent it over MCP. A candidate sent from a document’s **Create entity** says so, with a link to that document.' },
+      { label: 'Candidate', text: 'The proposed fact: its statement, who or what it names, its story time, the quote it rests on and where that quote comes from. Every candidate says **Waiting for review** until someone decides. Its kind is in plain words (“Who they are”, “Statement”, “Claim”), and the fact reads as a sentence (“Thomas says: …”, “Thomas’s age at Day 3: 27”); so does the AI note’s suggestion. A badge shows the AI’s confidence, or **Agent proposal** when an agent sent it over MCP. A candidate a document’s **Create entity** made says which entity it was made for and from which document (“Made by Create entity for Thomas from Ember Notes”), with a link to that run’s candidates. Its source shows the document’s type and state (“World”, “Works · draft”), and the line above **Accept** (“Accept = the text says this”) names it again on a wider screen: how binding the fact is comes from there. **Ask for an AI note** sits at the top of a candidate that has no note yet.' },
       { label: 'AI note', text: 'A second AI reading of the candidate against its passage: **No issue found**, **Says reject** or **Says needs edit**, with one line on why. It is advice, not a check: “No issue found” doesn’t mean the fact is right, so read the quote yourself.' },
-      { label: 'Source', text: 'The passage the quote comes from with a few around it, the quoted words marked. A long passage is cut around the quoted words. **Show more context** reads a little further on both sides, each time a few paragraphs more; **Show less** (in the source’s header, which stays in view) folds it back, and **Open document** opens the whole text in the reader.' },
-      { label: 'Queue', text: 'Every candidate still waiting, with a count (“3 of 14 waiting” when filters narrow it) and **Clear filters**. **Filters** unfolds the choices: **Document**, **Folder**, in a project with branches **Timeline**, and **AI note** (what the AI note says, or none yet); it opens by itself while a filter is on. **Show AI flags first** sorts the list. **Ask for AI notes** reads the verified candidates that have no current note. Only notes that flag something show a badge in the list. Candidates one **Create entity** sent sit together under the page name they are about. Editors get **Bulk accept…**; viewers see “View only”.' },
+      { label: 'Source', text: 'The passage the quote comes from with a few around it, the quoted words marked (only the quote, not the whole paragraph). A long passage is cut around the quoted words. **Show more context** reads a little further on both sides, each time a few paragraphs more; **Show less** (in the source’s header, which stays in view) folds it back, and **Open document** opens the whole text in the reader.' },
+      { label: 'Queue', text: 'Every candidate still waiting, with a count (“3 of 14 waiting” when filters narrow it) and **Clear filters**. **Filters** unfolds the choices: **Document**, **Folder**, in a project with branches **Timeline**, and **AI note** (what the AI note says, or none yet); it opens by itself while a filter is on. **Show AI flags first** sorts the list. **Ask for AI notes** reads the verified candidates that have no current note. Only notes that flag something show a badge in the list. Candidates one **Create entity** run sent sit together under a line saying where they came from (“Made by Create entity for Thomas · Ember Notes”); that is the run, not every candidate about Thomas, which his page counts. Create entity’s **Review these** opens the queue with only that run’s candidates, shown as a chip above the queue (Only the candidates from Create entity for Thomas on “Ember Notes”); the chip’s × shows everything again. Editors get **Bulk accept…**; viewers see “View only”.' },
       { label: 'Language notice', text: 'A notice when some candidates aren’t in the project’s language, with **Show them**; editors also get **Re-phrase in** and a link to **Language settings**. See [Projects](/help/projects).' },
       { label: 'Rejected', text: 'Rejected candidates, each with who rejected it and why. Candidates a new version of their source rejected for you say **Rejected automatically**, and those a review re-run closed give that as the reason. Editors get **Reopen** on each. They are kept for the audit trail and never become canon.' },
     ],
@@ -23,7 +23,7 @@ export default [
         steps: [
           'Read the statement and compare the quote with the marked passage in the source.',
           'Check the **AI note** if there is one; it is advice, the decision is yours.',
-          'Select **Accept** (or press `A`) to add the fact to canon with your name on it.',
+          'Select **Accept** (or press `A`) when the quote really says this. Accept = the text says this: it records that the source states the fact, with your name on it. How binding the fact is comes from its source document, not from the click.',
           'The next candidate opens; use `J` and `K` to move through the queue.',
         ],
       },
@@ -91,7 +91,7 @@ export default [
           'Waiting candidates are sorted out for you when a new version of their source is saved. If the quote is still in the new version, the candidate moves to it and stays in the queue; edits around the quote don’t matter.',
           'If the passage was edited so the quote is gone, the candidate is rejected with the reason “Changed in the newer version”; if the passage is gone, “Not in the newer version”. Both name the version and link to it under **Rejected**.',
           'A candidate that is also backed by a verified quote in another document stays in the queue.',
-          'This is never an accept: nothing becomes canon, and canon facts are not moved. A person re-checks those; see [Versions and re-check](/help/versions-and-recheck).',
+          'This is never an accept: nothing becomes canon. Canon facts whose quote is still there also cite the new version, and those whose quote is gone are flagged for a person to re-check; see [Versions and re-check](/help/versions-and-recheck).',
           'If you disagree, select **Reopen**. If the new version states the same fact in words it really holds, the AI proposes it again as a fresh candidate.',
         ],
       },
@@ -162,8 +162,8 @@ export default [
       {
         title: 'Re-check facts after a source changed',
         steps: [
-          'Select **Needs re-check** to list the facts whose quote a newer version no longer has in one place.',
-          'If some quotes read the same in the newer version, confirm them all with the button at the top.',
+          'Select **Needs re-check** to list the facts whose quote a newer version no longer has in one place. Facts whose quote is still there were moved to the newer version when it was saved.',
+          'If any facts still show **Source updated**, confirm them all with the button at the top.',
           'For each outdated citation, select **See what changed** to compare the versions.',
           'Select **Keep as is** to keep citing the older version, or **Propose change…** to rewrite the fact.',
         ],
@@ -204,7 +204,7 @@ export default [
       { label: 'Search', text: 'Finds pages by name, alias or summary.' },
       { label: 'Type filters', text: 'One button per entity type with its count; **All** shows every page.' },
       { label: 'Sort', text: 'By name or by **Most canon facts**.' },
-      { label: 'Cards', text: 'Grouped by type: portrait, name, summary (or the first canon fact), the number of canon facts and any other names.' },
+      { label: 'Cards', text: 'Grouped by type: portrait, name, summary (or the first canon fact), how many canon facts it has and how many candidates about it wait for review (“2 canon · 4 waiting”, the same numbers as on its page) and any other names.' },
     ],
     tasks: [
       {
@@ -238,7 +238,7 @@ export default [
         points: [
           'Every name in accepted canon gets a page, marked **From canon**. Its type is a guess; change it on the page if it is wrong.',
           'Pages you add by hand cover anything canon doesn’t name yet.',
-          'A document’s **Create entity** has the AI propose one page and its facts from that document (see [Reader](/help/reader)). The facts go to Review as candidates; the page is filed, with the type and aliases you kept, when someone accepts the first of them. If the name is already a page, the facts can go to that page instead.',
+          'A document’s **Create entity** has the AI list the entities that document mentions and find each one’s facts (see [Reader](/help/reader)). The facts go to Review as candidates; a new entity’s page is made with them, marked as generated. A name that already has a page adds its facts to that page.',
           'Summaries, aliases, fields, notes and portraits are editorial. They never become canon and are never used for conflicts or impact.',
         ],
       },
@@ -254,15 +254,16 @@ export default [
     slug: 'entity-page',
     group: 'canon',
     title: 'Entity page',
-    summary: 'Everything about one character, place or thing: what canon says, its timeline, relationships, appearances, images and team notes.',
+    summary: 'Everything about one character, place or thing: its facts in plain words with their sources, its timeline, relationships, appearances, images and team notes.',
     where: 'Sidebar → **Entities** → select a page, or select a highlighted name anywhere in the app',
-    shot: { name: 'entity', alt: 'The entity page for Saltgate in The Ashbell Pass sample: merged from Salt Gate, with the Story tab showing its summary, what canon says and the game details panel.' },
+    shot: { name: 'entity', alt: 'The entity page for Saltgate in The Ashbell Pass sample: merged from Salt Gate, with the Story tab showing its summary, its facts grouped with their sources and the game details panel.' },
     see: [
-      { label: 'Header', text: 'Portrait, type, name, other names, the names it was merged from, how many canon facts name it and who edited it last. **Edit**, **Merge…** and **Delete** sit on the right.' },
-      { label: 'Story', text: '**Summary**, **What canon says** (accepted facts that name it, grouped, each with its passage) and a details panel with fields for your project’s medium.' },
-      { label: 'Timeline', text: 'Canon facts that name it, by story time, or in **Reading order** (the first chapter that tells each one) when they have no story time.' },
+      { label: 'Header', text: 'Portrait, type, name, other names, the names it was merged from, how many canon facts name it (the same number the Entities list shows), how many candidates about it wait for review (select it to jump to them) and who edited it last. **Edit**, **Merge…** and **Delete** sit on the right.' },
+      { label: 'Story', text: '**Summary**, **Facts** and a details panel with fields for your project’s medium. **Facts** lists every accepted fact about it in plain words, each marked **Accepted**, grouped: **Who they are** (its own name, age, role, status and other details, and traits), **Family and links** (relatives, a spouse, an employer, the groups and people it is tied to), **What happens** (in story order when timed, else reading order), **What they have said** and **What others say about them**. A place or thing reads **What it is**, **Links**, **What it has said** and **What others say about it**. A group’s count is the facts under it. Each fact shows its source, the line it came from and the source’s type and state from the Library (for example “Works · finished”, “World”, “Notes” or “Research (not canon)”); the quote shows too when its words differ from the fact. In a project that isn’t in English, a detail reads as its own sentence in the project’s language, and a claim as its speaker’s name and words (“Thomas: …”). With no summary yet, one line offers **Write a summary**; with no portrait yet, **Upload** and **Generate** sit in a card after the facts.' },
+      { label: 'Waiting for review', text: 'Candidates about it that nobody has decided yet sit in one block after the accepted facts, **Waiting for your review**, grouped the same way and each marked **Waiting for review**. They never count as canon, and their quote reads **Quote found in the text**, not **Verbatim match**: it was found, nobody accepted it yet. **Review these** with their count (“Review these 4”) opens exactly those in Review. The Entities list card, the page header and this block give the same number.' },
+      { label: 'Timeline', text: 'One list: canon facts with a story time **By story time**, then the rest **In reading order**, under the document that first tells each one. Each fact reads in plain words with its source.' },
       { label: 'Relationships', text: 'Every canon link to another character, place or item. Open one to see the facts behind it.' },
-      { label: 'Appearances', text: 'Passages in the latest version of your sources that mention it or its other names; **Cited in canon** marks the ones canon cites.' },
+      { label: 'Appearances', text: 'Passages in the latest version of your sources that mention it or its other names, each document with its kind (“Chapter” in a prose project, as in the Library) and its type and state; **Cited in canon** marks the ones canon cites.' },
       { label: 'Images', text: 'Concept art, references and generated images. Any of them can become the portrait.' },
       { label: 'Notes', text: '**Notes on the text** (notes pinned to passages that mention it) and **Page notes** (free working notes).' },
     ],
@@ -283,12 +284,13 @@ export default [
           'Pick the page to keep under **Keep this page**.',
           'Read **What happens**: which facts will name the kept page, which conflicts close and which change proposals need a fresh analysis.',
           'Select the merge button to confirm; the audit log keeps a full copy of the old page.',
+          'To undo it, open **Merge history** on the kept page and select **Unmerge**. The original pages, aliases and fact links return, and conflicts the merge closed reopen. A later decision, edit, fact using an inherited name or dependent merge may block an exact restore; the message says what changed. If the original type was removed, the page takes its replacement type or the project’s fallback, and the confirmation says which.',
         ],
       },
       {
         title: 'Set a portrait',
         steps: [
-          'Select **Upload** under the portrait, or drop an image on it.',
+          'Select **Upload** under the portrait (with no portrait yet, in the **Portrait** card after the facts), or drop an image on the picture.',
           'Or select **Generate**, check the **Prompt** drafted from canon, pick a **Style preset** and the number of images, then generate.',
           'On the **Images** tab, set any image as the portrait, add a caption, download it or delete it.',
         ],
@@ -296,7 +298,7 @@ export default [
       {
         title: 'Write a summary and notes',
         steps: [
-          'On the **Story** tab, select **Write** or **Edit** in **Summary**.',
+          'On the **Story** tab, select **Write a summary**, or **Edit** in **Summary**.',
           'On the **Notes** tab, select **Write notes** under **Page notes**.',
           'Select **Save** or **Save notes**; neither becomes canon.',
         ],
@@ -306,7 +308,8 @@ export default [
       {
         title: 'Canon and editorial text',
         points: [
-          'Only **What canon says**, the timeline, relationships and appearances come from canon and your sources.',
+          'Only **Facts**, the timeline, relationships and appearances come from canon and your sources.',
+          'Accepting a fact means the text says it. How binding it is comes from its source’s type and state (a published or finished Work over a draft, a draft over World and Notes), shown on every fact, never from the click.',
           'Summary, aliases, fields, notes and images are your team’s words. They never become canon and are never used for conflicts or impact.',
           'A merge is a decision that two names are one: canon facts and later candidates under the old name move to the kept page. See [Merges](/help/merges).',
           'A page that canon still names can’t be deleted, because it would come straight back; merge it instead.',

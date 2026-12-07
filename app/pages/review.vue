@@ -13,11 +13,35 @@ const folderFilter = computed(() => qs('folder'))
 const timelineFilter = computed(() => qs('timeline'))
 // ?language=other: only the candidates the language banner counts (server/utils/language.ts notInLanguage, the list Re-phrase sends).
 const languageFilter = computed(() => qs('language') === 'other')
-const filtered = computed(() => !!docFilter.value || !!folderFilter.value || !!timelineFilter.value || languageFilter.value)
+// ?entity=<entity id>: the candidates on that page (naming it by any of its names, or linked to it: the rule its "Review these N"
+// counts by, c200); ?entity_run=<run id>: the
+// candidates one Create entity run made (its result's "Review these"). Both are shown as a chip above the queue, clearable.
+const entityFilter = computed(() => qs('entity'))
+const runFilter = computed(() => qs('entity_run'))
+const filtered = computed(() => !!docFilter.value || !!folderFilter.value || !!timelineFilter.value || languageFilter.value || !!entityFilter.value || !!runFilter.value)
 const { data: language } = useFetch('/api/language', { key: 'review-language', lazy: true })
+// The run behind ?entity_run=, for its chip. Started here, before the queue is awaited, and awaited with it below: lazily loaded,
+// the chip read "one Create entity run" until the answer came, which a slow server showed and the gate's probe read (c192f gate).
+const runRequest = useAsyncData('review-entity-run', () => (runFilter.value ? $fetch(`/api/entity-runs/${runFilter.value}`).catch(() => null) : Promise.resolve(null)), { watch: [runFilter] })
 await useTimelines()
 const { branched, timelines, name: timelineName } = useTimelineNames()
-const { data: pending, refresh } = await useFetch('/api/facts', { query: computed(() => ({ status: 'pending', doc: docFilter.value, folder: folderFilter.value, timeline: timelineFilter.value, language: languageFilter.value ? 'other' : undefined })) })
+const { data: pending, refresh } = await useFetch('/api/facts', { query: computed(() => ({ status: 'pending', doc: docFilter.value, folder: folderFilter.value, timeline: timelineFilter.value, language: languageFilter.value ? 'other' : undefined, entity: entityFilter.value, entity_run: runFilter.value })) })
+// What the two Create entity filters are, in words: the page's name, and the run's document and instruction.
+const { data: entityList } = useNuxtData<EntityListItem[]>('entities')
+// A direct link (/review?entity=…) may arrive before anything loaded the list: then the page's name is read here (c192r).
+const listedName = (id: string | undefined) => (entityList.value ?? []).find(e => e.id === id)?.name
+const { data: fetchedEntityName } = await useAsyncData('review-entity-name', () => (entityFilter.value && !listedName(entityFilter.value)
+  ? $fetch('/api/entities').then(l => l.find(e => e.id === entityFilter.value)?.name ?? null).catch(() => null)
+  : Promise.resolve(null)), { watch: [entityFilter] })
+const entityFilterName = computed(() => listedName(entityFilter.value) ?? fetchedEntityName.value ?? 'this entity')
+const { data: filterRun } = await runRequest
+const runFilterText = computed(() => {
+  const r = filterRun.value
+  if (!r) return 'one Create entity run'
+  const who = r.results.map(x => x.entity?.name ?? x.name)
+  return `Create entity${who.length ? ` for ${who.join(', ')}` : ''} on “${r.document.title ?? 'a document'}”${r.instruction ? ` (“${r.instruction}”)` : ''}`
+})
+const clearFilter = (k: 'entity' | 'entity_run') => navigateTo({ query: { ...route.query, [k]: undefined, fact: undefined } }, { replace: true })
 // What the filters offer: documents and folders with candidates waiting (pending_facts is per document, every version).
 const { data: libDocs } = useFetch('/api/documents', { key: 'review-docs', lazy: true, default: () => [] })
 const { data: library } = useFetch('/api/library', { key: 'review-library', lazy: true })
@@ -33,7 +57,8 @@ const languageText = computed(() => `aren’t in ${language.value?.name ?? 'the 
 const scopeText = computed(() => {
   const place = [docFilter.value && `“${docOptions.value.find(d => d.id === docFilter.value)?.title ?? 'this document'}”`,
     folderFilter.value && (folderOptions.value.find(f => f.id === folderFilter.value)?.path ?? 'this folder')].filter(Boolean).join(' in ')
-  return [place || 'all documents', timelineFilter.value && `seen from ${timelineName(timelineFilter.value)}`, languageFilter.value && `only candidates that ${languageText.value}`].filter(Boolean).join(', ')
+  return [place || 'all documents', timelineFilter.value && `seen from ${timelineName(timelineFilter.value)}`, languageFilter.value && `only candidates that ${languageText.value}`,
+    entityFilter.value && `only ${entityFilterName.value}’s candidates`, runFilter.value && `only the candidates from ${runFilterText.value}`].filter(Boolean).join(', ')
 })
 // A pending candidate's timeline: its document's, or one set on the candidate (editors; canon is moved on Canon).
 const moveError = ref('')
@@ -104,11 +129,11 @@ const decidedNow = computed(() => Object.values(decided))
 // rest from the list, so the project's total comes from the stats; the AI critic filter only narrows the list already loaded.
 const waitingTotal = computed(() => (filtered.value && stats.value ? Math.max(stats.value.pending, all.value.length) : all.value.length))
 const elsewhere = computed(() => Math.max(0, waitingTotal.value - all.value.length))
-const filterCount = computed(() => [docFilter.value, folderFilter.value, timelineFilter.value, languageFilter.value].filter(Boolean).length + (criticFilter.value === 'all' ? 0 : 1))
+const filterCount = computed(() => [docFilter.value, folderFilter.value, timelineFilter.value, languageFilter.value, entityFilter.value, runFilter.value].filter(Boolean).length + (criticFilter.value === 'all' ? 0 : 1))
 const queueCount = computed(() => (queue.value.length === waitingTotal.value ? `${waitingTotal.value} waiting` : `${queue.value.length} of ${waitingTotal.value} waiting`))
 function clearFilters() {
   criticFilter.value = 'all'
-  if (filtered.value) navigateTo({ query: { ...route.query, doc: undefined, folder: undefined, timeline: undefined, language: undefined, fact: undefined } }, { replace: true })
+  if (filtered.value) navigateTo({ query: { ...route.query, doc: undefined, folder: undefined, timeline: undefined, language: undefined, entity: undefined, entity_run: undefined, fact: undefined } }, { replace: true })
 }
 // The filters sit behind one button on every screen; they start open only while a filter is on, so the list gets the room otherwise.
 const filtersOpen = ref(filterCount.value > 0)
@@ -374,6 +399,37 @@ async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
   if (decision !== 'reject') refreshEntities() // a new canon name gets its page; mentions link it
 }
 
+// The kind of a candidate in plain words (c192): never the stored kind ("sentence", "character"). FactSummary shows the badge,
+// so the card passes it a copy whose kind is this word and whose statement is already the fact in plain words (c191's factText,
+// worked out from the real kind: "Thomas says: …", "Thomas’s age at Day 3: 27"; the copy's predicate is blanked so FactSummary
+// doesn't read it again). The decision still goes out with the candidate itself.
+const KIND_WORDS: Record<string, string> = { character: 'About a character', location: 'Place', relationship: 'Relationship', event: 'Event', rule: 'World rule', claim: 'Claim', sentence: 'Statement' }
+function kindWord(f: Record<string, any>) {
+  if (f.kind === 'claim') return 'Claim' // its speaker is in the plain text ("Thomas says: …"), never printed twice
+  const a = attributeOf(f as { kind: string, predicate: string })
+  if (a) return a.key === 'location_at' ? 'Where they are' : 'Who they are'
+  if (f.kind === 'character' && isDetailPredicate(f.predicate)) return 'Who they are'
+  return KIND_WORDS[f.kind] ?? f.kind
+}
+const plain = useFactText()
+const shownFact = computed(() => (current.value
+  ? { ...current.value, kind: kindWord(current.value), statement: plain(current.value as FactTextInput), predicate: '' }
+  : null))
+// The critic's suggestion in plain words (c192r): factText on the candidate with the suggestion's fields, never an arrow or a
+// snake_case predicate. Its time is said apart only when it differs and the text doesn't already carry it (an attribute does).
+const suggestion = computed(() => {
+  const f = current.value
+  const s = f?.critic?.suggestion
+  if (!f || !s) return null
+  const merged = { ...f, ...s, time_label: s.time ?? null } as FactTextInput
+  const timeChanged = (s.time ?? null) !== f.time_label
+  return { text: plain(merged), time: timeChanged && !(attributeOf(merged) && s.time) ? (calendar.label(s.time) ?? 'no time') : '' }
+})
+// The source's library type and state ("Works · draft", "World"): how binding what it says is (its latest version, c180).
+const sourceType = (f: Record<string, any>) => {
+  const src = (f.evidence.find((x: any) => x.verified) ?? f.evidence[0])?.source
+  return src?.type ? documentTypeText(src.type, src.work_state) : ''
+}
 // Where a candidate came from: its document and version ("Dallanma noktası · v2"), the verified citation first.
 // The document a row's source line names, by id (two documents may share a title and version).
 const srcDocOf = (f: Record<string, any>) => (f.evidence.find((x: any) => x.verified) ?? f.evidence[0])?.document_id ?? ''
@@ -567,7 +623,7 @@ function showMoreRows() {
   const open = index.value + 1
   shownN.value += PAGE + (open > shownN.value && open <= shownN.value + PAGE ? 1 : 0)
 }
-watch([criticFilter, criticFirst, docFilter, folderFilter, timelineFilter, languageFilter], () => { shownN.value = PAGE })
+watch([criticFilter, criticFirst, docFilter, folderFilter, timelineFilter, languageFilter, entityFilter, runFilter], () => { shownN.value = PAGE })
 
 // A new selection shows its card from the top, below the top bar (the page scrolls; only when the top is off the window).
 watch(() => current.value?.id, async (id, was) => {
@@ -616,6 +672,11 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
   <AiBlockedNotice v-if="!showSplit" feature="AI extraction and AI notes" />
   <LanguageNotice v-if="!docFilter && !folderFilter && !timelineFilter" @changed="refresh()" />
 
+  <div v-if="entityFilter || runFilter" class="filter-chips" data-test="filter-chips">
+    <span v-if="runFilter" class="filter-chip"><span>Only the candidates from {{ runFilterText }}</span><button type="button" class="chip-x" aria-label="Clear this filter" @click="clearFilter('entity_run')"><UiIcon name="close" :size="14" /></button></span>
+    <span v-if="entityFilter" class="filter-chip"><span>Only {{ entityFilterName }}’s candidates</span><button type="button" class="chip-x" aria-label="Clear this filter" @click="clearFilter('entity')"><UiIcon name="close" :size="14" /></button></span>
+  </div>
+
   <p class="last" :class="{ gone: !lastShown }" aria-live="polite">
     <template v-if="last">
       <UiBadge :tone="last.decision === 'accepted' ? 'accent' : last.decision === 'added' ? 'pencil' : 'bad'">{{ last.decision === 'accepted' ? 'Accepted into canon' : last.decision === 'added' ? 'Added to the queue' : 'Rejected' }}</UiBadge>
@@ -650,22 +711,18 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       <header class="cand-head">
         <span class="cand-pos">Candidate {{ index + 1 }} <span class="faint">of {{ queue.length }}</span></span>
         <div class="row">
+          <UiBadge tone="pencil" data-test="waiting" title="A candidate: not canon until someone accepts it.">Waiting for review</UiBadge>
           <UiBadge v-if="current.agent_name" tone="accent" :title="`Proposed over MCP with the API token “${current.agent_name}”. Not canon until you accept it.`">
             Agent proposal
           </UiBadge>
           <UiBadge v-if="current.confidence != null" :tone="lowConfidence(current) ? 'warn' : 'neutral'" :title="lowConfidence(current) ? 'Low model confidence: read the source closely' : 'Model confidence'">
             {{ percent(current.confidence) }} confidence
           </UiBadge>
+          <!-- No "No AI note yet" line until a note is asked for (c192f): the action stays here, one tap away. -->
+          <button v-if="!current.critic && editor && verified(current)" type="button" class="linklike small ask-note" data-test="ask-note" :disabled="criticBusy" @click="askCritic([current.id])">{{ criticBusy ? 'Asking…' : 'Ask for an AI note' }}</button>
         </div>
       </header>
-      <p v-if="current.origin === 'human'" class="small faint model">Added by {{ current.created_by_name ?? 'a teammate' }} from the source, not proposed by a model</p>
-      <p v-else-if="current.origin.startsWith('research:')" class="small faint model">Promoted by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink :to="`/research/${current.origin.slice(9)}`">research note</NuxtLink> (outside sources, not canon until you accept it)</p>
-      <p v-else-if="current.origin.startsWith('continuity:')" class="small faint model">Sent by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink v-if="siteAdmin" :to="`/agents/runs?run=${current.origin.slice(11)}`">continuity check</NuxtLink><template v-else>continuity check</template> (the AI’s reading of the source; not canon until you accept it)</p>
-      <p v-else-if="current.entity_proposal" class="small faint model">From ‘Create entity’ on <NuxtLink :to="`/documents/${current.entity_proposal.document_id}`">{{ current.entity_proposal.document_title ?? 'a document' }}</NuxtLink><template v-if="current.agent_name"> by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</template><template v-else-if="current.created_by_name">, sent by {{ current.created_by_name }}</template> (the AI’s reading of the source; not canon until you accept it)</p>
-      <p v-else-if="current.agent_name" class="small faint model">Proposed by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</p>
-      <p v-else class="small faint model">Proposed by AI</p>
-
-      <FactSummary v-if="mode !== 'edit'" :fact="current" />
+      <FactSummary v-if="mode !== 'edit' && shownFact" :fact="shownFact" />
       <div v-if="branched" class="tl-line small">
         <TimelineChip :id="current.timeline_id" :shared="!!timelineFilter && current.timeline_id !== timelineFilter" />
         <label v-if="editor" class="tl-move">Timeline
@@ -689,6 +746,14 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       <div class="evidence">
         <SourceRef v-for="ev in current.evidence" :key="ev.id" :ev="ev" clamp />
       </div>
+      <!-- The fact and its quote first, where it came from after (c192f). -->
+      <p v-if="current.origin === 'human'" class="small faint model">Added by {{ current.created_by_name ?? 'a teammate' }} from the source, not proposed by a model</p>
+      <p v-else-if="current.origin.startsWith('research:')" class="small faint model">Promoted by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink :to="`/research/${current.origin.slice(9)}`">research note</NuxtLink> (outside sources, not canon until you accept it)</p>
+      <p v-else-if="current.origin.startsWith('continuity:')" class="small faint model">Sent by {{ current.created_by_name ?? 'a teammate' }} from a <NuxtLink v-if="siteAdmin" :to="`/agents/runs?run=${current.origin.slice(11)}`">continuity check</NuxtLink><template v-else>continuity check</template> (the AI’s reading of the source; not canon until you accept it)</p>
+      <p v-else-if="current.entity_run" class="small faint model" data-test="entity-run-line">Made by Create entity for <NuxtLink v-if="current.entity_run.entity_id" :to="`/entities/${current.entity_run.entity_id}`">{{ current.entity_run.entity_name }}</NuxtLink><template v-else>{{ current.entity_run.entity_name ?? 'an entity' }}</template> from <NuxtLink :to="`/documents/${current.entity_run.document_id}`">{{ current.entity_run.document_title ?? 'a document' }}</NuxtLink><template v-if="current.agent_name"> by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</template><template v-else-if="current.created_by_name">, run by {{ current.created_by_name }}</template><template v-if="current.entity_run.instruction"> (“{{ current.entity_run.instruction }}”)</template>. The AI’s reading of the source; not canon until you accept it.<template v-if="runFilter !== current.entity_run.id">{{ ' ' }}<NuxtLink :to="{ query: { entity_run: current.entity_run.id } }">This run’s candidates</NuxtLink></template></p>
+      <p v-else-if="current.entity_proposal" class="small faint model">From ‘Create entity’ on <NuxtLink :to="`/documents/${current.entity_proposal.document_id}`">{{ current.entity_proposal.document_title ?? 'a document' }}</NuxtLink><template v-if="current.agent_name"> by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</template><template v-else-if="current.created_by_name">, sent by {{ current.created_by_name }}</template> (the AI’s reading of the source; not canon until you accept it)</p>
+      <p v-else-if="current.agent_name" class="small faint model">Proposed by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</p>
+      <p v-else class="small faint model">Proposed by AI</p>
 
       <section v-if="current.critic" class="critic" :class="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'old'" aria-label="AI note" data-test="critic">
         <div class="critic-head">
@@ -700,8 +765,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         <p v-if="current.critic.explanation" class="critic-why">{{ current.critic.explanation }}</p>
         <p v-if="current.critic.duplicate_of" class="small">Same as canon: <NuxtLink :to="`/canon#fact-${current.critic.duplicate_of}`">“{{ current.critic.duplicate_statement ?? current.critic.duplicate_of }}”</NuxtLink></p>
         <div v-if="current.critic.suggestion && current.critic.current" class="critic-edit small">
-          <span>Suggested: “{{ current.critic.suggestion.statement }}”
-            <span class="faint">{{ current.critic.suggestion.subject }} → {{ current.critic.suggestion.predicate }}<template v-if="current.critic.suggestion.object"> → {{ current.critic.suggestion.object }}</template><template v-if="(current.critic.suggestion.time ?? null) !== current.time_label"> · {{ calendar.label(current.critic.suggestion.time) ?? 'no time' }}</template></span></span>
+          <span data-test="critic-suggestion">Suggested: “{{ suggestion?.text }}”<span v-if="suggestion?.time" class="faint"> · {{ suggestion.time }}</span></span>
           <UiButton v-if="editor && mode === 'idle' && verified(current)" size="sm" @click="open('edit', current.critic.suggestion)">Use in Edit &amp; accept</UiButton>
         </div>
         <p class="small faint critic-foot">
@@ -712,9 +776,6 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           <button v-if="editor && (!current.critic.current || current.critic.canon_changed)" type="button" class="linklike" :disabled="criticBusy" @click="askCritic([current.id])">Ask again</button>
         </p>
       </section>
-      <p v-else-if="editor && verified(current)" class="small faint critic-none">
-        No AI note yet. <button type="button" class="linklike" :disabled="criticBusy" @click="askCritic([current.id])">{{ criticBusy ? 'Asking…' : 'Ask for an AI note' }}</button>
-      </p>
 
       <p v-if="!verified(current)" class="notice bad" data-tour="blocked" :class="{ refused: error === BLOCKED }">
         <UiIcon name="conflicts" :size="16" />
@@ -724,7 +785,6 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       <!-- Above the buttons: the sticky bar would cover a message under it. -->
       <p v-if="error && error !== BLOCKED" class="notice bad" role="alert">{{ error }}</p>
 
-      <!-- Above the bar, not in it: the bar stays one row of buttons (under 80px). -->
       <p v-if="editor && mode === 'idle'" class="keys small faint">
         <kbd>{{ keyLabel('review.next') }}</kbd> <kbd>{{ keyLabel('review.prev') }}</kbd> next / previous · <kbd>{{ keyLabel('review.accept') }}</kbd> accept · <kbd>{{ keyLabel('review.edit') }}</kbd> edit · <kbd>{{ keyLabel('review.reject') }}</kbd> reject · <kbd>{{ keyLabel('review.cancel') }}</kbd> cancel
       </p>
@@ -775,6 +835,11 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 
       <p v-else-if="!editor" class="small muted decision"><UiIcon name="lock" :size="14" /> View only. An editor, admin or owner decides on candidates.</p>
       <div v-else class="decision decide-bar" data-tour="decide">
+        <!-- v1.1.0 (c184): accepting confirms the reading, not how binding the fact is; that comes from the source's type and state.
+             In the sticky bar with the buttons (c192f), so the bar never covers it, as one line so the bar stays one short row (gate
+             c192f: ≤ 80 px, Umur's c172 "space on phones"). The bar's own width picks the wording (container query below): the whole
+             sentence on a wide card, "· Source: World ·" on a narrower one, "Accept = the text says this · More" on a phone. -->
+        <p class="small muted accept-means" data-test="accept-means">Accept = the text says this<span class="am-full">. How binding it is comes from its source<template v-if="sourceType(current)">: <b>{{ sourceType(current) }}</b></template>.{{ ' ' }}</span><span v-if="sourceType(current)" class="am-mid"> · Source: <b>{{ sourceType(current) }}</b></span><span class="am-dot"> · </span><NuxtLink to="/help/review">More</NuxtLink></p>
         <div class="row">
           <UiButton variant="primary" icon="check" :loading="busy" :disabled="!verified(current)" @click="decide('accept')">Accept <kbd>{{ keyLabel('review.accept') }}</kbd></UiButton>
           <UiButton :disabled="busy || !verified(current)" @click="open('edit')">Edit &amp; accept <kbd>{{ keyLabel('review.edit') }}</kbd></UiButton>
@@ -802,7 +867,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           <template v-if="current.evidence.length > 1">
             <UiButton v-for="(ev, i) in current.evidence" :key="ev.id" size="sm" :variant="i === evIndex ? 'primary' : 'ghost'" @click="evIndex = i">Source {{ i + 1 }}</UiButton>
           </template>
-          <UiButton v-if="source" size="sm" variant="ghost" :to="`/documents/${source.document_id}${source.passage_id ? `#${source.passage_id}` : ''}`">Open document</UiButton>
+          <UiButton v-if="source" size="sm" variant="ghost" :to="`/documents/${source.document_id}${source.passage_id ? `?ev=${source.id}#${source.passage_id}` : ''}`">Open document</UiButton>
         </div>
       </header>
       <PassageReader v-if="docReady" class="source-body" :doc="docReady" :active="source?.passage_id" :quote="source?.verified ? source.quote : undefined" v-model:steps="sourceSteps" clamp :annotate="editor && docReady.latest.id === docReady.id" @saved="sourceSaved" />
@@ -872,6 +937,11 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         <ol class="queue-list">
           <TransitionGroup name="q">
             <li v-for="({ f, n, same }, idx) in rows" :key="f.id">
+              <p v-if="f.entity_run && !runFilter && (rows[idx - 1]?.f.entity_run?.id !== f.entity_run.id || rows[idx - 1]?.f.entity_run?.entity_id !== f.entity_run.entity_id)" class="q-group small" data-test="entity-run-group">
+                <!-- Grouped by the run that made them, not by the page they are about (c200): worded as where they came from, so the
+                     rows under it never read as the entity page's waiting count. -->
+                <UiIcon name="entities" :size="14" /><span><span class="faint">Made by Create entity for</span> <b>{{ f.entity_run.entity_name ?? 'an entity' }}</b> <span class="faint">· {{ f.entity_run.document_title ?? 'a document' }}</span></span>
+              </p>
               <p v-if="f.entity_proposal && rows[idx - 1]?.f.entity_proposal?.id !== f.entity_proposal.id" class="q-group small" data-test="entity-group">
                 <UiIcon name="entities" :size="14" /><span><b>{{ f.entity_proposal.target_name ?? f.entity_proposal.name }}</b> <span class="faint">· From ‘Create entity’ on {{ f.entity_proposal.document_title ?? 'a document' }}</span></span>
               </p>
@@ -1009,11 +1079,18 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 
 .cand-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .cand-pos { font-weight: 600; font-size: var(--text-sm); }
-.model { margin: -6px 0 0; }
+.model { margin: 0; }
 .evidence { display: grid; gap: var(--s-3); }
 .notice.reading { margin-bottom: var(--s-4); align-items: center; }
 .notice.refused { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
 .decision { padding-top: var(--s-3); border-top: 1px solid var(--line); }
+/* One line: the bar's width picks how much of the sentence shows (see the template). */
+.candidate .decide-bar[data-tour="decide"] { container-type: inline-size; }
+.accept-means { margin: 0 0 var(--s-1); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.am-full, .am-mid { display: none; }
+@container (min-width: 380px) { .am-mid { display: inline; } }
+@container (min-width: 640px) { .am-full { display: inline; } .am-mid, .am-dot { display: none; } }
+.ask-note { min-height: 24px; font-size: var(--text-sm); }
 /* The statement box is sized to its text (fitText), so it never scrolls inside the card. */
 .decision textarea { overflow: hidden; resize: none; }
 .triple-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
@@ -1097,7 +1174,11 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .critic-why, .critic p { margin: 0; }
 .critic-why { color: var(--ink); }
 .critic-edit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.critic-none { margin: 0; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0 0 var(--s-3); }
+.filter-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--raised); color: var(--ink); font-size: var(--text-sm); }
+.filter-chip > span { overflow-wrap: anywhere; }
+.chip-x { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.chip-x:hover, .chip-x:focus-visible { background: var(--accent-soft); color: var(--ink); }
 .linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .linklike:hover { text-decoration-color: currentColor; }
 .linklike:disabled { color: var(--faint); cursor: default; text-decoration-style: dashed; }
@@ -1160,6 +1241,8 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
   /* The three buttons share one row, so more of the quote shows above them. */
   .decide-bar.row { flex-wrap: nowrap; gap: 6px; }
   .candidate .decide-bar { margin-inline: calc(-1 * var(--s-4)); padding-inline: var(--s-4); }
+  .candidate .decide-bar[data-tour="decide"] { padding-block: 6px; }
+  .accept-means { margin-bottom: 2px; }
   .decide-bar .row { flex-wrap: nowrap; gap: 6px; }
   .decide-bar :deep(.btn) { flex: 1 1 auto; justify-content: center; padding-inline: 8px; white-space: nowrap; }
   .queue-item { grid-template-columns: 28px minmax(0, 1fr); padding: 10px var(--s-4); min-height: 48px; }

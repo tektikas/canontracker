@@ -114,7 +114,7 @@ async function startSiteAdmin(label, p, mode = 'mock', email = 'site-admin@admin
 const SEATS_ADMIN = 'site-admin@check-seats.test'
 const INVITING = new Set(['api-probe.mjs', 'authoring-probe.mjs', 'background-import-probe.mjs', 'continuity-probe.mjs', 'conversations-probe.mjs',
   'critic-probe.mjs', 'image-upload-probe.mjs', 'isolation-probe.mjs', 'library-probe.mjs', 'mcp-probe.mjs', 'recheck-probe.mjs', 'research-probe.mjs',
-  'review-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs'])
+  'review-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs', 'library-types-probe.mjs'])
 // settings: more site settings the same admin saves.
 async function openFreeSeats(email, settings = {}) {
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -155,16 +155,16 @@ try {
   // Metrics (/api/eval, /api/model-calls) is site-admin only: these probes read a trace or a gold score, so the account they work as is
   // listed in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL). Probes that invite use the seats admin (already a site admin there); the others get
   // their own, signed up before a restart with its id.
-  const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'voice-probe.mjs'])
-  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'research-search-probe.mjs'])
-  const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'entity-proposal-probe.mjs', 'document-role-probe.mjs'])
+  const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'versions-keep-work-probe.mjs', 'voice-probe.mjs'])
+  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs'])
+  const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs'])
   for (const script of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s))) {
     // Restart for each probe so per-process rate limits cannot leak between suites.
     const metricsAdmin = INVITING.has(script) ? SEATS_ADMIN : `site-admin@${script.replace('.mjs', '')}.test`
     const { child, cwd } = INVITING.has(script) ? await startWithSeats(script, port) : METRICS.has(script) ? await startSiteAdmin(script, port, 'mock', metricsAdmin) : await start(script, port)
     try {
       const args = [`scripts/${script}`, base]
-      if (dbProbes.has(script)) args.push(join(cwd, '.data/storybible.db'))
+      if (dbProbes.has(script) || script === 'unmerge-probe.mjs') args.push(join(cwd, '.data/storybible.db'))
       if (script === 'docx-probe.mjs' || script === 'email-verify-probe.mjs') args.push(cwd)
       if (script === 'isolation-probe.mjs') args.push(join(cwd, '.data'))
       await run(script, process.execPath, args, METRICS.has(script) ? { env: { METRICS_ADMIN_EMAIL: metricsAdmin } } : {})
@@ -293,11 +293,17 @@ try {
     // recorded-mode half (no call, no suggestion) runs in the probe loop above.
     const cal = await startWithSeats('calendar-suggest', port, 'meta', SEATS_ADMIN)
     try { await run('calendar-suggest-probe.mjs-meta', process.execPath, ['scripts/calendar-suggest-probe.mjs', base, fake, join(cal.cwd, '.data/storybible.db')]) } finally { await stop(cal.child) }
-    // Create entity from a document (c169): a grounded page proposal, pending candidates only, the page on the first accept, the
-    // match, MCP, a viewer and the wallet (it invites a viewer, so seats are raised; its site admin turns the wallet on and resets
-    // it). Its recorded-mode half (409 MODEL_OFFLINE) runs in the probe loop above.
-    const ent = await startWithSeats('entity-proposal', port, 'meta', SEATS_ADMIN)
-    try { await run('entity-proposal-probe.mjs-meta', process.execPath, ['scripts/entity-proposal-probe.mjs', base, fake, join(ent.cwd, '.data/storybible.db')]) } finally { await stop(ent.child) }
+    // Entity generation (c182, replaces c169's Create entity): names tick-list, same-person question, pages before facts, the
+    // instruction narrows and never adds, update mode's classes, zero duplicates on a second run, MCP, a viewer and the wallet (it
+    // invites a viewer, so seats are raised; its site admin turns the wallet on and resets it). Its recorded-mode half (409
+    // MODEL_OFFLINE) runs in the probe loop above.
+    const ent = await startWithSeats('entity-generation', port, 'meta', SEATS_ADMIN)
+    try { await run('entity-generation-probe.mjs-meta', process.execPath, ['scripts/entity-generation-probe.mjs', base, fake, join(ent.cwd, '.data/storybible.db')]) } finally { await stop(ent.child) }
+    // The Create entity dialog and Review of what it made (c192), in a headless browser at 1280×800 and 390×844: nothing ticked by
+    // default, the result's wording from the run's own data (a missing name, an unsupported instruction, suggestions left out),
+    // Review filtered by the run and the reader marking the quote's own characters. A SKIP line without Playwright/Chromium.
+    const dlg = await start('entity-dialog', port, 'meta')
+    try { await run('entity-dialog-probe.mjs-meta', process.execPath, ['scripts/entity-dialog-probe.mjs', base, fake, join(dlg.cwd, '.data/storybible.db')]) } finally { await stop(dlg.child) }
     // Site settings on live calls: the saved model and prompt override reach the API, and the trace says +o<hash8>.
     const admin = await startSiteAdmin('admin-settings-live', port, 'meta')
     try { await run('admin-settings-probe.mjs-live', process.execPath, ['scripts/admin-settings-probe.mjs', base, fake]) } finally { await stop(admin.child) }
@@ -306,6 +312,8 @@ try {
     const rs = await start('research-search', port, 'meta', { NUXT_SEARCH_API: 'aiproxy', NUXT_SEARCH_BASE_URL: 'http://localhost:9/v1', NUXT_SEARCH_API_KEY: 'search-key-unused' })
     try { await run('research-search-probe.mjs', process.execPath, ['scripts/research-search-probe.mjs', base, fake]) } finally { await stop(rs.child) }
     await run('research-replay', process.execPath, ['scripts/research-replay.mjs', fake])
+    // Per-entity extraction (c184): an answer repeating the instruction on an unrelated quote is refused by the grounding.
+    await run('entity-facts-fake-probe.mjs', process.execPath, ['scripts/entity-facts-fake-probe.mjs', fake])
     // Review re-run crash window (c139): it starts its own meta-mode server on the app port, kills it while the critic's reply is
     // held, restarts it on the same database and resumes; counts written with the candidates survive.
     await free(port)
@@ -313,6 +321,8 @@ try {
     // Metering: each model path's row carries studio, person, usage and the cost the saved prices give (prices need a site admin).
     const meter = await startWithSeats('metering', port, 'meta', 'site-admin@metering-probe.test')
     try { await run('metering-probe.mjs', process.execPath, ['scripts/metering-probe.mjs', base, fake, join(meter.cwd, '.data/storybible.db')]) } finally { await stop(meter.child) }
+    const answered = await startSiteAdmin('answered-model', port, 'meta', 'site-admin@answered-model-probe.test')
+    try { await run('answered-model-probe.mjs', process.execPath, ['scripts/answered-model-probe.mjs', base, fake, join(answered.cwd, '.data/storybible.db')]) } finally { await stop(answered.child) }
     // The AI wallet (off by default; the probe prices the text model and turns it on as a site admin): live calls that cost something, a signed top-up webhook (throwaway secret; the Stripe API base points at a
     // closed port, so no Stripe call can leave this machine), e-mail confirmation read from the server's mail log.
     const secret = randomBytes(24).toString('hex')

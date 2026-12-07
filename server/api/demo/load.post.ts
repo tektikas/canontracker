@@ -88,7 +88,11 @@ export async function loadSample(set: SampleSet) {
       while (next < texts.length) {
         const i = next++
         const [filename, content] = texts[i]!
-        const job = importDocument(filename, content, undefined, shelf?.folderOf(filename), undefined, undefined, done[i - 1])
+        // Library type (card c180): from the manifest's kind (scenes Works, the rest World); a set without a manifest (Broken Tide,
+        // Lantern Row) names its scenes S<n>, as the order above reads them. Every sample Works document is finished.
+        const kind = manifest?.docs[filename]?.kind
+        const type = kind ? defaultDocumentType('canon', kind, filename) : /^S\d/.test(filename) ? 'works' : 'world'
+        const job = importDocument(filename, content, undefined, shelf?.folderOf(filename), undefined, undefined, done[i - 1], false, undefined, { type, workState: 'finished' })
         done[i] = job
         const r = await job
         shelf?.label(r.document_id, filename)
@@ -195,6 +199,7 @@ function preload(facts: Record<string, string>[], docs: { filename: string, docu
         .run(newId('ev'), id, docId, match.passage.id, match.quote, pid())
       ids.push(id)
     }
+    linkFactsByName(ids) // on their names' pages (c184)
   })
   return ids
 }

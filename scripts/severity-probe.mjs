@@ -168,7 +168,7 @@ async function explicit() {
     }
     assert.equal((await api('/api/auth/signup', 'POST', { name: 'Ada', email: `ada-${Date.now()}@probe.test`, password: 'correct horse' })).status, 200)
     const studio = (await api('/api/studios', 'POST', { name: 'Tidewright' })).data
-    await api('/api/projects', 'POST', { name: 'Broken Tide', studio_id: studio.id })
+    await api('/api/projects', 'POST', { auto_extract: true, name: 'Broken Tide', studio_id: studio.id })
     const pid = (await api('/api/me')).data.current.project.id
     const file = join(dir, '.data/storybible.db')
     const db = new DatabaseSync(file, { timeout: 5000 })

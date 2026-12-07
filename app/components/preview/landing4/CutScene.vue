@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
               <blockquote>At 08:00 on Day 4, Ysolde’s sworn partner, Corin, meets her at the foot of the Bell Gate stairs.</blockquote>
               <footer><span class="ok">Verbatim match</span><span>D4 08:00</span></footer>
             </article>
-            <p class="flag"><b>Hard: relationship used after it ended.</b> “sworn_to” between Ysolde and Corin ended at D2 18:00, but is used as active at D4 08:00.</p>
+            <p class="flag"><b>Hard: relationship used after it ended.</b> Ysolde’s oath to Corin ended at D2 18:00, but is treated as active at D4 08:00.</p>
           </div>
         </div>
 

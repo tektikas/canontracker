@@ -6,6 +6,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (to.path.startsWith('/preview/')) return
   const me = useMe()
   if (import.meta.server || !me.value) await loadMe()
+  // A project's language is set by its first readable import (server/utils/language.ts), usually while the app is open: until it
+  // is known, each navigation reads it again in the background, so fact wording follows it (useFactText) without a reload.
+  else if (me.value.current && me.value.current.project.language == null) void loadMe().catch(() => {})
   // Not a route at all: Nuxt renders the 404 page (error.vue) for everyone, rather than a log-in detour for signed-out visitors.
   if (!to.matched.length) return
   // The public pages (features, pricing, …) look the same to everyone and never need a project.

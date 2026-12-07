@@ -1,0 +1,248 @@
+{
+  "_note": "live capture of aiproxy /v1/models, 6 Dec 2026 (aiproxy 584+), filtered to CanonTracker's combos and their backing models",
+  "request": {
+    "method": "GET",
+    "path": "/models",
+    "body": null
+  },
+  "status": 200,
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "id": "canontracker-critic",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      },
+      {
+        "id": "canontracker-critic-staging",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      },
+      {
+        "id": "canontracker-extract",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      },
+      {
+        "id": "canontracker-extract-staging",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      },
+      {
+        "id": "canontracker-image",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "image": "0.01"
+        }
+      },
+      {
+        "id": "canontracker-image-staging",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "image": "0.01"
+        }
+      },
+      {
+        "id": "canontracker-voice",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "audio_second": "0.00005"
+        }
+      },
+      {
+        "id": "canontracker-voice-staging",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "audio_second": "0.00005"
+        }
+      },
+      {
+        "id": "luna-6",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      },
+      {
+        "id": "muse-image-1.0",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "image": "0.01"
+        }
+      },
+      {
+        "id": "muse-voice-transcribe-1.0",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "audio_second": "0.00005"
+        }
+      },
+      {
+        "id": "sol-6.1",
+        "object": "model",
+        "owned_by": "aiproxy",
+        "pricing": {
+          "prompt": "0",
+          "completion": "0",
+          "input_cache_read": "0",
+          "input_cache_write": "0"
+        },
+        "context_length": 1050000,
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000
+        },
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "supported_parameters": [
+          "tools",
+          "tool_choice",
+          "reasoning",
+          "include_reasoning",
+          "reasoning_effort"
+        ]
+      }
+    ]
+  }
+}

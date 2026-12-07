@@ -64,7 +64,7 @@ const metricsMarks = html => ({
 // ---------- The owner's project, an editor and a viewer ----------
 const owner = await account('Olga')
 const studio = ok(await owner('/api/studios', { method: 'POST', body: { name: 'Metrics Access Studio' } }), 'studio')
-ok(await owner('/api/projects', { method: 'POST', body: { name: 'Metrics Access', studio_id: studio.id } }), 'project')
+ok(await owner('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Metrics Access', studio_id: studio.id } }), 'project')
 ok(await owner('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } }), 'load broken-tide')
 const join = async (name, role) => {
   const link = ok(await owner('/api/team/invites', { method: 'POST', body: { role, days: 1 } }), `invite ${role}`)
@@ -106,7 +106,7 @@ if (!adminMe.site_admin) {
   process.exit(2)
 }
 const adminStudio = ok(await admin('/api/studios', { method: 'POST', body: { name: 'Metrics Admin Studio' } }), 'admin studio')
-ok(await admin('/api/projects', { method: 'POST', body: { name: 'Metrics Admin', studio_id: adminStudio.id } }), 'admin project')
+ok(await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Metrics Admin', studio_id: adminStudio.id } }), 'admin project')
 ok(await admin('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } }), 'admin load broken-tide')
 check('admin: /api/me says site_admin true', ok(await admin('/api/me'), 'me').user.site_admin, true)
 check('admin: GET /api/eval and GET /api/model-calls are 200', [(await admin('/api/eval')).status, (await admin('/api/model-calls')).status], [200, 200])

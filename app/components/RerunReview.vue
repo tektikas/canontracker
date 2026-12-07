@@ -25,7 +25,7 @@ async function start(resume = false) {
   const e = est.value!
   if (!resume && !(await askConfirm({
     title: 'Re-run review for this project?',
-    body: `The AI reads the latest version of all ${counted(e.documents, 'canon source')} again (about ${fmt(e.words)} words), in ${props.language}${e.reference ? `; ${counted(e.reference, 'reference source')} ${e.reference === 1 ? 'is' : 'are'} skipped` : ''}. `
+    body: `The AI reads the latest version of all ${counted(e.documents, 'Works and World document')} again (about ${fmt(e.words)} words), in ${props.language}${e.reference ? `; ${counted(e.reference, 'Research and Notes document')} ${e.reference === 1 ? 'is' : 'are'} skipped` : ''}. `
       + `First, ${e.pending ? `the ${counted(e.pending, 'candidate')} waiting for review are closed. They stay in history and can be reopened.` : 'there are no candidates waiting for review to close.'} `
       + `Canon is not changed. New candidates that repeat canon aren’t shown again. This is an AI run on your plan; it reads in the background.`,
     confirm: 'Re-run review',
@@ -82,7 +82,7 @@ async function start(resume = false) {
         </div>
 
         <p class="small est"><b>{{ counted(est.documents, 'source') }}</b> · about {{ fmt(est.words) }} words · <b>{{ counted(est.pending, 'candidate') }}</b> waiting for review · {{ counted(est.canon, 'canon fact') }}</p>
-        <p v-if="est.reference" class="small faint">{{ counted(est.reference, 'reference source') }} {{ est.reference === 1 ? 'is' : 'are' }} skipped: AI review reads canon sources only.</p>
+        <p v-if="est.reference" class="small faint">{{ counted(est.reference, 'Research and Notes document') }} {{ est.reference === 1 ? 'is' : 'are' }} skipped: AI review reads Works and World only.</p>
         <p v-if="est.not_recorded" class="small faint">Re-running review needs the live AI model: {{ est.not_recorded }} of {{ est.documents }} sources can’t be read here.</p>
         <div class="row">
           <UiButton size="sm" :variant="run ? 'secondary' : 'primary'" :loading="busy" :disabled="!est.documents || est.not_recorded > 0" @click="start(false)">{{ run ? 'Re-run again…' : 'Re-run review…' }}</UiButton>

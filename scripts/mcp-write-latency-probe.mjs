@@ -8,7 +8,9 @@
 //     NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 //   node scripts/mcp-write-latency-probe.mjs http://localhost:4280 http://localhost:4281
 // The fake answers every model call 31 s late (just past the agent client's 30 s limit). Each write must answer in < 2 s,
-// and the queued extraction must then finish on its own.
+// and the queued extraction must then finish on its own. Card c180: an agent's new document is Notes (never extracted), so a
+// person sets each one to Works on the web (POST /api/library/type, which reads it in the background) and the agent's writes
+// are new versions of Works documents, which keep their type and are extracted.
 import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -49,7 +51,7 @@ await fetch(`${fake}/_requests`)
 await fetch(`${fake}/_queue`, { method: 'DELETE' })
 assert.equal((await api('/api/auth/signup', { name: 'Latency', email: `latency-${run}@mcp-write-latency.test`, password: 'correct horse battery staple' })).status, 200)
 const studio = (await api('/api/studios', { name: 'Latency Studio' })).data
-const made = await api('/api/projects', { name: 'Before They Come (probe)', studio_id: studio.id, medium: 'prose' })
+const made = await api('/api/projects', { auto_extract: true, name: 'Before They Come (probe)', studio_id: studio.id, medium: 'prose' })
 assert.equal(made.status, 200)
 // Only to keep this probe's request counts stable: a person keeps story days before the first import, so the AI's calendar
 // suggestion (c145, tested in calendar-suggest-probe) makes no model call here.
@@ -71,12 +73,19 @@ async function timed(name, args) {
 // 1. Import a new 1.7 KB document (the "06-wormhole-kurallari.md" case).
 const wormholeText = padTo(note('Wormhole kuralları', 'Bu kurallar ilk kitabın tamamı için geçerlidir.'), 1700)
 assert.ok(Buffer.byteLength(wormholeText) >= 1700 && Buffer.byteLength(wormholeText) < 1900)
-await queue(1)
 const imp = await timed('ct_document', { action: 'import', filename: '06-wormhole-kurallari.md', text: wormholeText })
 assert.equal(imp.data.status, 'imported', JSON.stringify(imp.data))
 assert.ok(imp.ms < LIMIT_MS, `import answered in ${imp.ms} ms (limit ${LIMIT_MS} ms)`)
-assert.equal(imp.data.extraction?.status, 'queued', JSON.stringify(imp.data))
-ok('ct_document import of a 1.7 KB document answers before the model does', `${imp.ms} ms, ${Buffer.byteLength(wormholeText)} bytes`)
+assert.deepEqual([imp.data.type, imp.data.extraction], ['notes', null], JSON.stringify(imp.data))
+ok('ct_document import of a new 1.7 KB document answers at once, as Notes (no extraction)', `${imp.ms} ms, ${Buffer.byteLength(wormholeText)} bytes`)
+// A person makes it a Works document on the web: it is read in the background (the model's reply 31 s late).
+await queue(1)
+const toWorks = async id => {
+  const r = await api('/api/library/type', { document_ids: [id], type: 'works', work_state: 'draft' })
+  assert.equal(r.status, 200, JSON.stringify(r.data))
+  assert.equal(r.data.changed[0]?.extraction?.status, 'queued', JSON.stringify(r.data))
+}
+await toWorks(imp.data.document_id)
 // An agent that asks for extraction right after the import gets the run in progress, not a second paid run (counted below).
 const again = await timed('ct_document', { action: 'extract', document: imp.data.document_id })
 assert.equal(again.data.extraction?.already_running, true, JSON.stringify(again.data))
@@ -84,13 +93,14 @@ assert.ok(again.ms < LIMIT_MS)
 ok('extract right after import returns the run in progress', again.data.extraction.status)
 
 // 2. A second version through write (the "Dallanma noktası" v2 case): v1 first, then v2 as Save to story.
-await queue(1)
 const v1 = await timed('ct_document', { action: 'import', filename: 'dallanma-noktasi.md', text: padTo(note('Dallanma noktası', 'İlk taslak.'), 1700) })
 assert.ok(v1.ms < LIMIT_MS, `v1 import answered in ${v1.ms} ms`)
 await queue(1)
+await toWorks(v1.data.document_id)
+await queue(1)
 const v2Text = padTo(note('Dallanma noktası', 'İkinci taslak: Mira yankıda Oren’i genç hâliyle görür.'), 1700)
 const wr = await timed('ct_document', { action: 'write', document: v1.data.document_id, content: v2Text })
-assert.equal(wr.data.version, 2, JSON.stringify(wr.data))
+assert.deepEqual([wr.data.version, wr.data.type], [2, 'works'], JSON.stringify(wr.data))
 assert.ok(wr.ms < LIMIT_MS, `write answered in ${wr.ms} ms (limit ${LIMIT_MS} ms)`)
 assert.equal(wr.data.extraction?.status, 'queued', JSON.stringify(wr.data))
 ok('ct_document write of a 1.7 KB second version answers before the model does', `${wr.ms} ms, v${wr.data.version}`)

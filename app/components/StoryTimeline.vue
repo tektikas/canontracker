@@ -143,8 +143,12 @@ const width = computed(() => Math.max(reading.value ? chapters.value.length * CO
 const grid = computed(() => (reading.value ? [COL, COL] : [24 * pxH.value, 6 * pxH.value]).map(n => `${n}px 100%`).join(', '))
 
 const names = computed(() => new Set((props.allFacts ?? props.facts).flatMap(f => [f.subject, f.object]).filter(Boolean)))
+const plain = useFactText()
+// A short phrase after the lane's name ("at Harbor", "uses the Chord-Stone on Arin"); a sentence, a claim or an attribute reads
+// in plain words (factText), never its bare predicate ("states", "name is Dr. Thomas Bran…", c191f).
 function label(f: Fact) {
   if (f.predicate === 'located_at') return `at ${f.object}`
+  if (['sentence', 'claim'].includes(f.kind) || ['states', 'says'].includes(f.predicate) || attributeOf(f as { kind: string, predicate: string })) return plain(f as FactTextInput)
   return factPhrase(f, names.value)
 }
 

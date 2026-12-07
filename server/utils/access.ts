@@ -5,7 +5,7 @@ export type Role = typeof ROLES[number]
 export const atLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min)
 
 export interface UserRow { id: string, email: string, name: string, password_hash: string, last_project_id: string | null, created_at: string, guest?: number, email_verified_at?: string | null, disabled_at?: string | null }
-export interface ProjectRow { id: string, studio_id: string, name: string, created_at: string, medium: string, art_style: string, severity_defaults: string, research_profile: string, language: string | null, language_source: string | null, calendar: string | null, calendar_suggest: string | null, calendar_suggestion: string | null, calendar_suggested_at: string | null, calendar_suggest_doc: string | null }
+export interface ProjectRow { id: string, studio_id: string, name: string, created_at: string, medium: string, art_style: string, severity_defaults: string, research_profile: string, language: string | null, language_source: string | null, calendar: string | null, calendar_suggest: string | null, calendar_suggestion: string | null, calendar_suggested_at: string | null, calendar_suggest_doc: string | null, auto_extract: number }
 export interface Access {
   user: { id: string, name: string, email: string }
   project: ProjectRow

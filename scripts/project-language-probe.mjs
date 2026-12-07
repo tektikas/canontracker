@@ -92,7 +92,7 @@ const studio = ok(await api('/api/studios', { method: 'POST', body: { name: 'Lan
 // A person keeps story days before each first import: the AI's calendar suggestion (c145, its own probe) then makes no call, so
 // the requests counted here are the ones this probe is about (only for stable request counts; the suggestion has its own probe).
 const keepDays = async id => ok(await api(`/api/projects/${id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), 'keep story days')
-const tr = ok(await api('/api/projects', { method: 'POST', body: { name: 'Before They Come (probe)', studio_id: studio.id, medium: 'prose' } }), 'Turkish project')
+const tr = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Before They Come (probe)', studio_id: studio.id, medium: 'prose' } }), 'Turkish project')
 await keepDays(tr.id)
 check('a new project has no language yet (English until its first import)', [(await project(tr.id)).language, (await project(tr.id)).language_name, (await project(tr.id)).language_source], [null, 'English', null])
 
@@ -179,7 +179,7 @@ const before = Object.fromEntries(facts.map(f => [f.id, shape(f)]))
 // Every language write names the project its page showed. Missing: refused before anything runs.
 check('re-phrase without expect_project: 400', [(await api('/api/language/rephrase', { method: 'POST' })).status, (await api('/api/language/canon', { method: 'POST', body: {} })).status], [400, 400])
 // Another tab switches the session to project B (making a project opens it); this tab still shows the Turkish project.
-const other = ok(await api('/api/projects', { method: 'POST', body: { name: 'Other tab (probe)', studio_id: studio.id, medium: 'prose' } }), 'project B')
+const other = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other tab (probe)', studio_id: studio.id, medium: 'prose' } }), 'project B')
 check('the session now has project B open', ok(await api('/api/me'), 'me').current.project.id, other.id)
 const stale = await api('/api/language/rephrase', { method: 'POST', body: { expect_project: tr.id } })
 check('re-phrase from the Turkish project\'s page after the switch: 409 PROJECT_CHANGED', [stale.status, stale.data.statusMessage], [409, 'PROJECT_CHANGED'])
@@ -294,7 +294,7 @@ check('ct_project update: language set through the editor route (a person\'s cho
 await fc.close()
 
 // ---------- 1b. An English project; a person's choice; a sample ----------
-const en = ok(await api('/api/projects', { method: 'POST', body: { name: 'Lighthouse (probe)', studio_id: studio.id, medium: 'game' } }), 'English project')
+const en = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Lighthouse (probe)', studio_id: studio.id, medium: 'game' } }), 'English project')
 await keepDays(en.id)
 await queue([reply({ candidates: [] })])
 await upload('lighthouse.md', '# The Lighthouse\n\nMara has kept the Solen Lighthouse for nine years. On the third day she walked to the Harbour Gate with her brother, and the lamp was dark when they returned.\n')
@@ -342,7 +342,7 @@ check('the Turkish project is unchanged (Turkish, last set through MCP by its ow
 // The extraction prompt (extract-v9) asks for statements without the story day or clock; nothing in the app rewrites one afterwards
 // (a deterministic cut could not tell a time adverbial from one the sentence needs). Answers here repeat the time anyway, as the
 // CTO's Before They Come re-run did ("Thomas Gün 0'da …"): the statement is stored word for word, the time field holds the time.
-const st = ok(await api('/api/projects', { method: 'POST', body: { name: 'Statements (probe)', studio_id: studio.id, medium: 'prose' } }), 'statements project')
+const st = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Statements (probe)', studio_id: studio.id, medium: 'prose' } }), 'statements project')
 await keepDays(st.id)
 const ST_DOC = `# Harbor
 
@@ -374,7 +374,7 @@ check('a calendar date in the statement is stored as written (the time is stored
 // ---------- 8. Identity = statement + story time (c147) ----------
 // extractInto's duplicate key used to be the statement alone: with statements that no longer carry their time (the prompt asks for
 // it), "Leya is at the Harbor." at D1 08:00 and at D4 14:00 collided and the second was silently dropped.
-const dd = ok(await api('/api/projects', { method: 'POST', body: { name: 'Same words, other times (probe)', studio_id: studio.id, medium: 'prose' } }), 'identity project')
+const dd = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Same words, other times (probe)', studio_id: studio.id, medium: 'prose' } }), 'identity project')
 await keepDays(dd.id)
 const DD_DOC = `# Harbor
 
@@ -408,7 +408,7 @@ check('the same answer again stores no new candidate; all four are skipped as th
 await sent('identity import again (extraction only)', 1)
 check('still four pending candidates', (await pending()).length, 4)
 // A canon fact written before extract-v9 keeps its time inside its statement; the new time-free statement at the same time is that fact.
-const oldProject = ok(await api('/api/projects', { method: 'POST', body: { name: 'Canon from before v9 (probe)', studio_id: studio.id, medium: 'prose' } }), 'old-style canon project')
+const oldProject = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Canon from before v9 (probe)', studio_id: studio.id, medium: 'prose' } }), 'old-style canon project')
 await keepDays(oldProject.id)
 await queue([reply({ document_kind: 'story', candidates: [] })])
 const oldDoc = await upload('harbor.md', DD_DOC)

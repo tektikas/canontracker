@@ -55,7 +55,7 @@ check('signed out: 404 on every admin route', await Promise.all(ROUTES.map(async
 const user = client()
 ok(await user('/api/auth/signup', { method: 'POST', body: { name: 'Not Admin', email: `not-admin-${run}@admin-settings-probe.test`, password: PASSWORD } }), 'non-admin signup')
 const userStudio = ok(await user('/api/studios', { method: 'POST', body: { name: 'Plain Studio' } }), 'studio')
-ok(await user('/api/projects', { method: 'POST', body: { name: 'Plain', studio_id: userStudio.id } }), 'project')
+ok(await user('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Plain', studio_id: userStudio.id } }), 'project')
 check('non-admin (studio owner): 404 on every admin route', await Promise.all(ROUTES.map(async ([method, path, body]) => (await user(path, { method, body })).status)), ROUTES.map(() => 404))
 check('non-admin: /api/me site_admin false', (await user('/api/me')).data.user.site_admin, false)
 check('non-admin: the page is 404', (await user('/admin/settings')).status, 404)
@@ -147,7 +147,7 @@ check('restore of an unknown log entry is 404', (await admin('/api/admin/setting
 
 // ---------- 4. A model call after the override ----------
 const studio = ok(await admin('/api/studios', { method: 'POST', body: { name: `Admin Probe ${run}` } }), 'admin studio')
-ok(await admin('/api/projects', { method: 'POST', body: { name: 'Admin probe', studio_id: studio.id } }), 'admin project')
+ok(await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Admin probe', studio_id: studio.id } }), 'admin project')
 ok(await admin('/api/demo/load', { method: 'POST', body: { set: 'lantern-row' } }), 'load lantern-row')
 const question = 'Where is Ines at 20:30 on Day 1?'
 const queue = names => fetch(`${fake}/_queue`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fixtures: names }) }).then(r => r.json())

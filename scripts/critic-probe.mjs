@@ -92,7 +92,7 @@ async function account(name, project, admin = false) {
   assert.equal((await enter(c, { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' }, admin)).status, 200)
   if (project) {
     const studio = (await c('/api/studios', { method: 'POST', body: { name: `${name} Studio` } })).data
-    await c('/api/projects', { method: 'POST', body: { name: project, studio_id: studio.id } })
+    await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: project, studio_id: studio.id } })
   }
   return c
 }

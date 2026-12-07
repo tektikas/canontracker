@@ -73,7 +73,7 @@ function cleanContext(v: unknown): Chip[] {
       const d = db.prepare('select title from documents where id = ? and project_id = ?').get(id, pid()) as { title: string } | undefined
       if (d) out.push({ type, id, label: d.title })
     } else if (type === 'entity') {
-      const e = db.prepare('select name from entities where id = ? and project_id = ?').get(id, pid()) as { name: string } | undefined
+      const e = db.prepare(`select name from entities where id = ? and project_id = ? and origin != 'stub'`).get(id, pid()) as { name: string } | undefined
       if (e) out.push({ type, id, label: e.name })
     } else if (type === 'conflict') {
       const k = db.prepare('select rule from conflicts where id = ? and project_id = ?').get(id, pid()) as { rule: string } | undefined

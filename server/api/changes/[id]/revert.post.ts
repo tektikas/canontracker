@@ -16,14 +16,15 @@ export default defineEventHandler(async (event) => {
   const revertedId = newId('fact')
   tx(() => {
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
-      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id, timeline_id)
-      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id, timeline_id from facts where id = ?`)
+      origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id, timeline_id, speaker, participants)
+      select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', null, ?, null, version + 1, id, ?, ?, ?, ?, ?, project_id, timeline_id, speaker, participants from facts where id = ?`)
       .run(revertedId, change.before_statement, `revert:${id}`, now(), now(), rationale, by, agentToken(), current.id)
-    // The original wording is back, so the original sources state it again.
-    db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id)
-      select 'ev_' || lower(hex(randomblob(8))), ?, document_id, passage_id, quote, verified, support, project_id from evidence where fact_id = ?`)
-      .run(revertedId, change.target_fact_id)
+    // The original wording is back, so the original sources state it again: where they stand now (c181: a version imported since
+    // the change re-pinned the applied fact's copies of them, so each is followed to its current citation), with the history of
+    // each (the quote as first cited and its passage), so a later version, the reader and the gold scoring read it as before.
+    carryCitations(change.target_fact_id, current.id, revertedId)
     db.prepare(`update facts set status = 'superseded' where id = ?`).run(current.id)
+    copyFactLinks(current.id, revertedId) // on the pages the version it replaces was on (c184)
     db.prepare(`update changes set status = 'reverted', reverted_fact_id = ?, reverted_at = ?, revert_rationale = ?, reverted_by = ?, reverted_token = ? where id = ?`)
       .run(revertedId, now(), rationale, by, agentToken(), id)
     closeTasks(id)

@@ -135,7 +135,7 @@ const PRONOUN = /(?<![\p{L}\p{N}])(she|he|her|him|his|hers)(?![\p{L}\p{N}])/iu
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const mentions = (text: string, names: string[]) => names.some(n => n.trim() && new RegExp(`(?<![\\p{L}\\p{N}])${esc(n.trim())}(?![\\p{L}\\p{N}])`, 'iu').test(text))
 function cast() {
-  return (useDb().prepare(`select * from entities where project_id = ? and kind in ('character', 'npc') order by rowid`).all(pid()) as unknown as EntityRow[])
+  return (useDb().prepare(`select * from entities where project_id = ? and kind in ('character', 'npc') and origin != 'stub' order by rowid`).all(pid()) as unknown as EntityRow[])
     .map(e => ({ id: e.id, name: analysisName(e), names: namesOf(e) }))
 }
 // "where was she at dusk?" + "Ysolde" → "where was Ysolde at dusk?"; his/hers (and "her" before a word) take the possessive.

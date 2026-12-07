@@ -37,7 +37,7 @@ const ALL = 'overview,entities,facts,timeline,rules,conflicts,sources,editorial'
 // Ada: Broken Tide demo, some candidates accepted (others stay pending), a note, a portrait, an editorial summary, a scan.
 const ada = await account('Ada')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: `Tidewright ${run}` } })).data
-await ada('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })
+await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })
 assert.equal((await ada('/api/demo/load', { method: 'POST' })).status, 200)
 const pending = (await ada('/api/facts?status=pending')).data
 const verified = pending.filter(f => f.evidence.some(e => e.verified))
@@ -205,7 +205,7 @@ ok('entity-scoped link without images', `${sb.facts.length} facts`)
 // Other studio: own project and link; never reaches Ada's data.
 const cy = await account('Cy')
 const cyStudio = (await cy('/api/studios', { method: 'POST', body: { name: `Other ${run}` } })).data
-await cy('/api/projects', { method: 'POST', body: { name: 'Lantern Row', studio_id: cyStudio.id } })
+await cy('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Lantern Row', studio_id: cyStudio.id } })
 assert.equal((await cy('/api/demo/load', { method: 'POST', body: { set: 'lantern-row' } })).status, 200)
 const cyEnt = (await cy('/api/entities')).data[0]
 assert.equal((await cy(`/api/entities/${cyEnt.id}/portrait`, { method: 'POST', form: form() })).status, 200)

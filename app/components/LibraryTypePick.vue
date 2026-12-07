@@ -1,0 +1,55 @@
+<script setup lang="ts">
+// The library type question (card c190), asked the same way at upload and in Change type: one of four types and, for Works, its
+// state. Labels come from shared/utils/document-type.ts (TYPE_LABELS, WORK_STATE_LABELS); nothing here names a second set.
+// `name` keeps two pickers on one page apart (radio group names).
+const type = defineModel<LibraryType>('type', { required: true })
+const state = defineModel<WorkState>('state', { required: true })
+defineProps<{ name: string, legend: string }>()
+
+const HINTS: Record<LibraryType, string> = {
+  works: 'Your story’s own text: chapters, scenes, scripts.',
+  world: 'The world’s rules and history: lore, characters, places.',
+  research: 'Real-world knowledge you draw on.',
+  notes: 'Ideas and loose information. Not facts.',
+}
+const STATE_HINTS: Record<WorkState, string> = {
+  draft: 'Still changing.',
+  finished: 'Complete, not yet out.',
+  published: 'Out in the world.',
+}
+</script>
+
+<template>
+  <fieldset class="type-pick" data-test="type-pick">
+    <legend class="small">{{ legend }}</legend>
+    <label v-for="t in DOCUMENT_TYPES" :key="t" class="type-opt" :class="{ on: type === t }">
+      <input v-model="type" type="radio" :name="`${name}-type`" :value="t" :data-test="`type-${t}`">
+      <span><b>{{ TYPE_LABELS[t] }}</b><span class="small muted">{{ HINTS[t] }}</span></span>
+    </label>
+    <div v-if="type === 'works'" class="state-pick" role="radiogroup" aria-label="State of the Works" data-test="state-pick">
+      <span class="small muted">State</span>
+      <label v-for="s in WORK_STATES" :key="s" class="state-opt" :class="{ on: state === s }" :title="STATE_HINTS[s]">
+        <input v-model="state" type="radio" :name="`${name}-state`" :value="s" :data-test="`state-${s}`">{{ WORK_STATE_LABELS[s] }}
+      </label>
+    </div>
+    <p v-if="type === 'works'" class="small faint state-line" data-test="state-line">Finished or Published: facts from it count as settled once you accept them. Draft: provisional.</p>
+  </fieldset>
+</template>
+
+<style scoped>
+.type-pick { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.type-pick legend { margin-bottom: var(--s-2); color: var(--muted); }
+.type-opt { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2) var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--ink); cursor: pointer; }
+.type-opt.on { border-color: var(--action-edge); background: var(--accent-soft); }
+.type-opt input { width: 16px; height: 16px; margin-top: 3px; flex: none; accent-color: var(--action-edge); }
+.type-opt > span { display: grid; gap: 0; }
+.state-pick { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; padding-left: var(--s-1); }
+.state-opt { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); font-size: var(--text-sm); cursor: pointer; }
+.state-opt.on { border-color: var(--action-edge); background: var(--accent-soft); }
+.state-line { margin: 0; padding-left: var(--s-1); }
+.state-opt input { width: 14px; height: 14px; margin: 0; accent-color: var(--action-edge); }
+@media (max-width: 720px) {
+  .type-opt { padding: 6px var(--s-3); }
+  .state-opt { min-height: 36px; }
+}
+</style>

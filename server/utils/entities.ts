@@ -23,12 +23,15 @@ export const portraitUrl = (e: EntityRow) => (e.portrait_type ? `/api/entities/$
 export const portraitDir = () => join('.data', 'portraits', pid())
 export const portraitPath = (id: string) => join(portraitDir(), id)
 
+// The wiki's pages. Stub pages (origin 'stub', fact-links-core.ts: a name some fact names that nobody filed a page for) are left
+// out: they hold fact links only, and never feed the wiki list, mentions, extraction's known names or name checks.
 export function listEntities() {
-  return useDb().prepare('select * from entities where project_id = ? order by name collate nocase').all(pid()) as unknown as EntityRow[]
+  return useDb().prepare(`select * from entities where project_id = ? and origin != 'stub' order by name collate nocase`).all(pid()) as unknown as EntityRow[]
 }
 
+// One page by id. A stub is no page to anyone (404 like an unknown id): it is reached only through its facts' links.
 export function getEntity(id: string) {
-  const e = useDb().prepare('select * from entities where id = ? and project_id = ?').get(id, pid()) as unknown as EntityRow | undefined
+  const e = useDb().prepare(`select * from entities where id = ? and project_id = ? and origin != 'stub'`).get(id, pid()) as unknown as EntityRow | undefined
   if (!e) throw fail(404, 'NOT_FOUND', 'Entity not found.')
   return e
 }
@@ -95,22 +98,29 @@ export function syncEntities() {
     const keys = new Set(entityTypes().map(t => t.key))
     const top = (votes: Map<string, number>) => [...votes].filter(([k]) => keys.has(k)).sort((a, b) => b[1] - a[1])[0]?.[0]
     const pick = (g: { ai: Map<string, number>, votes: Map<string, number> }) => top(g.ai) ?? top(g.votes)
-    for (const g of fresh) insert.run(newId('ent'), g.name, g.name, pick(g) ?? fallback, now(), now(), pid())
+    for (const g of fresh) {
+      // A stub holding the name (its facts' links, c184) becomes the page: same row, so the links stay.
+      const stub = stubFor(g.name)
+      if (stub) adoptStub(stub.id, { name: g.name, kind: pick(g) ?? fallback, origin: 'canon' })
+      else insert.run(newId('ent'), g.name, g.name, pick(g) ?? fallback, now(), now(), pid())
+    }
     for (const e of reguess) {
       const kind = pick(found.get(normName(analysisName(e)))!)
       if (kind && kind !== e.kind) setKind.run(kind, e.id)
     }
+    // A new page links the facts naming it as an object or answer too (a subject was linked already, to its stub or page).
+    if (fresh.length) linkProjectFacts()
   })
 }
 
 // Canon (and optionally pending) facts that name this entity as subject or object, by name or alias.
 // How many canon facts name each name (normalised), and the first of them: what a page's fact count and preview add up from.
 export function canonNameCounts() {
-  const facts = useDb().prepare(`select subject, predicate, object, value, statement from facts where project_id = ? and status = 'canon' order by rowid`).all(pid()) as { subject: string, predicate: string, object: string | null, value: string | null, statement: string }[]
+  const facts = useDb().prepare(`select subject, predicate, object, value, statement, speaker, participants from facts where project_id = ? and status = 'canon' order by rowid`).all(pid()) as { subject: string, predicate: string, object: string | null, value: string | null, statement: string, speaker: string | null, participants: string | null }[]
   const counts = new Map<string, number>()
   const first = new Map<string, string>()
   for (const f of facts) {
-    for (const n of new Set(factNames(f).map(normName))) {
+    for (const n of new Set(pageNames(f).map(normName))) {
       if (!n) continue
       counts.set(n, (counts.get(n) ?? 0) + 1)
       if (!first.has(n)) first.set(n, f.statement)
@@ -119,10 +129,56 @@ export function canonNameCounts() {
   return { counts, first }
 }
 
-export function factsAbout(e: EntityRow, statuses = ['canon']) {
+// The names a fact puts on pages: its subject, object and a detail's answer (factNames), a claim's speaker and a sentence's
+// participants (c184: a speaker's page lists what they said).
+export const pageNames = (f: { subject: string, predicate: string, object: string | null, value?: string | null, speaker?: string | null, participants?: string | null }) =>
+  [...factNames(f), f.speaker ?? null, ...participantsOf(f)]
+
+// The one rule for which facts sit on a page: a fact naming it (any name of the page, any role above) or linked to it
+// (fact_entities, c184). factsAbout lists a page's facts with it; entityFactCounts counts every page's with it, each fact once
+// per page, so the Entities list, the page header, MCP and Canon agree (c191f: a fact naming a page by its title and by an alias,
+// "Thomas’s full name: Dr. Thomas Brandt", was counted twice on the list).
+const namesPage = (f: Parameters<typeof pageNames>[0], names: Set<string>) => pageNames(f).some(n => n && names.has(normName(n)))
+
+// The ids of the facts on a page, any status. Review's ?entity= filter reads this too, so "Review these N" on the page opens
+// exactly the N it counts (c200: a candidate naming the page by an alias has no link to it, and the filter read links only).
+export function factIdsAbout(e: EntityRow) {
+  const d = useDb()
   const names = new Set(namesOf(e).map(normName))
-  return listFacts(`status in (${statuses.map(() => '?').join(', ')})`, ...statuses)
-    .filter(f => factNames(f).some(n => names.has(normName(n))))
+  const linked = new Set((d.prepare('select fact_id from fact_entities where entity_id = ? and project_id = ?').all(e.id, pid()) as { fact_id: string }[]).map(r => r.fact_id))
+  const facts = d.prepare('select id, subject, predicate, object, value, speaker, participants from facts where project_id = ? order by rowid')
+    .all(pid()) as { id: string, subject: string, predicate: string, object: string | null, value: string | null, speaker: string | null, participants: string | null }[]
+  return facts.filter(f => linked.has(f.id) || namesPage(f, names)).map(f => f.id)
+}
+
+// The facts on a page.
+export function factsAbout(e: EntityRow, statuses = ['canon']) {
+  return listFacts(`f.id in (select value from json_each(?)) and status in (${statuses.map(() => '?').join(', ')})`, JSON.stringify(factIdsAbout(e)), ...statuses)
+}
+
+// Per page: how many canon facts and pending candidates factsAbout lists for it, and the first canon statement (shown on a card
+// with no summary). One pass over the project's facts.
+export function entityFactCounts(entities: EntityRow[] = listEntities()) {
+  const d = useDb()
+  const byName = new Map<string, string[]>()
+  for (const e of entities) for (const n of new Set(namesOf(e).map(normName))) if (n) byName.set(n, [...(byName.get(n) ?? []), e.id])
+  const links = new Map<string, string[]>()
+  for (const r of d.prepare('select fact_id, entity_id from fact_entities where project_id = ?').all(pid()) as { fact_id: string, entity_id: string }[])
+    links.set(r.fact_id, [...(links.get(r.fact_id) ?? []), r.entity_id])
+  const out = new Map<string, { canon: number, pending: number, first: string | null }>()
+  const facts = d.prepare(`select id, status, subject, predicate, object, value, statement, speaker, participants from facts
+    where project_id = ? and status in ('canon', 'pending') order by rowid`).all(pid()) as { id: string, status: 'canon' | 'pending', subject: string, predicate: string, object: string | null, value: string | null, statement: string, speaker: string | null, participants: string | null }[]
+  for (const f of facts) {
+    const ids = new Set(links.get(f.id) ?? [])
+    for (const n of pageNames(f)) if (n) for (const id of byName.get(normName(n)) ?? []) ids.add(id)
+    for (const id of ids) {
+      const c = out.get(id) ?? { canon: 0, pending: 0, first: null }
+      c[f.status]++
+      if (f.status === 'canon' && c.first == null) c.first = f.statement
+      out.set(id, c)
+    }
+  }
+  return out
 }
 
 const mergeRows = () => useDb().prepare('select name_norm, name, canonical from entity_merges where project_id = ? order by rowid')
@@ -130,7 +186,7 @@ const mergeRows = () => useDb().prepare('select name_norm, name, canonical from 
 
 // Whether analysis already depends on this page's current name: canon or candidates use it, or names were merged into it.
 // A rename then pins it as the analysis name instead of letting it follow the title.
-export const identityInUse = (e: EntityRow) => factsAbout(e, ['canon', 'pending']).some(f => [f.subject, f.object].some(n => normName(n) === normName(e.name)))
+export const identityInUse = (e: EntityRow) => factsAbout(e, ['canon', 'pending']).some(f => [f.subject, f.object, f.speaker ?? null, ...participantsOf(f)].some(n => normName(n) === normName(e.name)))
   || mergeRows().some(m => normName(m.canonical) === normName(e.name))
 
 // Names and aliases must point at one page only, or mentions and fact links would be ambiguous. A name merged away belongs
@@ -230,6 +286,11 @@ export function planMerge(src: EntityRow, dst: EntityRow) {
 // name from now on, so later candidates follow the same identity.
 // Writes everything in the caller's transaction (the preview runs it in dryRun and rolls back).
 export function mergeEntities(src: EntityRow, dst: EntityRow, plan: ReturnType<typeof planMerge>) {
+  // Callers may have prepared a preview before waiting for the write lock. Never apply that stale identity plan.
+  const liveSource = getEntity(src.id), liveTarget = getEntity(dst.id)
+  const livePlan = planMerge(liveSource, liveTarget)
+  if (JSON.stringify([src, dst, plan, [...plan.apply.moved]]) !== JSON.stringify([liveSource, liveTarget, livePlan, [...livePlan.apply.moved]]))
+    throw fail(409, 'MERGE_CHANGED', 'The pages or facts changed. Review the merge again.')
   const d = useDb()
   const by = access().user.id
   const at = now()
@@ -242,11 +303,22 @@ export function mergeEntities(src: EntityRow, dst: EntityRow, plan: ReturnType<t
   const travelBefore = canon().filter(isTravel)
   const heldBefore = new Set(openConflicts.filter(c => holds(c, travelBefore)).map(c => c.id))
   const impactBefore = new Map(pending.map(c => [c.id, impactKey(c)]))
+  const sourceNames = new Set(namesOf(src).map(normName))
+  const scope = {
+    source: src.id, target: dst.id,
+    facts: [...new Set([...plan.facts.map(f => f.id), ...mergeLinkedFacts(src.id),
+      ...listFacts().filter(f => factNames(f).some(n => sourceNames.has(normName(n)))).map(f => f.id)])],
+    names: [...plan.apply.moved.keys()], conflicts: openConflicts.map(c => c.id), changes: pending.map(c => c.id),
+  }
+  const before = mergeRestoreRows(scope)
+  const portraits = mergePortraitSnapshot(src.id, dst.id, plan.portrait)
 
   const { apply } = plan
   const repoint = (n: string | null) => (n && apply.moved.has(normName(n)) ? plan.canonical : n)
   const upd = d.prepare('update facts set subject = ?, object = ? where id = ?')
   for (const f of plan.facts) upd.run(repoint(f.subject), repoint(f.object), f.id)
+  // The source page's facts are on the kept page now (fact_entities, c184); the snapshot above keeps the rows unmerge restores.
+  mergeFactLinks(src.id, dst.id)
   d.prepare(`update entities set analysis_name = ?, aliases = ?, fields = ?, summary = ?, notes = ?, updated_at = ?, updated_by = ? where id = ?`)
     .run(plan.canonical, JSON.stringify(apply.aliases), JSON.stringify(apply.fields), apply.summary, apply.notes, at, by, dst.id)
   if (plan.portrait === 'move') d.prepare('update entities set portrait_type = ?, portrait_at = ? where id = ?').run(src.portrait_type, at, dst.id)
@@ -282,6 +354,9 @@ export function mergeEntities(src: EntityRow, dst: EntityRow, plan: ReturnType<t
   const remember = d.prepare(`insert into entity_merges (name_norm, name, canonical, audit_id, merged_at, merged_by, project_id) values (?, ?, ?, ?, ?, ?, ?)
     on conflict (project_id, name_norm) do update set canonical = excluded.canonical, audit_id = excluded.audit_id, merged_at = excluded.merged_at, merged_by = excluded.merged_by`)
   for (const [norm, name] of mapped) remember.run(norm, name, plan.canonical, auditId, at, by, pid())
+  scope.conflicts = resolved.map(c => c.id)
+  before.conflicts = before.conflicts.filter(c => scope.conflicts.includes(String(c.id)) || scope.facts.includes(String(c.left_fact_id)) || scope.facts.includes(String(c.right_fact_id)))
+  recordMergeRestore(auditId, scope, before, portraits)
 
   return {
     audit_id: auditId, names_mapped: [...mapped.values()], images_moved: images,

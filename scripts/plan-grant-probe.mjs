@@ -77,7 +77,7 @@ async function account(name, studioName) {
   let studio = null
   if (studioName) {
     studio = (await c('/api/studios', { method: 'POST', body: { name: studioName } })).data
-    const p = await c('/api/projects', { method: 'POST', body: { name: `${studioName} project`, studio_id: studio.id, medium: 'game' } })
+    const p = await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `${studioName} project`, studio_id: studio.id, medium: 'game' } })
     if (p.status !== 200) throw new Error(`project for ${name}: ${p.status}`)
   }
   c.studio = studio

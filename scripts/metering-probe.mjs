@@ -96,7 +96,7 @@ try {
   ok(await owner('/api/auth/signup', { method: 'POST', body: { name: 'Meter Owner', email: `owner-${run}@metering-probe.test`, password: PASSWORD } }), 'owner signup')
   const studio = ok(await owner('/api/studios', { method: 'POST', body: { name: 'Meter Studio' } }), 'studio')
   studioId = studio.id
-  ok(await owner('/api/projects', { method: 'POST', body: { name: 'Meter', studio_id: studio.id } }), 'project')
+  ok(await owner('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Meter', studio_id: studio.id } }), 'project')
   // Agent activity is site-admin only (c155): the site admin reads it as a viewer of the owner's studio (the owner can't).
   const adminLink = ok(await owner('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } }), 'invite the site admin')
   ok(await admin(`/api/invites/${adminLink.token}/accept`, { method: 'POST' }), 'site admin joins as viewer')

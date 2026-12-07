@@ -69,7 +69,7 @@ try {
   await start()
   check('signup', (await c('/api/auth/signup', { method: 'POST', body: { name: 'Kai', email: `kai-${Date.now().toString(36)}@probe.test`, password: 'correct horse' } })).status, 200)
   const studio = (await c('/api/studios', { method: 'POST', body: { name: 'Crash Studio' } })).data
-  const project = (await c('/api/projects', { method: 'POST', body: { name: 'Crash window', studio_id: studio.id } })).data
+  const project = (await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Crash window', studio_id: studio.id } })).data
   // Only to keep this probe's request counts stable: a person keeps story days before the first import, so the AI's calendar
   // suggestion (c145, tested in calendar-suggest-probe) makes no model call here.
   check('story days kept', (await c(`/api/projects/${project.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } })).status, 200)

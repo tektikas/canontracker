@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // The button under a capped list: how many more come with one click, and how many are left in all.
-defineProps<{ rest: number, step: number, noun?: string }>()
+const props = defineProps<{ rest: number, step: number, noun?: string }>()
 defineEmits<{ more: [] }>()
+const count = computed(() => Math.min(props.step, props.rest))
+// "Show 1 more candidate": the noun is given in the plural ("candidates", "older events") and said once for one.
+const nounText = computed(() => (props.noun ? ` ${count.value === 1 ? props.noun.replace(/s$/, '') : props.noun}` : ''))
 </script>
 
 <template>
   <button v-if="rest > 0" type="button" class="show-more" @click="$emit('more')">
-    Show {{ Math.min(step, rest) }} more{{ noun ? ` ${noun}` : '' }} <span class="faint">· {{ rest }} not shown</span>
+    Show {{ count }} more{{ nounText }} <span class="faint">· {{ rest }} not shown</span>
   </button>
 </template>
 

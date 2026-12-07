@@ -53,7 +53,7 @@ const run = Date.now().toString(36)
 const METRICS_ADMIN = process.env.METRICS_ADMIN_EMAIL
 assert.equal((await (METRICS_ADMIN ? api('/api/auth/login', { email: METRICS_ADMIN, password: 'correct horse battery staple' }) : api('/api/auth/signup', { name: 'Contract', email: `contract-${run}@meta-probe.test`, password: 'correct horse' }))).status, 200)
 const studio = (await api('/api/studios', { name: 'Contract Studio' })).data
-assert.equal((await api('/api/projects', { name: 'Contract', studio_id: studio.id })).status, 200)
+assert.equal((await api('/api/projects', { auto_extract: true, name: 'Contract', studio_id: studio.id })).status, 200)
 
 // 1. Extraction. A sample loads from its recording even in meta mode (no model call); then re-extracting its 3 documents makes
 // one chat call each. The real envelope parses; its content is a verdict object, not {"candidates":[…]}, so no candidates

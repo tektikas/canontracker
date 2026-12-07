@@ -126,7 +126,7 @@ async function owner(label, email = `${label}-${run}@wallet-probe.test`, keepDay
   const c = client()
   ok(await c('/api/auth/signup', { method: 'POST', body: { name: `Wallet ${label}`, email, password: PASSWORD } }), `${label} signup`)
   const studio = ok(await c('/api/studios', { method: 'POST', body: { name: `Wallet ${label}` } }), `${label} studio`)
-  const project = ok(await c('/api/projects', { method: 'POST', body: { name: `Wallet ${label}`, studio_id: studio.id } }), `${label} project`)
+  const project = ok(await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Wallet ${label}`, studio_id: studio.id } }), `${label} project`)
   if (keepDays) ok(await c(`/api/projects/${project.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), `${label} keeps story days`)
   return { c, studio, project, email, me: (await c('/api/me')).data.user }
 }
@@ -463,7 +463,7 @@ try {
     const email = `loop-${run}-alias${i}@wallet-probe.test`
     check(`loop: e-mail changed in Profile (${i}), a confirmation mail sent`, ok(await loop.c('/api/account/profile', { method: 'PATCH', body: { name: 'Wallet loop', email } }), 'change e-mail').mail, 'sent')
     const st = ok(await loop.c('/api/studios', { method: 'POST', body: { name: `Wallet loop ${i}` } }), 'loop studio')
-    ok(await loop.c('/api/projects', { method: 'POST', body: { name: `Wallet loop ${i}`, studio_id: st.id } }), 'loop project')
+    ok(await loop.c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Wallet loop ${i}`, studio_id: st.id } }), 'loop project')
     const v = await verify({ email })
     const lw = await wallet(loop.c)
     check(`loop: studio ${i} under the new address gets no second allowance`, [v.free_ai, lw.free.state, lw.has_allowance, lw.blocked], ['already', 'used_elsewhere', false, 'out_of_credit'])
@@ -532,7 +532,7 @@ try {
   w = await wallet(d.c)
   check('Individual: allowance on, nothing used, no included dollars shown', [w.plan, w.has_allowance, w.allowance_used_pct, w.included_usd, w.allowance_used_usd, w.period.start], ['individual', true, 0, null, null, start])
   const as = ok(await admin('/api/studios', { method: 'POST', body: { name: 'Admin studio' } }), 'admin studio')
-  ok(await admin('/api/projects', { method: 'POST', body: { name: 'Admin story', studio_id: as.id } }), 'admin project')
+  ok(await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Admin story', studio_id: as.id } }), 'admin project')
   const aw = ok(await admin('/api/billing/wallet'), 'site admin wallet')
   check('a site admin’s own wallet still carries dollar fields', [typeof aw.margin_pct, aw.trial.amount_usd], ['number', 1])
   const [dd] = await upload(d.c, [scene(3)])
@@ -654,7 +654,7 @@ try {
   // A customer reads shares there; a site admin is not a customer. A real call spends credits, then a removal: neither may read
   // "Added" or come out blank, and the sign is the ledger's.
   const adminStudio = ok(await admin('/api/studios', { method: 'POST', body: { name: 'Wallet site admin' } }), 'site admin studio')
-  const adminProject = ok(await admin('/api/projects', { method: 'POST', body: { name: 'Wallet site admin', studio_id: adminStudio.id } }), 'site admin project')
+  const adminProject = ok(await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Wallet site admin', studio_id: adminStudio.id } }), 'site admin project')
   ok(await admin(`/api/projects/${adminProject.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), 'site admin keeps story days')
   ok(await admin('/api/admin/wallets/adjust', { method: 'POST', body: { studio_id: adminStudio.id, amount_usd: 5, note: 'probe: admin credit' } }), 'admin credit')
   await queue([reply(80_000, 100_000)]) // $0.48 of cost = $0.60 of credits

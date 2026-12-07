@@ -21,7 +21,7 @@ export function projectLanguage(projectId?: string) {
 // the human-readable fields that are written in the project's language; every other field keeps the format its prompt gives,
 // because the deterministic engines read it (analysis.ts, shared/utils/detail.ts, cleanOpinions, groundReport). Names are never
 // translated and quotes are always the source's exact words.
-export type LanguagePurpose = 'extract' | 'answer' | 'rule_check' | 'critic' | 'research' | 'continuity' | 'reword' | 'entity'
+export type LanguagePurpose = 'extract' | 'answer' | 'rule_check' | 'critic' | 'research' | 'continuity' | 'reword' | 'entity' | 'entity_facts' | 'entity_names'
 const NAMES = (l: string) => `Names stay exactly as the source writes them: never translate, transliterate or respell a name (a person, place, item, group or title); add only the grammatical endings ${l} needs after a name.`
 export const LANGUAGE_RULES: Record<LanguagePurpose, (l: string) => string> = {
   extract: l => `Language: this project's language is ${l}. Write every "statement" in ${l}, even when the document, or part of it, is in another language. ${NAMES(l)} "subject" and "object" are those names as written. "quote" is the document's exact text in whatever language it is in, never translated. "value" keeps the text's own words. kind, predicate (English snake_case, as above), subject_type, object_type, document_kind and time keep the formats above.`,
@@ -31,6 +31,8 @@ export const LANGUAGE_RULES: Record<LanguagePurpose, (l: string) => string> = {
   continuity: l => `Language: this project's language is ${l}. Write "summary", each finding's "explanation" and "fix", and each claim's "statement" in ${l}. ${NAMES(l)} "sentence" is the text's exact words, never translated. kind and severity are the listed words; a claim's subject and object are the names canon uses, its predicate English snake_case, its times in the story-time format; tool arguments keep the formats the tools give.`,
   research: l => `Language: this project's language is ${l}. Write "answer", "why", each claim's "text", and a follow-up's "question" and "options" in ${l}. ${NAMES(l)} Each source "quote" is the page's exact sentence in its own language, never translated. kind, verdict, basis and tool are the listed words. Search in whatever language finds the best sources.`,
   reword: l => `Language: write every "statement" in ${l}. ${NAMES(l)}`,
+  entity_facts: l => `Language: this project's language is ${l}. Write every "statement" in ${l}, even when the document, or part of it, is in another language. ${NAMES(l)} "subject", "about" and "speaker" are those names as written. "quote" is the document's exact text in whatever language it is in, never translated. "value" keeps the text's own words. attribute, compare, existing_id and time keep the formats above.`,
+  entity_names: l => `Language: this project's language is ${l}. An unnamed entity's "name" is a short description written in ${l} (a document in another language keeps its own words translated into ${l}); every other "name", "aliases" and "same_as" are names exactly as the document writes them. ${NAMES(l)} "quote" is the document's exact text in whatever language it is in, never translated. type and intent keep the formats above.`,
   entity: l => `Language: this project's language is ${l}. Write "summary" and every fact's "statement" in ${l}, even when the document, or part of it, is in another language. ${NAMES(l)} "name", "aliases", "subject" and "object" are those names as written. "quote" is the document's exact text in whatever language it is in, never translated. "value" keeps the text's own words. type, kind, predicate (English snake_case), object_type and time keep the formats above.`,
 }
 export const languageRule = (purpose: LanguagePurpose, projectId?: string) => LANGUAGE_RULES[purpose](projectLanguage(projectId).name)
@@ -56,7 +58,7 @@ export function detectOnImport(projectId: string, documentId: string, content: s
 // --- Rewording --------------------------------------------------------------------------------------------------------
 interface WordingRow { id: string, statement: string, subject: string, predicate: string, object: string | null, value: string | null, time_label: string | null, status: string }
 const quoteOf = () => {
-  const q = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 order by rowid limit 1')
+  const q = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 and repinned_to is null order by rowid limit 1')
   return (id: string) => (q.get(id) as { quote: string } | undefined)?.quote ?? null
 }
 /** Facts of a status whose statement the detector reads as another language (or a mix): the ones a person is told about, the
@@ -151,11 +153,9 @@ export function confirmCanonWording(items: { id: string, from: string, to: strin
     const cur = db.prepare('select statement, status from facts where id = ? and project_id = ?')
     const version = db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
       origin, model_id, version, supersedes_id, created_at, decided_at, rationale, decided_by, decided_token, project_id, created_by, proposed_by_token, proposed_by_user,
-      subject_type, object_type, timeline_id)
+      subject_type, object_type, timeline_id, speaker, participants)
       select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', confidence, 'translation', null, version + 1, id, ?, ?, ?, ?, null,
-      project_id, created_by, proposed_by_token, proposed_by_user, subject_type, object_type, timeline_id from facts where id = ? and project_id = ? and status = 'canon' and statement = ?`)
-    const evidence = db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id, checked_version)
-      select 'ev_' || lower(hex(randomblob(8))), ?, document_id, passage_id, quote, verified, support, project_id, checked_version from evidence where fact_id = ? order by rowid`)
+      project_id, created_by, proposed_by_token, proposed_by_user, subject_type, object_type, timeline_id, speaker, participants from facts where id = ? and project_id = ? and status = 'canon' and statement = ?`)
     const supersede = db.prepare(`update facts set status = 'superseded' where id = ?`)
     for (const it of items) {
       const want = Buffer.from(sign(it), 'hex'), got = Buffer.from(it.token, 'hex')
@@ -166,8 +166,9 @@ export function confirmCanonWording(items: { id: string, from: string, to: strin
       const newId_ = newId('fact')
       const at = now()
       version.run(newId_, it.to, at, at, `Wording in ${lang.name}: proposed by the AI, confirmed by a person.`, by, it.id, pid(), it.from)
-      evidence.run(newId_, it.id)
+      copyCitations(it.id, newId_, { checked: true }) // the same citations and their re-pin history (c181)
       supersede.run(it.id)
+      copyFactLinks(it.id, newId_) // the same pages as the version it replaces (c184)
       audit('fact.reworded', 'fact', newId_, { superseded_fact_id: it.id, from: it.from, to: it.to, language: lang.name, decision: 'confirmed', proposed_by: 'ai' })
       applied.push({ id: it.id, new_fact_id: newId_ })
     }

@@ -52,7 +52,7 @@ const enter = METRICS_ADMIN
   : await a('/api/auth/signup', { method: 'POST', body: { name: 'Ren', email: `ren-${run}@probe.test`, password: 'correct horse' } })
 eq('signed in', enter.status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: `Timelines ${run}` } })).data
-const project = (await a('/api/projects', { method: 'POST', body: { name: 'Before They Come (probe)', studio_id: studio.id, medium: 'game' } })).data
+const project = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Before They Come (probe)', studio_id: studio.id, medium: 'game' } })).data
 ok('project created', project?.id, project)
 
 // ---- the story: trunk chapters and two branch chapters, canon authored by a person with verbatim quotes ----
@@ -305,7 +305,7 @@ if (dbPath) {
   const recorded = JSON.parse(readFileSync(new URL('../server/assets/continuity/recorded.json', import.meta.url), 'utf8'))
   const DRAFT = recorded.find(r => r.text.includes('Saltgate')).text
   const WATCH = 'Captain Rourke stands watch at the Bell Gate from 21:00 to 22:00 on Day 2.'
-  const ash = (await a('/api/projects', { method: 'POST', body: { name: 'Ashbell (timelines probe)', studio_id: studio.id } })).data
+  const ash = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell (timelines probe)', studio_id: studio.id } })).data
   eq('the Ashbell Pass loads', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass', expect_project: ash.id } })).status, 200)
   const pend = (await a('/api/facts?status=pending')).data
   eq('its verified candidates are accepted', (await a('/api/facts/accept-verified', { method: 'POST', body: { items: pend.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
@@ -333,7 +333,7 @@ if (dbPath) {
 
 // ---- the gold metrics are the same with no timelines and with an empty branch ----
 if (METRICS_ADMIN) {
-  const gold = (await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide (timelines probe)', studio_id: studio.id } })).data
+  const gold = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide (timelines probe)', studio_id: studio.id } })).data
   ok('a Broken Tide project', gold?.id, gold)
   eq('Broken Tide loads', (await a('/api/demo/load', { method: 'POST', body: { set: 'broken-tide', expect_project: gold.id } })).status, 200)
   for (const f of (await a('/api/facts?status=pending')).data) {

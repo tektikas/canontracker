@@ -35,7 +35,7 @@ async function account(n) {
   const r = await c('/api/auth/signup', { method: 'POST', body: { name: n, email: `${n.toLowerCase()}-${run}@palette-probe.test`, password: 'correct horse battery staple' } })
   assert.equal(r.status, 200, `signup ${n}: ${JSON.stringify(r.data)}`)
   const studio = (await c('/api/studios', { method: 'POST', body: { name: `${n} studio` } })).data
-  assert.equal((await c('/api/projects', { method: 'POST', body: { name: `${n} world`, studio_id: studio.id } })).status, 200)
+  assert.equal((await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `${n} world`, studio_id: studio.id } })).status, 200)
   return c
 }
 

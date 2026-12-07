@@ -68,7 +68,7 @@ await fetch(`${fake}/_queue`, { method: 'DELETE' })
 
 ok(await api('/api/auth/signup', { method: 'POST', body: { name: 'Nell Probe', email: `v10-${run}@extract-v10-probe.test`, password: 'correct horse battery staple' } }), 'signup')
 const studio = ok(await api('/api/studios', { method: 'POST', body: { name: 'Extract Studio' } }), 'studio')
-const project = ok(await api('/api/projects', { method: 'POST', body: { name: `Harbour (${run})`, studio_id: studio.id, medium: 'prose' } }), 'project')
+const project = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Harbour (${run})`, studio_id: studio.id, medium: 'prose' } }), 'project')
 // A person keeps story days first: the AI's calendar suggestion (c145) then makes no call, so every request counted is extraction.
 ok(await api(`/api/projects/${project.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), 'keep story days')
 
@@ -129,7 +129,7 @@ check('the same list without it is accepted', accepted.accepted.length, 3)
 await sent('no model request for a decision', 0)
 
 // ---------- 4. A sample load on a live server replays its recording as recorded ----------
-const sample = ok(await api('/api/projects', { method: 'POST', body: { name: `Sample (${run})`, studio_id: studio.id, medium: 'game' } }), 'sample project')
+const sample = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Sample (${run})`, studio_id: studio.id, medium: 'game' } }), 'sample project')
 ok(await api(`/api/projects/${sample.id}/switch`, { method: 'POST' }), 'switch')
 ok(await api('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } }), 'load Broken Tide')
 await sent('the sample load', 0)
@@ -137,7 +137,7 @@ const replayed = id => db.prepare(`select distinct prompt_version, model_id from
 check('a recording that names no prompt replays at the fallback (extract-v9), not the new prompt\'s', replayed(sample.id), [['extract-v9', 'mock:recorded-fixtures']])
 check('… and so do its candidates', [...new Set((await pending()).map(f => f.origin))], ['model:extract-v9'])
 // Sherlock's recording names its prompt ("prompt extract-v4" in its candidates.json note): its replay records that version.
-const holmes = ok(await api('/api/projects', { method: 'POST', body: { name: `Holmes (${run})`, studio_id: studio.id, medium: 'prose' } }), 'Sherlock project')
+const holmes = ok(await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Holmes (${run})`, studio_id: studio.id, medium: 'prose' } }), 'Sherlock project')
 ok(await api(`/api/projects/${holmes.id}/switch`, { method: 'POST' }), 'switch')
 ok(await api('/api/demo/load', { method: 'POST', body: { set: 'sherlock-holmes' } }), 'load Sherlock Holmes')
 await sent('the Sherlock load', 0)

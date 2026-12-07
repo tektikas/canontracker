@@ -24,7 +24,7 @@ async function owner(name) {
   const c = client()
   assert.equal((await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' } })).status, 200)
   const studio = (await c('/api/studios', { method: 'POST', body: { name: `${name} Studio` } })).data
-  const project = (await c('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })).data
+  const project = (await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })).data
   return { c, studio, project }
 }
 const search = async (c, q) => (await c(`/api/search?q=${encodeURIComponent(q)}`))
@@ -105,7 +105,7 @@ check('another studio sees none of it', [r.facts, r.entities, r.documents, r.not
 r = (await search(bob.c, 'lantern')).data
 check('another studio: notes empty', r.notes, [])
 // A second project of the same owner is empty until it has content.
-const second = (await ada.c('/api/projects', { method: 'POST', body: { name: 'Second', studio_id: ada.studio.id } })).data
+const second = (await ada.c('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Second', studio_id: ada.studio.id } })).data
 await ada.c(`/api/projects/${second.id}/switch`, { method: 'POST' })
 r = (await search(ada.c, alias)).data
 check('another project in the same studio is isolated', [r.facts, r.entities, r.documents, r.notes].map(g => g.length), [0, 0, 0, 0])

@@ -352,7 +352,7 @@ async function restore(e: LogEntry) {
       </UiPanel>
     </template>
 
-    <UiPanel v-else-if="tab === 'prices'" title="Prices" description="What each model costs us, in USD. Prices come from the AI connection’s model list; a value typed here overrides that one field. Clear the override to go back to the connection’s price.">
+    <UiPanel v-else-if="tab === 'prices'" title="Prices" description="What each model costs us, in USD. Prices come from the AI connection’s model list; a value typed here overrides that one field. Clear the override to go back to the connection’s price. An aiproxy combo is priced like the model behind it; the connection lists that model's price.">
       <p class="small muted wallet-note">With the AI wallet on, a model with no price from either is refused: every text model must be priced before the wallet can be turned on; images and voice stay refused until they have a price.</p>
       <ul class="rows">
         <li v-for="p in data.prices" :key="p.key" class="setting price-row">

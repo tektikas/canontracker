@@ -115,7 +115,7 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 await api('/api/auth/signup', { method: 'POST', body: { name: 'Hel Probe', email: `help-${run}@probe.test`, password: 'correct horse battery' } })
 const studio = await api('/api/studios', { method: 'POST', body: { name: 'Help Probe Studio' } })
-const project = await api('/api/projects', { method: 'POST', body: { name: 'Help probe', studio_id: studio.id } })
+const project = await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Help probe', studio_id: studio.id } })
 await api('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } })
 const doc = (await api('/api/documents'))[0]
 const entity = (await api('/api/entities'))[0] ?? await api('/api/entities', { method: 'POST', body: { name: 'Mara', kind: 'character' } })

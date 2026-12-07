@@ -8,14 +8,15 @@
 // A whole book in one file comes back split into chapters (server: importManuscript): one row for the book ("Dracula.txt →
 // 27 chapters in the folder Dracula", "12 of 27 read") with each chapter's status folded under it. "Keep as one document"
 // (useKeepWhole, a checkbox in the Library header and in this panel) sends keep_whole=1 instead.
-// Each batch of text files first asks their role (server/utils/document-role.ts): Canon source (the default: the AI reads it
-// and proposes candidates) or Reference (research material: searchable, read by Research, never sent to Review). The choice
-// applies to new documents; a new version keeps its document's role. Audio is always a canon source.
+// Each batch of text files first asks their library type (card c190, shared/utils/document-type.ts): Works (and its state, Draft
+// unless chosen), World, Research or Notes. Works and World are read by the AI, which proposes candidates; Research and Notes are
+// searchable and never sent to Review. The choice applies to new documents; a new version keeps its document's type. Audio is
+// always Works · draft (a transcript is the story's own text), so a batch of only audio skips the question.
 const props = defineProps<{ folder?: { id: string, label: string } | null }>()
 const emit = defineEmits<{ uploaded: [] }>()
 const keepWhole = useKeepWhole()
 
-type Result = { status: string, role?: DocumentRole, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
+type Result = { status: string, role?: DocumentRole, type?: LibraryType, work_state?: WorkState | null, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, repinned_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
 // A split book: its folder, counts and one result per chapter (front matter included).
 type BookResult = Result & { book?: string, chapters?: number, added?: number, versions?: number, unchanged?: number, failed?: number, dropped?: string[], parts?: Result[] }
 interface Item {
@@ -40,27 +41,30 @@ const input = ref<HTMLInputElement>()
 const pick = () => input.value?.click()
 defineExpose({ pick })
 
-// The role dialog: held files wait here until the person picks a role (or cancels, which drops them).
-const askRole = ref(false)
-const batchRole = ref<DocumentRole>('canon')
+// The type dialog: held files wait here until the person picks a type (or cancels, which drops them).
+type Chosen = { type: LibraryType, state: WorkState }
+const askType = ref(false)
+const batchType = ref<LibraryType>('works')
+const batchState = ref<WorkState>('draft')
 const held = shallowRef<File[] | null>(null)
 const heldText = computed(() => (held.value ?? []).filter(f => !AUDIO_UPLOAD.test(f.name)).length)
 const heldAudio = computed(() => (held.value ?? []).length - heldText.value)
-watch(askRole, (open) => { if (!open) held.value = null })
+watch(askType, (open) => { if (!open) held.value = null })
 function add(files: File[]) {
   if (!files.length) return
-  if (!files.some(f => !AUDIO_UPLOAD.test(f.name) && !uploadProblem(f))) return start(files, 'canon')
+  if (!files.some(f => !AUDIO_UPLOAD.test(f.name) && !uploadProblem(f))) return start(files, { type: 'works', state: 'draft' })
   held.value = files
-  batchRole.value = 'canon'
-  askRole.value = true
+  batchType.value = 'works'
+  batchState.value = 'draft'
+  askType.value = true
 }
-function confirmRole() {
+function confirmType() {
   const files = held.value
   held.value = null
-  askRole.value = false
-  if (files) start(files, batchRole.value)
+  askType.value = false
+  if (files) start(files, { type: batchType.value, state: batchState.value })
 }
-async function start(files: File[], role: DocumentRole) {
+async function start(files: File[], chosen: Chosen) {
   const fresh: Item[] = files.map((f) => {
     const problem = uploadProblem(f)
     return { key: ++seq, name: f.name, size: f.size, audio: AUDIO_UPLOAD.test(f.name), state: problem ? 'error' : 'queued', error: problem ?? undefined }
@@ -68,16 +72,16 @@ async function start(files: File[], role: DocumentRole) {
   // Newest batch on top; finished rows from earlier batches stay until cleared.
   items.value = [...fresh, ...items.value]
   const folderId = props.folder?.id ?? null
-  pending.push(...fresh.map((it, i) => [it, files[i]!, folderId, role] as const).filter(([it]) => it.state === 'queued'))
+  pending.push(...fresh.map((it, i) => [it, files[i]!, folderId, chosen] as const).filter(([it]) => it.state === 'queued'))
   if (!draining) await drain()
 }
-const pending: (readonly [Item, File, string | null, DocumentRole])[] = []
+const pending: (readonly [Item, File, string | null, Chosen])[] = []
 let draining = false
 async function drain() {
   draining = true
   let any = false
   while (pending.length) {
-    const [shown, file, folderId, role] = pending.shift()!
+    const [shown, file, folderId, chosen] = pending.shift()!
     const it = items.value.find(i => i.key === shown.key)
     if (!it) continue
     it.state = 'uploading'
@@ -87,7 +91,10 @@ async function drain() {
     if (folderId) form.append('folder_id', folderId)
     form.append('background', '1')
     if (keepWhole.value) form.append('keep_whole', '1')
-    if (!it.audio) form.append('role', role)
+    if (!it.audio) {
+      form.append('type', chosen.type)
+      if (chosen.type === 'works') form.append('work_state', chosen.state)
+    }
     try {
       const r = (await $fetch<{ results: BookResult[] }>(it.audio ? '/api/recordings' : '/api/documents', { method: 'POST', body: form })).results[0]!
       it.result = r
@@ -183,21 +190,11 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
     </div>
   </Teleport>
 
-  <UiDialog v-model:open="askRole" :title="`Add ${heldText === 1 && !heldAudio ? (held?.[0]?.name ?? '1 file') : counted((held ?? []).length, 'file')}`" @submit="confirmRole">
-    <fieldset class="role-pick" data-test="upload-role">
-      <legend class="small">How should CanonTracker use {{ heldText === 1 ? 'it' : 'them' }}?</legend>
-      <label class="role-opt" :class="{ on: batchRole === 'canon' }">
-        <input v-model="batchRole" type="radio" name="upload-role" value="canon">
-        <span><b>Canon source</b><span class="small muted">The AI reads it and proposes facts for Review.</span></span>
-      </label>
-      <label class="role-opt" :class="{ on: batchRole === 'reference' }">
-        <input v-model="batchRole" type="radio" name="upload-role" value="reference">
-        <span><b>Reference</b><span class="small muted">Research material: searchable and read by Research, never sent to Review.</span></span>
-      </label>
-    </fieldset>
-    <p class="small faint">A new version keeps its document’s role. You can change it later in the Library.<template v-if="heldAudio"> Audio is always a canon source.</template></p>
+  <UiDialog v-model:open="askType" :title="`Add ${heldText === 1 && !heldAudio ? (held?.[0]?.name ?? '1 file') : counted((held ?? []).length, 'file')}`" @submit="confirmType">
+    <LibraryTypePick v-model:type="batchType" v-model:state="batchState" name="upload" :legend="`What ${heldText === 1 ? 'is it' : 'are they'}?`" />
+    <p class="small faint">{{ batchType === 'works' || batchType === 'world' ? 'The AI reads it and proposes facts for Review.' : (batchType === 'notes' ? 'Searchable, and Research can read it. Nothing is sent to Review.' : 'Searchable. Nothing is sent to Review, and Research doesn’t read it.') }} A new version keeps its document’s type. You can change it later in the Library.<template v-if="heldAudio"> A new recording is always Works · draft; a new version of one keeps its document’s type.</template></p>
     <template #actions>
-      <UiButton variant="ghost" @click="askRole = false">Cancel</UiButton>
+      <UiButton variant="ghost" @click="askType = false">Cancel</UiButton>
       <UiButton type="submit" variant="primary" icon="upload" autofocus>Upload<UiSendKey /></UiButton>
     </template>
   </UiDialog>
@@ -231,7 +228,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
             <template v-else-if="i.state === 'uploading'">{{ i.audio ? 'Transcribing the audio…' : 'Uploading…' }}</template>
             <span v-else-if="i.state === 'error'" class="bad-text">{{ i.error }}</span>
             <template v-else-if="i.result?.status === 'split'">
-              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b><template v-if="i.result.parts?.some(p => p.role === 'reference')"> · as reference, not sent to Review</template>
+              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b><template v-if="i.result.parts?.[0]?.type"> · filed as {{ documentTypeText(i.result.parts[0].type, i.result.parts[0].work_state) }}</template><template v-if="i.result.parts?.some(p => p.role === 'reference')"> (not sent to Review)</template>
               <template v-if="(i.result.parts?.length ?? 0) > (i.result.chapters ?? 0)"> (and the front matter)</template>
               <template v-if="i.result.versions"> · {{ counted(i.result.versions, 'new version') }}</template>
               <template v-if="i.result.unchanged"> · {{ i.result.unchanged }} unchanged</template>
@@ -247,12 +244,14 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
               <template v-if="i.result.same_name_in"> · a separate document: the {{ i.name }} {{ i.result.same_name_in.folder ? `in ${i.result.same_name_in.folder}` : 'in the Library root' }} is unchanged</template>
               <template v-if="i.result.duration_ms != null"> · {{ clockMs(i.result.duration_ms) }} transcribed</template>
               · {{ counted(i.result.passages ?? 0, i.result.duration_ms != null ? 'timed passage' : 'passage') }}
-              <template v-if="i.result.role === 'reference'">· Reference: searchable, not sent to Review</template>
+              <template v-if="i.result.type">· filed as {{ documentTypeText(i.result.type, i.result.work_state) }}</template>
+              <template v-if="i.result.role === 'reference'"> (searchable, not sent to Review)</template>
               <template v-else-if="!i.result.extraction">· {{ counted(i.result.candidates ?? 0, 'candidate') }}{{ i.result.candidates ? ' sent to Review' : '' }}<template v-if="i.result.skipped"> ({{ i.result.skipped }} already in the project)</template></template>
               <template v-if="i.result.word_notes"> · {{ counted(i.result.word_notes, 'Word comment') }} added as {{ i.result.word_notes === 1 ? 'a note' : 'notes' }}</template>
               <template v-if="i.result.evidence_moved"> · {{ counted(i.result.evidence_moved, 'pending candidate') }} now {{ i.result.evidence_moved === 1 ? 'cites' : 'cite' }} v{{ i.result.version }}</template>
-              <template v-if="i.result.stale_facts">
-                · <NuxtLink to="/canon?recheck=1" class="warn-text">{{ i.result.outdated_facts ? `${counted(i.result.outdated_facts, 'canon fact')} lost ${i.result.outdated_facts === 1 ? 'its' : 'their'} quote` : 'no canon quote lost' }}<template v-if="i.result.stale_facts - (i.result.outdated_facts ?? 0)">, {{ i.result.stale_facts - (i.result.outdated_facts ?? 0) }} unchanged to confirm</template></NuxtLink>
+              <template v-if="i.result.repinned_facts"> · {{ counted(i.result.repinned_facts, 'canon fact') }} kept, now citing v{{ i.result.version }}</template>
+              <template v-if="i.result.outdated_facts">
+                · <NuxtLink to="/canon?recheck=1" class="warn-text">{{ counted(i.result.outdated_facts, 'canon fact') }} lost support</NuxtLink>
               </template>
               <span v-if="i.result.extraction_error" class="bad-text"> · Extraction failed: {{ i.result.extraction_error }}</span>
             </template>
@@ -298,12 +297,6 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
 .up-result { margin: 0; color: var(--muted); }
 .bad-text { color: var(--bad); }
 .warn-text { color: var(--warn); }
-.role-pick { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; }
-.role-pick legend { margin-bottom: var(--s-2); color: var(--muted); }
-.role-opt { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--ink); cursor: pointer; }
-.role-opt.on { border-color: var(--action-edge); background: var(--accent-soft); }
-.role-opt input { width: 16px; height: 16px; margin-top: 3px; flex: none; accent-color: var(--action-edge); }
-.role-opt > span { display: grid; gap: 2px; }
 .keep { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
 .parts summary { cursor: pointer; color: var(--muted); }
 .parts ol { margin: 6px 0 0; padding-left: var(--s-5); display: grid; gap: 4px; max-height: 240px; overflow-y: auto; }

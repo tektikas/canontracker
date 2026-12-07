@@ -8,7 +8,7 @@
 // Asserts: the dry run changes nothing and prints fact_ids_sha256; a wrong --expect, a swapped set of the same size (reopened one,
 // rejected another: --expect-sha256 differs), --expect 0, an --actor that is no user, a lock not had within 5 s, a blocking reference (conflict, a kept fact's supersedes_id, a critic
 // opinion's duplicate_of, a task path), canon history, a running re-run and an unknown schema version are refused with nothing
-// changed; --apply deletes exactly the rejected facts with their evidence and critic opinions, cleans the re-run id lists, writes
+// changed; --apply deletes exactly the rejected facts with their evidence, critic opinions and fact_entities links (c184), cleans the re-run id lists, writes
 // one candidates.purged event, leaves every other row of every table byte-identical (pending candidates, the other project,
 // audit_events, model_calls), and no row outside the history tables names a deleted id (scanned independently here); it waits
 // for another connection's write lock (WAL, busy_timeout) instead of failing.
@@ -196,7 +196,7 @@ const ok = msg => { passed++; console.log(`ok  ${msg}`) }
   assert.match(r.out, new RegExp(`5  closed by review re-run ${RUN}`))
   assert.match(r.out, /2  rejected by a person/)
   assert.match(r.out, /1  rejected by the system/)
-  assert.match(r.out, /delete 8 evidence, 7 critic_opinions, 8 facts/)
+  assert.match(r.out, /delete 8 evidence, 7 critic_opinions, 0 fact_entities links, 8 facts/)
   assert.match(r.out, /update 1 review_rerun_docs rows/)
   assert.match(r.out, /model_calls\.input_refs\s+1 rows {2}kept \(history\)/)
   // id columns are scanned too (json_each has an id column of its own that once shadowed them).
@@ -349,7 +349,7 @@ const runAsync = (f, a) => new Promise((res) => {
   const r = await runAsync(f, [...base, ...apply])
   assert.equal(r.code, 0, r.out)
   assert.ok(Date.now() - t0 >= 1000, 'it waited for the other writer')
-  assert.match(r.out, /Committed \(write lock held \d+ ms\): deleted 8 facts, 8 evidence, 7 critic_opinions; 2 review_rerun_docs column\(s\) cleaned/)
+  assert.match(r.out, /Committed \(write lock held \d+ ms\): deleted 8 facts, 8 evidence, 7 critic_opinions, 0 fact_entities links; 2 review_rerun_docs column\(s\) cleaned/)
   assert.match(r.out, /Post-check after commit: 0 rows/)
   assert.match(r.out, /OK: no orphans; pending and every kept fact byte-identical/)
   const after = dump(f)
@@ -417,7 +417,7 @@ const oldBase = [...OLD, '--expect', String(OLD_EXPECT), '--expect-sha256', OLD_
   assert.match(r.out, /\n {6}2 {2}model:extract-v10\n/)
   assert.match(r.out, /A review re-run would close these 8 pending candidates as rejected\./)
   assert.match(r.out, /\(d\) Running in this project.*\n {2}nothing/)
-  assert.match(r.out, /delete 7 evidence, 3 critic_opinions, 7 facts/)
+  assert.match(r.out, /delete 7 evidence, 3 critic_opinions, 0 fact_entities links, 7 facts/)
   assert.match(r.out, /update 1 review_rerun_docs rows/)
   assert.match(r.out, new RegExp(`Apply with: --target old-pending --expect 7 --expect-sha256 ${OLD_SHA} --apply`))
   assert.deepEqual(dump(f), before, 'a dry run writes nothing')
@@ -489,7 +489,7 @@ refused('old-pending: a continuity answer citing a target', d => d.prepare(`inse
   assert.equal(ids.length, 7 + 7 + 3)
   const r = run(f, ...oldBase, '--apply', '--actor', 'system', '--reason', REASON, '--settle', '0')
   assert.equal(r.code, 0, r.out)
-  assert.match(r.out, /Committed \(write lock held \d+ ms\): deleted 7 facts, 7 evidence, 3 critic_opinions; 2 review_rerun_docs column\(s\) cleaned/)
+  assert.match(r.out, /Committed \(write lock held \d+ ms\): deleted 7 facts, 7 evidence, 3 critic_opinions, 0 fact_entities links; 2 review_rerun_docs column\(s\) cleaned/)
   assert.match(r.out, /pending kept before +8 facts/)
   assert.match(r.out, /OK: no orphans; pending and every kept fact byte-identical/)
   const after = dump(f)
@@ -614,7 +614,7 @@ refused('the default target: a JSON-escaped id nested in a JSON string', d => d.
   process.chdir(app)
   const fresh = p => import(`${pathToFileURL(join(root, p)).href}?inflight`)
   Object.assign(globalThis, await fresh('server/utils/db.ts'), await fresh('server/utils/review.ts'), await fresh('shared/utils/review.ts'), await fresh('server/utils/timelines.ts'),
-    await fresh('shared/utils/story-time.ts'), await fresh('server/utils/quote.ts'), {
+    await fresh('shared/utils/story-time.ts'), await fresh('server/utils/quote.ts'), await fresh('server/utils/fact-entities.ts'), {
       pid: () => Q, useRuntimeConfig: () => ({ criticEffort: 'low' }), effortFor: () => '', keptNameOf: () => s => s?.toLowerCase() ?? '', identityOf: () => [],
       criticModelId: () => 'fixture', promptVersion: () => 'critic-v4', syncEntities: () => {}, listEntities: () => [], namesOf: () => [], normName: s => s.toLowerCase(),
       nameLike: () => true, roleOfDocument: () => 'canon', knownNames: () => [], modelInfo: () => ({ id: 'fixture', mode: 'meta' }), audit: () => {},

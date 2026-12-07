@@ -70,7 +70,7 @@ const items = computed<Item[]>(() => {
   if (leads) out.push(...cmds)
   out.push(...r.entities.map(e => ({ key: `e:${e.id}`, group: 'Entities', icon: kindOf(e.kind).icon as IconName, title: e.name, sub: e.via ? `also known as ${e.via}` : kindOf(e.kind).one, snippet: e.via ? undefined : e.summary, to: `/entities/${e.id}` })))
   out.push(...r.facts.map(f => ({ key: `f:${f.id}`, group: 'Canon facts', icon: 'canon' as IconName, title: f.statement, sub: `${f.kind} · ${f.subject}`, to: `/canon#fact-${f.id}` })))
-  out.push(...r.documents.map(d => ({ key: `d:${d.id}`, group: 'Documents', icon: 'file' as IconName, title: d.title, sub: d.line ? `Line ${d.line}` : undefined, snippet: d.snippet, badge: d.role === 'reference' ? ROLE_LABELS.reference : undefined, to: `/documents/${d.id}${d.passage_id ? `#${d.passage_id}` : ''}` })))
+  out.push(...r.documents.map(d => ({ key: `d:${d.id}`, group: 'Documents', icon: 'file' as IconName, title: d.title, sub: d.line ? `Line ${d.line}` : undefined, snippet: d.snippet, badge: d.type ? documentTypeText(d.type, d.work_state) : undefined, to: `/documents/${d.id}${d.passage_id ? `#${d.passage_id}` : ''}` })))
   out.push(...r.notes.map(n => ({ key: `n:${n.id}`, group: 'Notes', icon: 'note' as IconName, title: n.snippet ?? '', sub: `On ${n.title} · ${n.status}`, to: `/documents/${n.document_id}?notes=1#${n.passage_id}` })))
   if (!leads) out.push(...cmds)
   return out

@@ -32,37 +32,85 @@ const tab = computed<Tab>({
 })
 const facts = computed(() => e.value?.facts ?? [])
 const relCount = computed(() => facts.value.filter(f => f.object).length)
-// Timed facts by story time; with none, every fact is on the timeline in reading order.
-const timedCount = computed(() => facts.value.filter(f => f.t_from != null || f.t_to != null).length)
 const openNotes = computed(() => e.value?.text_notes.filter(n => n.status !== 'done').length ?? 0)
 const passageCount = computed(() => e.value?.appearances.reduce((n, d) => n + d.passages.length, 0) ?? 0)
 const tabs = computed(() => [
   { value: 'story' as Tab, label: 'Story' },
-  { value: 'timeline' as Tab, label: 'Timeline', count: timedCount.value || facts.value.length },
+  { value: 'timeline' as Tab, label: 'Timeline', count: facts.value.length },
   { value: 'relationships' as Tab, label: 'Relationships', count: relCount.value },
   { value: 'appearances' as Tab, label: 'Appearances', count: passageCount.value },
   { value: 'images' as Tab, label: 'Images', count: gallery.value?.images.length ?? 0 },
   { value: 'notes' as Tab, label: 'Notes', count: openNotes.value || undefined },
 ])
 
-// Key canon facts on the Story tab: everything except links to other entities (those are on Relationships).
-const FACT_GROUPS = [['character', 'Who they are'], ['rule', 'Rules'], ['claim', 'Claims'], ['event', 'Events'], ['location', 'Places']] as const
-// Long pages stay workable: each group shows its first FIRST facts until "Show all"; pages with many facts get a filter.
+// The Story tab's facts (c191, c191f), grouped by meaning (factGroupOf, shared/utils/fact-groups.ts: who they are, family and links,
+// what happens, what they have said, what others say about them; places and things read "What it is" …). Accepted facts first,
+// each marked Accepted, in their groups; then one block of the candidates about this entity still waiting for review, grouped
+// the same way and marked, never counted as canon. A group's count is what sits under it.
+const PERSON_ICONS = ['character', 'npc']
+const FACT_GROUP_LABELS: Record<'person' | 'thing', Record<FactGroup, string>> = {
+  person: { who: 'Who they are', links: 'Family and links', happens: 'What happens', said: 'What they have said', others: 'What others say about them' },
+  thing: { who: 'What it is', links: 'Links', happens: 'What happens', said: 'What it has said', others: 'What others say about it' },
+}
+const groupLabels = computed(() => FACT_GROUP_LABELS[e.value && PERSON_ICONS.includes(kindLabel(e.value.kind).icon) ? 'person' : 'thing'])
+type PageFact = NonNullable<typeof e.value>['facts'][number]
+const pendingFacts = computed(() => e.value?.pending_facts ?? [])
+const language = computed(() => me.value?.current?.project.language ?? null)
+const groupOf = (f: PageFact) => factGroupOf(f, e.value?.names ?? [], language.value)
+// Reading order of a fact: its first verified citation's document (book order, as the story timeline reads it), then its line.
+type Cite = PageFact['evidence'][number]
+const docOf = (ev: Cite) => ({ key: ev.document_key, folder: ev.document_folder ?? null, title: ev.document_title, filename: ev.document_key })
+const readOrder = computed(() => readingOrderBy(folderRanks([...facts.value, ...pendingFacts.value].flatMap(f => f.evidence.map(docOf)))))
+const firstCite = (f: PageFact) => [...f.evidence].filter(ev => ev.verified).sort((a, b) => readOrder.value(docOf(a), docOf(b)) || (a.start_line ?? 0) - (b.start_line ?? 0))[0]
+const byReading = (a: PageFact, b: PageFact) => {
+  const ca = firstCite(a), cb = firstCite(b)
+  if (!ca || !cb) return ca ? -1 : cb ? 1 : 0
+  return readOrder.value(docOf(ca), docOf(cb)) || (ca.start_line ?? 0) - (cb.start_line ?? 0)
+}
+function byStory(a: PageFact, b: PageFact) {
+  const ta = a.t_from ?? a.t_to, tb = b.t_from ?? b.t_to
+  if (ta != null || tb != null) return ta == null ? 1 : tb == null ? -1 : ta - tb
+  return byReading(a, b)
+}
+const allFacts = computed(() => [...facts.value, ...pendingFacts.value])
+// Long pages stay workable: each group shows its first FIRST facts until "Show more"; pages with many facts get a filter.
 const FIRST = 5
 const factFilter = ref('')
-const shown = ref<Record<string, number>>({}) // facts shown per group; grows by 20
-const storyFacts = computed(() => {
+const shown = ref<Record<string, number>>({}) // facts shown per group (accepted groups by key, waiting ones as w:<key>); grows by 20
+const plain = useFactText()
+function grouped(list: PageFact[], prefix: string) {
   const q = factFilter.value.trim().toLowerCase()
-  return FACT_GROUPS
-    .map(([kind, label]) => ({ kind, label, facts: facts.value.filter(f => f.kind === kind && (!q || f.statement.toLowerCase().includes(q))) }))
-    .filter(g => g.facts.length)
+  const hit = (f: PageFact) => !q || `${plain(f)} ${f.statement}`.toLowerCase().includes(q)
+  return FACT_GROUP_ORDER.map((key) => {
+    const all = list.filter(f => groupOf(f) === key && hit(f))
+    const ordered = key === 'happens' ? [...all].sort(byStory) : all
+    const n = q ? Infinity : shown.value[prefix + key] ?? FIRST
+    const visible = ordered.slice(0, n)
+    return { key, id: prefix + key, label: groupLabels.value[key], total: all.length, facts: visible, rest: all.length - visible.length }
+  }).filter(g => g.total)
+}
+const storyFacts = computed(() => grouped(facts.value, ''))
+const waitingGroups = computed(() => grouped(pendingFacts.value, 'w:'))
+const filtering = computed(() => !!factFilter.value.trim())
+
+// The Timeline tab (c191f): one list in one page scroll, no sideways chart: canon facts with a story time in story order, then the
+// rest in reading order under the document that first tells them. Each reads in plain words (factText), never a predicate.
+const isTimed = (f: PageFact) => f.t_from != null || f.t_to != null
+const timedFacts = computed(() => facts.value.filter(isTimed).sort(byStory))
+const toldFacts = computed(() => {
+  const out: { title: string, facts: PageFact[] }[] = []
+  for (const f of facts.value.filter(x => !isTimed(x)).sort(byReading)) {
+    const title = firstCite(f)?.document_title ?? 'No verified source'
+    if (out.at(-1)?.title === title) out.at(-1)!.facts.push(f)
+    else out.push({ title, facts: [f] })
+  }
+  return out
 })
 // Appearances: the first documents and the first passages of each until asked for more.
 const APP_DOCS = 5
 const APP_PASSAGES = 2
 const docLimit = ref(APP_DOCS)
 const openDocs = ref<Record<string, boolean>>({})
-const linkedOnly = computed(() => facts.value.filter(f => f.kind === 'relationship').length)
 
 // Fields for this project's medium and the page's kind, plus any value kept from another medium or kind.
 const fieldKeys = computed(() => {
@@ -222,7 +270,10 @@ const ago = (iso: string) => {
   const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
   return mins < 60 ? rtf.format(-mins, 'minute') : mins < 1440 ? rtf.format(-Math.round(mins / 60), 'hour') : rtf.format(-Math.round(mins / 1440), 'day')
 }
-const calendar = useStoryCalendar() // the timeline's axis note
+const calendar = useStoryCalendar() // the timeline's axis note and its times
+const { docKind } = useDocKinds() // "Chapter" in a prose project, as the Library says
+// The details card: with nothing filled in, one line instead of a column of dashes (c191f).
+const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.value!.fields[k]?.trim()))
 </script>
 
 <template>
@@ -239,18 +290,19 @@ const calendar = useStoryCalendar() // the timeline's axis note
     </nav>
 
     <header class="hero">
-      <div class="portrait">
+      <div class="portrait" :class="{ empty: !e.portrait }">
         <div class="slot" :class="{ over: overPortrait }" v-on="portraitDrop">
           <EntityAvatar :entity="e" :size="104" />
           <span v-if="overPortrait" class="slot-drop" aria-hidden="true"><UiIcon name="upload" :size="20" />Set as {{ noun }}</span>
         </div>
-        <div v-if="editable" class="portrait-actions">
-          <input ref="fileInput" type="file" :accept="IMAGE_UPLOAD_TYPES.join(',')" hidden @change="onPortraitPick">
-          <UiButton size="sm" icon="upload" :loading="uploading" @click="fileInput?.click()">{{ e.portrait ? 'Replace' : 'Upload' }}</UiButton>
+        <input v-if="editable" ref="fileInput" type="file" :accept="IMAGE_UPLOAD_TYPES.join(',')" hidden @change="onPortraitPick">
+        <!-- With no portrait yet, Upload and Generate sit in a card after the facts, so a phone opens on the facts (c191f). -->
+        <div v-if="editable && e.portrait" class="portrait-actions">
+          <UiButton size="sm" icon="upload" :loading="uploading" @click="fileInput?.click()">Replace</UiButton>
           <UiButton size="sm" icon="image" :disabled="uploading" @click="generator?.open()">Generate</UiButton>
-          <UiButton v-if="e.portrait" size="sm" variant="ghost" icon="trash" :disabled="uploading" :aria-label="`Remove ${noun}`" :title="`Remove ${noun}`" @click="removePortrait" />
+          <UiButton size="sm" variant="ghost" icon="trash" :disabled="uploading" :aria-label="`Remove ${noun}`" :title="`Remove ${noun}`" @click="removePortrait" />
         </div>
-        <p v-if="portraitError" class="portrait-error" role="alert">{{ portraitError }}</p>
+        <p v-if="portraitError && e.portrait" class="portrait-error" role="alert">{{ portraitError }}</p>
         <ImageGenerator v-if="editable" :id="e.id" ref="generator" type="entity" @changed="portraitChanged" />
         <UndoToast v-if="undo" :message="undo.message" @undo="undoRemove" @close="undo = null" />
       </div>
@@ -264,9 +316,10 @@ const calendar = useStoryCalendar() // the timeline's axis note
         <p v-if="e.merged_from.length" class="merged small" title="A merge decided these are the same. Canon and mentions under these names link here.">
           <UiIcon name="merge" :size="14" />Merged from {{ e.merged_from.join(', ') }}
         </p>
+        <EntityMergeHistory v-if="e.merge_history.length" :key="e.id" :entity-id="e.id" :history="e.merge_history" :editable="editable" @changed="portraitChanged" />
         <p v-if="canonName" class="merged small" title="The name accepted canon uses for this page. Mentions of it link here.">Canon calls it {{ canonName }}</p>
         <p class="meta small faint">
-          {{ counted(facts.length, 'canon fact') }} · {{ e.appearances.length ? `appears in ${counted(e.appearances.length, 'document')}` : 'not mentioned in any source' }}
+          {{ counted(facts.length, 'canon fact') }}<template v-if="e.pending"> · <NuxtLink :to="{ query: { ...route.query, tab: undefined }, hash: '#waiting' }" class="waiting-link">{{ e.pending }} waiting for review</NuxtLink></template> · {{ e.appearances.length ? `appears in ${counted(e.appearances.length, 'document')}` : 'not mentioned in any source' }}
           <template v-if="e.updated_by"> · edited by {{ e.updated_by }} {{ ago(e.updated_at) }}</template>
         </p>
         <details v-if="e.portrait_image?.source === 'generated'" class="gen-note small">
@@ -354,9 +407,13 @@ const calendar = useStoryCalendar() // the timeline's axis note
     <!-- Story -->
     <div v-if="tab === 'story'" class="story-grid">
       <div class="stack main-col">
-        <UiPanel title="Summary">
+        <!-- An empty summary is one line, so the facts start on a phone's first screen (c191f). -->
+        <p v-if="!e.summary && editing !== 'summary'" class="summary-empty small muted">
+          No summary yet.<button v-if="editable" type="button" class="linkish" @click="edit('summary')">Write a summary</button>
+        </p>
+        <UiPanel v-else title="Summary">
           <template v-if="editable && editing !== 'summary'" #actions>
-            <UiButton size="sm" variant="ghost" icon="review" @click="edit('summary')">{{ e.summary ? 'Edit' : 'Write' }}</UiButton>
+            <UiButton size="sm" variant="ghost" icon="review" @click="edit('summary')">Edit</UiButton>
           </template>
           <form v-if="editing === 'summary'" class="stack" novalidate @submit.prevent="save({ summary: draft.summary })">
             <UiField label="Summary" hint="Who or what this is, in a line or two. Your team’s words, not canon.">
@@ -368,41 +425,63 @@ const calendar = useStoryCalendar() // the timeline's axis note
               <UiButton size="sm" variant="ghost" @click="editing = ''">Cancel</UiButton>
             </div>
           </form>
-          <p v-else-if="e.summary" class="summary">{{ e.summary }}</p>
-          <p v-else class="muted none">No summary yet.<template v-if="editable"> Write one so mentions show it on hover.</template></p>
+          <p v-else class="summary">{{ e.summary }}</p>
         </UiPanel>
 
-        <UiPanel data-tour="wiki-facts" title="What canon says" :description="facts.length ? `Accepted facts that name ${e.name}, each with the passage it came from.` : undefined">
-          <p v-if="e.pending" class="notice info pending">
-            <UiIcon name="review" :size="16" />
-            <span>{{ counted(e.pending, 'candidate') }} about {{ e.name }} {{ e.pending === 1 ? 'is' : 'are' }} waiting for review. <NuxtLink to="/review">Review</NuxtLink></span>
-          </p>
-          <p v-if="!facts.length" class="muted none">
+        <UiPanel data-tour="wiki-facts" title="Facts" :description="allFacts.length ? `What your sources say about ${e.name}, each with its source and the source’s type.` : undefined">
+          <p v-if="!allFacts.length" class="muted none">
             Nothing in canon names {{ e.name }} yet. Accept candidates that mention it, or add an alias if canon uses another name.
           </p>
           <div v-else class="fact-groups">
-            <label v-if="facts.length > 30" class="fact-filter">
+            <label v-if="allFacts.length > 30" class="fact-filter">
               <UiIcon name="search" :size="16" />
-              <input v-model="factFilter" type="search" :placeholder="`Filter ${facts.length} facts…`" aria-label="Filter facts">
+              <input v-model="factFilter" type="search" :placeholder="`Filter ${allFacts.length} facts…`" aria-label="Filter facts">
             </label>
-            <p v-if="!storyFacts.length" class="muted none">No fact about {{ e.name }} matches “{{ factFilter }}”.</p>
-            <section v-for="g in storyFacts" :key="g.kind">
-              <h3>{{ g.label }} <span class="faint count">{{ g.facts.length }}</span></h3>
+            <p v-if="!facts.length && !filtering" class="muted none">Nothing about {{ e.name }} is accepted yet. What the AI or your team proposed waits below.</p>
+            <p v-if="filtering && !storyFacts.length && !waitingGroups.length" class="muted none">No fact about {{ e.name }} matches “{{ factFilter }}”.</p>
+            <section v-for="g in storyFacts" :key="g.key" :data-group="g.key">
+              <h3>{{ g.label }} <span class="faint count">{{ g.total }}</span></h3>
               <div class="stack">
-                <div v-for="f in (factFilter ? g.facts : g.facts.slice(0, shown[g.kind] ?? FIRST))" :key="f.id" class="fact-item">
-                  <FactSummary :fact="f" sources />
+                <div v-for="f in g.facts" :key="f.id" class="fact-item" :data-status="f.status">
+                  <p v-if="f.origin !== 'sample'" class="state-tag"><UiBadge tone="good" dot class="accepted" title="Accepted into canon by someone on your team: the text says this.">Accepted</UiBadge></p>
+                  <FactSummary :fact="f" sources hide-kind dedupe-quote />
                 </div>
               </div>
-              <ShowMore v-if="!factFilter" :rest="g.facts.length - (shown[g.kind] ?? FIRST)" :step="20" @more="shown[g.kind] = (shown[g.kind] ?? FIRST) + 20" />
+              <ShowMore :rest="g.rest" :step="20" @more="shown[g.id] = (shown[g.id] ?? FIRST) + 20" />
             </section>
-            <p v-if="linkedOnly" class="small muted">
-              Family, allies and other links are grouped on the <button type="button" class="linkish" @click="tab = 'relationships'">Relationships</button> tab.
-            </p>
+
+            <!-- Candidates about this entity nobody has decided yet: one block after the accepted facts, never counted as canon. -->
+            <section v-if="e.pending" id="waiting" class="waiting-block" data-group="waiting">
+              <header class="waiting-head">
+                <h3>Waiting for your review ({{ e.pending }})</h3>
+                <NuxtLink :to="`/review?entity=${e.id}`" class="review-link"><template v-if="e.pending === 1">Review this</template><template v-else>Review these {{ e.pending }}</template></NuxtLink>
+              </header>
+              <p class="small muted waiting-note">Proposed by the AI or a teammate. Not canon until someone on your team accepts them in Review.</p>
+              <section v-for="g in waitingGroups" :key="g.id" :data-wgroup="g.key">
+                <h4>{{ g.label }} <span class="faint count">{{ g.total }}</span></h4>
+                <div class="stack">
+                  <div v-for="f in g.facts" :key="f.id" class="fact-item waiting" :data-status="f.status">
+                    <p class="state-tag"><UiBadge tone="pencil" dot title="A candidate the AI or a teammate proposed. Not canon until someone on your team accepts it in Review.">Waiting for review</UiBadge></p>
+                    <FactSummary :fact="f" sources hide-kind dedupe-quote />
+                  </div>
+                </div>
+                <ShowMore :rest="g.rest" :step="20" @more="shown[g.id] = (shown[g.id] ?? FIRST) + 20" />
+              </section>
+            </section>
           </div>
         </UiPanel>
       </div>
 
-      <UiPanel as="aside" :title="`${MEDIA[e.medium].label} details`" class="side-col">
+      <div class="stack side-col">
+        <UiPanel v-if="editable && !e.portrait" :title="noun === 'portrait' ? 'Portrait' : 'Image'" class="portrait-card">
+          <p class="small muted side-note">No {{ noun }} yet. Drop an image on the picture at the top, or:</p>
+          <div class="row">
+            <UiButton size="sm" icon="upload" :loading="uploading" @click="fileInput?.click()">Upload</UiButton>
+            <UiButton size="sm" icon="image" :disabled="uploading" @click="generator?.open()">Generate</UiButton>
+          </div>
+          <p v-if="portraitError" class="portrait-error left" role="alert">{{ portraitError }}</p>
+        </UiPanel>
+      <UiPanel as="aside" :title="`${MEDIA[e.medium].label} details`">
         <template v-if="editable && editing !== 'fields' && fieldKeys.length" #actions>
           <UiButton size="sm" variant="ghost" icon="review" @click="edit('fields')">Edit</UiButton>
         </template>
@@ -418,6 +497,7 @@ const calendar = useStoryCalendar() // the timeline's axis note
             <UiButton size="sm" variant="ghost" @click="editing = ''">Cancel</UiButton>
           </div>
         </form>
+        <p v-else-if="fieldsEmpty" class="small muted none">Nothing filled in yet.</p>
         <dl v-else class="fields">
           <div v-for="k in fieldKeys" :key="k">
             <dt>{{ FIELD_LABEL[k]?.label ?? k }}</dt>
@@ -430,11 +510,32 @@ const calendar = useStoryCalendar() // the timeline's axis note
           <UiButton v-if="manager" size="sm" icon="settings" :to="`/settings/projects/${me?.current?.project.id}`">Change medium</UiButton>
         </div>
       </UiPanel>
+      </div>
     </div>
 
     <!-- Timeline -->
-    <UiPanel v-else-if="tab === 'timeline'" data-tour="timeline" :title="`${e.name} on the story timeline`" :description="`Canon facts that name this entity, by story time (${calendar.axisNote()}) or in reading order.`">
-      <StoryTimeline v-if="facts.length" :facts="facts" />
+    <UiPanel v-else-if="tab === 'timeline'" data-tour="timeline" :title="`${e.name} on the story timeline`" :description="`Canon facts that name ${e.name}: those with a story time in story order (${calendar.axisNote()}), then the rest in reading order.`">
+      <div v-if="facts.length" class="tl-list">
+        <section v-if="timedFacts.length" data-tl="time">
+          <h3>By story time</h3>
+          <ol class="tl-rows">
+            <li v-for="f in timedFacts" :key="f.id" class="tl-row">
+              <span class="tl-when">{{ calendar.factLabel(f) }}<template v-if="f.precision === 'approximate'"> (about)</template></span>
+              <FactSummary :fact="f" sources hide-kind hide-time dedupe-quote />
+            </li>
+          </ol>
+        </section>
+        <section v-if="toldFacts.length" data-tl="read">
+          <h3>{{ timedFacts.length ? 'No story time: in reading order' : 'In reading order' }}</h3>
+          <p class="small muted tl-note">Where each fact is told, not when it happens in the story.</p>
+          <div v-for="d in toldFacts" :key="d.title" class="tl-doc">
+            <h4><UiIcon name="file" :size="14" />{{ d.title }}</h4>
+            <ol class="tl-rows">
+              <li v-for="f in d.facts" :key="f.id" class="tl-row"><FactSummary :fact="f" sources hide-kind dedupe-quote /></li>
+            </ol>
+          </div>
+        </section>
+      </div>
       <UiEmptyState v-else title="No canon facts yet" icon="event">
         No accepted fact names {{ e.name }} yet.
       </UiEmptyState>
@@ -454,7 +555,8 @@ const calendar = useStoryCalendar() // the timeline's axis note
           <header class="app-head">
             <UiIcon name="file" :size="16" />
             <NuxtLink :to="`/documents/${d.id}`" class="app-title">{{ d.title }}</NuxtLink>
-            <UiBadge>{{ d.kind }}</UiBadge>
+            <UiBadge>{{ docKind(d.kind).label }}</UiBadge>
+            <UiBadge class="standing" :title="`${d.title}: ${sourceStandingText(d.type, d.work_state)} in the Library.`">{{ sourceStandingText(d.type, d.work_state) }}</UiBadge>
             <span class="small faint">{{ counted(d.passages.length, 'passage') }}</span>
           </header>
           <ol class="passages">
@@ -524,6 +626,7 @@ const calendar = useStoryCalendar() // the timeline's axis note
 .crumbs a { color: var(--muted); }
 .hero { display: flex; gap: var(--s-5); align-items: flex-start; flex-wrap: wrap; margin-bottom: var(--s-5); }
 .portrait { display: grid; gap: var(--s-2); justify-items: center; width: 256px; }  /* fixed so the header does not shift when Remove appears */
+.portrait.empty { width: auto; } /* no buttons under an empty one: no reserved column */
 .portrait-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
 .slot { position: relative; display: grid; border-radius: var(--r-lg); }
 .slot.over { outline: 2px dashed var(--accent); outline-offset: 3px; }
@@ -562,11 +665,35 @@ const calendar = useStoryCalendar() // the timeline's axis note
 .main-col { gap: var(--s-4); }
 .summary { margin: 0; font-size: var(--text-md); line-height: 1.6; max-width: 68ch; white-space: pre-line; }
 .none { margin: 0; }
-.pending { margin-bottom: var(--s-4); }
-.pending svg { flex: none; margin-top: 2px; }
+/* An empty summary: one line above the facts. */
+.summary-empty { margin: 0; display: flex; flex-wrap: wrap; gap: 4px var(--s-2); align-items: baseline; }
+.side-col { gap: var(--s-4); }
+.portrait-error.left { text-align: left; max-width: none; margin-top: var(--s-2); }
+/* Settled vs waiting (c191f): accepted facts carry Accepted; the candidates waiting sit in one block after them. */
+.state-tag { margin: 0 0 6px; }
+.waiting-block { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 2px dashed color-mix(in srgb, var(--pencil) 45%, var(--line)); scroll-margin-top: var(--s-6); }
+.waiting-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+.waiting-head h3 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--ink); }
+.waiting-note { margin: calc(-1 * var(--s-3)) 0 0; }
+.review-link { font-weight: 600; white-space: nowrap; }
+.fact-groups h4 { margin: 0 0 var(--s-2); font-family: var(--font-heading); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
+.waiting-link { color: inherit; }
+/* The Timeline tab: one list, one page scroll (no sideways chart). */
+.tl-list { display: grid; gap: var(--s-5); }
+.tl-list h3 { margin: 0 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
+.tl-list h4 { display: flex; align-items: center; gap: 6px; margin: var(--s-3) 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; }
+.tl-list h4 svg { flex: none; color: var(--faint); }
+.tl-note { margin: 0 0 var(--s-2); }
+.tl-rows { list-style: none; margin: 0; padding: 0 0 0 var(--s-4); border-left: 2px solid var(--line-strong); display: grid; gap: var(--s-3); }
+.tl-row { position: relative; display: grid; gap: 4px; min-width: 0; }
+.tl-row::before { content: ""; position: absolute; left: calc(-1 * var(--s-4) - 6px); top: 7px; width: 10px; height: 10px; border-radius: 50%; background: var(--action); box-shadow: 0 0 0 1px var(--accent); }
+.tl-when { font-size: var(--text-sm); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
 .fact-groups { display: grid; gap: var(--s-5); }
 .fact-groups h3 { margin: 0 0 var(--s-2); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-.fact-item { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.fact-item { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
+/* A candidate waiting for review: dashed pencil edge, never the accepted fact's solid card. */
+.fact-item.waiting { border-style: dashed; border-color: color-mix(in srgb, var(--pencil) 55%, var(--line)); background: var(--raised); }
+.waiting-tag { margin: 0 0 6px; }
 .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .linkish:hover { text-decoration-color: currentColor; }
 .side-note { margin: calc(-1 * var(--s-3)) 0 var(--s-3); }
@@ -600,8 +727,13 @@ const calendar = useStoryCalendar() // the timeline's axis note
   .story-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
+  /* Phones: the six tabs wrap onto a second row instead of scrolling sideways (c191). */
+  .entity-tabs :deep(.tabs) { flex-wrap: wrap; overflow-x: visible; mask-image: none; }
+  .entity-tabs :deep(.tabs button) { padding: 10px 8px; }
+  .fact-item { padding: var(--s-3); }
   .hero { gap: var(--s-3) var(--s-4); }
   .portrait { justify-items: start; width: auto; }
+  .ident { flex-basis: 200px; }
   .portrait-error { text-align: left; }
   .ident h1 { font-size: var(--text-xl); }
   .details-row { grid-template-columns: 1fr; }

@@ -58,7 +58,7 @@ export default [
         points: [
           'Canon answers only from accepted canon and cites it. No evidence means "unknown".',
           'Research is for real-world questions: history, science, procedure. It uses outside sources, is slower, and is never added to canon. See [Research](/help/research).',
-          'Research also reads the project’s reference documents (set in the [Library](/help/library)) and cites them as the project’s reference, never as canon. Canon mode never reads them.',
+          'Research also reads the project’s **Notes** documents (a document’s type is set in the [Library](/help/library)) and cites them as the project’s reference, never as canon. Canon mode never reads them.',
           'Each message keeps its own mode; you can switch modes within one conversation.',
         ],
       },
@@ -115,7 +115,7 @@ export default [
         steps: [
           'Under **Claims**, each claim shows what backs it: a numbered source, a calculation, or **Model knowledge, unverified**.',
           'Under **Sources**, each page was fetched and its quote looked up word for word: **Quote found on the page**, **Not verified** (with why) or **Source not text-checked** (PDFs and other non-text files).',
-          'Research also reads the project’s reference documents (see [Library](/help/library)). A source marked **Project reference** is a passage of one of them; its quote is looked up word for word in that document (**Quote found in the document**) and links to the passage. It is the team’s research material, not canon.',
+          'Research also reads the project’s **Notes** documents (see [Library](/help/library)). A source marked **Project reference** is a passage of one of them; its quote is looked up word for word in that document (**Quote found in the document**) and links to the passage. It is the team’s research material, not canon.',
           'Under **Calculations**, numbers come from fixed calculators, with their inputs and assumptions, not from the AI.',
           'A note is shown as established only when every claim has a verified source or a calculation; otherwise it is shown as speculative and says which sources were not verified.',
         ],
@@ -167,7 +167,7 @@ export default [
     see: [
       { label: 'Agent filter', text: 'Show **All agents** or one: Extractor, Critic, Research, Continuity, Ask, Rule check, Images or Transcribe.' },
       { label: 'Runs', text: 'Newest first. Each row shows the agent, when it ran, what it was about, the outcome, the number of AI steps and tool calls, time and tokens. Failed runs are marked **Failed** with the error.' },
-      { label: 'Run details', text: 'Open a row to see the model id and prompt version (for provenance), the effort, what the run was for with a link to it, and what happened **Afterwards**.' },
+      { label: 'Run details', text: 'Open a row to see the **Requested model** and **Answered by**, the prompt version, the effort, what the run was for with a link to it, and what happened **Afterwards**. Each AI step also shows the requested and answering models. **Not reported** means the provider did not report an answering model.' },
       { label: 'Steps', text: 'A table of every step: what ran (the AI, a web search or a tool), its input, its result, time and tokens. A continuity run also shows its report.' },
     ],
     tasks: [
@@ -212,7 +212,7 @@ export default [
       { label: 'Score', text: 'How many targets the latest run met, a bar with one mark per target, when it ran and which gold set it used.' },
       { label: 'Latest run', text: 'Each measure with its target, what was measured and **Met**, **Missed** or **Info**.' },
       { label: 'Earlier runs', text: 'Past runs with their met and missed counts.' },
-      { label: 'Model calls', text: 'Every call to the model: time, purpose, model id and prompt version (for provenance), inputs, result and latency. Prompts, keys and full documents are not stored.' },
+      { label: 'Model calls', text: 'Every call to the model: time, purpose, **Requested model**, **Answered by** and prompt version, inputs, result and latency. **Not reported** means the provider did not report an answering model. Prompts, keys and full documents are not stored.' },
     ],
     tasks: [
       {

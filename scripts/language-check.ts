@@ -140,5 +140,6 @@ has('rule_check', 'Write each "rationale" in Turkish', 'fact_id is copied exactl
 has('answer', 'Write "answer" in Turkish')
 has('continuity', '"summary"', '"explanation" and "fix"', '"sentence" is the text\'s exact words, never translated', 'predicate English snake_case')
 has('entity', 'Write "summary" and every fact\'s "statement" in Turkish', '"quote" is the document\'s exact text', 'predicate (English snake_case)', '"name", "aliases"')
+has('entity_names', 'unnamed entity\'s "name" is a short description written in Turkish', '"quote" is the document\'s exact text')
 has('research', '"answer", "why"', 'quote" is the page\'s exact sentence in its own language, never translated')
 console.log(`language-check: ${n} checks passed`)

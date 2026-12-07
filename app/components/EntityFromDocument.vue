@@ -1,185 +1,295 @@
 <script setup lang="ts">
-// Create entity from this document (c169): the AI reads the document and proposes one page with facts; every quote was found
-// word for word in the document (the server drops the rest and counts them). The person picks the page (an existing one it
-// matches, or a page of its own), the type, the aliases and the facts to keep, then sends them to Review as candidates.
-// Nothing becomes canon or a page here: the page gets its type and aliases when someone accepts the first candidate.
-// Opened from the document page and the Library row menu: `open({ id, title })`. The web waits for the AI's answer (the
-// request stays open while it reads); only MCP queues it in the background. Apply sends the match it showed (match.key): when
-// the pages changed meanwhile the server refuses (PROPOSAL_STALE) and the dialog reloads the proposal for a fresh choice.
-type Proposal = Awaited<ReturnType<typeof propose>>
-const propose = (id: string) => $fetch(`/api/documents/${id}/entity-proposal`, { method: 'POST', body: {} })
+// Create entity from this document (c182, entity generation; dialog c192). Two steps on the latest version:
+// 1. POST /api/documents/<id>/entities { instruction? }: with the box empty the AI lists the entities the document mentions (a
+//    tick-list, each with its page if one matches and, for an ambiguous name, one same-person question); with an instruction it
+//    keeps only what it asks and, when nothing needs an answer, extracts at once (the answer is then the finished run).
+// 2. POST /api/documents/<id>/entities/extract { run, names, answers }: per ticked entity its facts as pending candidates, each
+//    quote checked word for word; a new page is written with its facts (or as a name-only page, since a person ticked it here).
+// Nothing becomes canon here. The web waits for the AI's answer; MCP runs the same routes in the background. Opened from the
+// document page and the Library row menu: `open({ id, title })`.
+// c192: the result says what actually happened, from the run's own data only (never a guess): a name the instruction asks for
+// that the text doesn't hold (`missing`), words the instruction says that the text never does (`unsupported_words`, c192f: the box
+// never adds facts), what was already in Review or canon, and every other suggestion left out, per entity. Nothing is ticked by
+// default (each tick is a live AI call).
+// c192f: no scroll box for what fits. The result is one row per entity (Review shows the facts next); the names step is one line
+// per name with its quote on tap, people first. Beyond about eight names the list scrolls as the dialog's only scroll region.
+interface Option { value: string, label: string, kind: 'entity' | 'name' | 'new' }
+interface Name {
+  name: string, title: string, type: string, unnamed: boolean, aliases: string[], quote: string, line: number | null
+  match: { id: string, name: string, by: 'identity' | 'alias' } | null, question: { text: string, options: Option[] } | null
+}
+interface ResultFact { id: string, class: 'new' | 'changed' | 'conflicting' }
+interface Result {
+  name: string, names?: string[], entity: { id: string, name: string, created: boolean } | null, status: 'waiting' | 'done' | 'failed'
+  // An array of the candidates made; older readers of the run may see a count.
+  facts: ResultFact[] | number, created_ids: string[], same: number, merged: number, skipped?: Record<string, number>
+  dropped: Record<string, number>, error: string | null, error_code: string | null
+}
+interface Run {
+  id: string, status: 'reading' | 'offered' | 'extracting' | 'done' | 'failed', mode: 'names' | 'scoped' | 'update', instruction: string | null
+  document: { id: string, title: string | null, version: number }, names: Name[], dropped_names: { name: string, reason: string }[]
+  scope_question: { text: string, names: string[] } | null, missing?: string[], unsupported_words?: string[], results: Result[], error: string | null, error_code: string | null
+}
 
 const shown = ref(false)
 const doc = ref<{ id: string, title: string }>()
-const phase = ref<'reading' | 'preview' | 'sent' | 'failed'>('reading')
-const proposal = ref<Proposal>()
+const phase = ref<'ask' | 'reading' | 'names' | 'extracting' | 'done' | 'failed'>('ask')
+const instruction = ref('')
+const run = ref<Run>()
+const ticked = ref<string[]>([])
+const answers = reactive<Record<string, string>>({})
+const quoteOpen = ref(new Set<string>()) // names whose quote is shown
 const error = ref('')
 const refused = ref(false) // the AI wallet refused: AiBlockedNotice says why and what to do
-const busy = ref(false)
-const form = reactive({ target: 'new' as 'new' | 'match', type: '', aliases: [] as string[], facts: [] as number[] })
-const result = ref<{ created: number, merged: number, waiting: number, rejected: number, aliasesLeftOut: string[] }>()
-const { data: types } = useEntityTypes()
 const kindLabel = useKind()
 
-async function open(d: { id: string, title: string }) {
+function open(d: { id: string, title: string }) {
   doc.value = d
   shown.value = true
-  phase.value = 'reading'
-  proposal.value = undefined
-  result.value = undefined
+  phase.value = 'ask'
+  instruction.value = ''
+  run.value = undefined
   error.value = ''
   refused.value = false
-  try {
-    show(await propose(d.id))
-  } catch (e) {
-    error.value = errorMessage(e)
-    const code = (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? ''
-    refused.value = WALLET_CODES.includes(code) && code !== 'MODEL_UNPRICED'
-    phase.value = 'failed'
-  }
-}
-function show(p: Proposal) {
-  proposal.value = p
-  form.target = p.match ? 'match' : 'new'
-  form.type = p.type
-  form.aliases = [...p.aliases]
-  form.facts = p.facts.map(f => f.index)
-  phase.value = 'preview'
 }
 defineExpose({ open })
 
-// A separate page can't take a name another page already has: then the facts go to that page.
-const separateBlocked = computed(() => proposal.value?.match?.by === 'name' || !!proposal.value?.name_held_by)
-const pageName = computed(() => (form.target === 'match' ? proposal.value?.match?.name : proposal.value?.name) ?? '')
-// The page's own names are never offered as its aliases (the server leaves them out too).
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
-const aliasChoices = computed(() => {
-  const p = proposal.value
-  if (!p) return []
-  const own = form.target === 'match' && p.match ? [p.match.name, p.match.analysis_name] : []
-  return p.aliases.filter(a => !own.some(n => same(n, a)))
-})
-const toggle = (list: (string | number)[], v: string | number, on: boolean) => {
-  const i = list.indexOf(v)
-  if (on && i < 0) list.push(v)
-  if (!on && i >= 0) list.splice(i, 1)
+function failed(e: unknown) {
+  error.value = errorMessage(e)
+  const code = (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? ''
+  refused.value = WALLET_CODES.includes(code) && code !== 'MODEL_UNPRICED'
+  phase.value = 'failed'
 }
-
-async function send() {
-  if (!proposal.value || !form.facts.length) return
-  busy.value = true
+// The Entities list (shared, see useEntityList): read again when a run is done, so a new page is in it and the result can say how
+// many facts about an entity already wait in Review (c200), with the count the list and the page show.
+const { data: entityList } = useNuxtData<EntityListItem[]>('entities')
+async function show(r: Run) {
+  if (r.status === 'done') {
+    refreshNuxtData('stats')
+    try { await refreshEntities() } catch { /* the result reads without the waiting count */ }
+    run.value = r
+    phase.value = 'done'
+    return
+  }
+  run.value = r
+  if (r.status === 'failed') { error.value = r.error ?? 'The AI could not finish this run.'; phase.value = 'failed'; return }
+  // Nothing starts ticked: each ticked name is one AI read, so the person picks what to read.
+  ticked.value = []
+  quoteOpen.value = new Set()
+  for (const k of Object.keys(answers)) delete answers[k]
+  for (const n of r.names) if (n.question) answers[n.name] = ''
+  phase.value = 'names'
+}
+async function find() {
+  if (!doc.value) return
+  phase.value = 'reading'
   error.value = ''
   try {
-    const r = await $fetch(`/api/entity-proposals/${proposal.value.id}/apply`, { method: 'POST', body: { target: form.target, match_key: proposal.value.match?.key ?? null, type: form.type, aliases: form.aliases, facts: form.facts } })
-    proposal.value = r.proposal
-    result.value = { created: r.created, merged: r.merged, waiting: r.skipped_by_status.pending ?? 0, rejected: r.skipped_by_status.rejected ?? 0, aliasesLeftOut: r.aliases_left_out }
-    phase.value = 'sent'
-    refreshNuxtData('stats')
-  } catch (e) {
-    const message = errorMessage(e)
-    // The pages changed since the preview: show the proposal as it reads now, with the reason, for a fresh choice.
-    if ((e as { data?: { statusMessage?: string } }).data?.statusMessage === 'PROPOSAL_STALE') {
-      try { show(await $fetch<Proposal>(`/api/entity-proposals/${proposal.value.id}`)) } catch { /* keep the old preview; the message says why */ }
-    }
-    error.value = message
-  } finally {
-    busy.value = false
-  }
+    await show(await $fetch<Run>(`/api/documents/${doc.value.id}/entities`, { method: 'POST', body: { instruction: instruction.value.trim() || null } }))
+  } catch (e) { failed(e) }
 }
-async function dismiss() {
-  if (proposal.value && phase.value === 'preview') {
-    try { await $fetch(`/api/entity-proposals/${proposal.value.id}/dismiss`, { method: 'POST', body: {} }) } catch { /* nothing was sent; closing is enough */ }
-  }
-  shown.value = false
+const unanswered = computed(() => (run.value?.names ?? []).filter(n => ticked.value.includes(n.name) && n.question && !answers[n.name]))
+async function extract() {
+  if (!doc.value || !run.value || !ticked.value.length || unanswered.value.length) return
+  phase.value = 'extracting'
+  error.value = ''
+  try {
+    const given = Object.fromEntries(Object.entries(answers).filter(([k, v]) => v && ticked.value.includes(k)))
+    await show(await $fetch<Run>(`/api/documents/${doc.value.id}/entities/extract`, { method: 'POST', body: { run: run.value.id, names: ticked.value, answers: given } }))
+  } catch (e) { failed(e) }
 }
-// What the server checked, in one line: quotes found word for word, and what it left out and why.
-const countsText = computed(() => {
-  const c = proposal.value?.counts
-  if (!c) return ''
-  return ['Each quote was found word for word in the document.',
-    c.dropped && `${counted(c.dropped, 'fact')} left out: quote not found in the document.`,
-    c.off_topic && `${counted(c.off_topic, 'fact')} left out: not about ${proposal.value!.name}.`].filter(Boolean).join(' ')
+const toggle = (name: string, on: boolean) => {
+  const i = ticked.value.indexOf(name)
+  if (on && i < 0) ticked.value.push(name)
+  if (!on && i >= 0) ticked.value.splice(i, 1)
+}
+const allTicked = computed(() => !!run.value?.names.length && ticked.value.length === run.value.names.length)
+const tickAll = () => { ticked.value = allTicked.value ? [] : (run.value?.names ?? []).map(n => n.name) }
+// "Same as <another name here>": that name is read with this one, so it is ticked too (the server asks for both).
+function answer(n: Name, value: string) {
+  answers[n.name] = value
+  if (value.startsWith('name:')) toggle(value.slice(5), true)
+}
+const showQuote = (n: Name) => { const s = new Set(quoteOpen.value); if (s.has(n.name)) s.delete(n.name); else s.add(n.name); quoteOpen.value = s }
+
+// People first, then places, then everything else; the AI's order within each.
+const RANK: Record<string, number> = { character: 0, npc: 0, location: 1 }
+const names = computed(() => (run.value?.names ?? []).map((n, i) => ({ n, i })).sort((a, b) => (RANK[a.n.type] ?? 2) - (RANK[b.n.type] ?? 2) || a.i - b.i).map(x => x.n))
+// The stored title of an unnamed entity ends "(unnamed)"; the list reads "no name given" beside it instead.
+const shownTitle = (n: Name) => (n.unnamed ? n.title.replace(/\s*\(unnamed\)\s*$/i, '') : n.title)
+const metaLine = (n: Name) => [typeWord(kindLabel(n.type).one), n.unnamed ? 'no name given' : '', n.match ? `page: ${n.match.name}` : 'no page yet', aliasesOf(n).length ? `also ${aliasesOf(n).join(', ')}` : ''].filter(Boolean).join(' · ')
+const aliasesOf = (n: Name) => n.aliases.filter(a => normName(a) !== normName(n.title))
+// The same-person question in plain answers, never two alike (app/utils/entity-choices.ts).
+const choicesOf = (n: Name) => (n.question ? sameEntityChoices(n, n.question.options) : [])
+const quoteNames = (list: string[], and = 'and') => { const q = list.map(x => `“${x}”`); return q.length < 2 ? q.join('') : `${q.slice(0, -1).join(', ')} ${and} ${q.at(-1)}` }
+const findLabel = computed(() => (ticked.value.length ? `Find facts for ${counted(ticked.value.length, 'name')}` : 'Find facts'))
+const whyDisabled = computed(() => (!ticked.value.length ? 'Tick at least one name.' : unanswered.value.length ? `Answer ${counted(unanswered.value.length, 'question')} first.` : ''))
+// "Answer 1 question first." takes the person to that question.
+const body = ref<HTMLElement>()
+function toQuestion() {
+  const first = unanswered.value[0]
+  if (!first) return
+  const row = body.value?.querySelector<HTMLElement>(`[data-name="${CSS.escape(first.name)}"]`)
+  row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  row?.querySelector<HTMLInputElement>('.choices input')?.focus({ preventScroll: true })
+}
+
+// ---------------------------------------------------------------------------------------------------------- The result
+const factsOf = (r: Result): ResultFact[] => (Array.isArray(r.facts) ? r.facts : [])
+const madeOf = (r: Result) => r.created_ids.length
+const made = computed(() => (run.value?.results ?? []).reduce((n, r) => n + madeOf(r), 0))
+const missing = computed(() => run.value?.missing ?? [])
+const unsupported = computed(() => (run.value?.results ?? []).reduce((n, r) => n + (r.dropped.not_in_text ?? 0), 0))
+// The words the instruction says that the text never does, as it wrote them (numbers and names first: app/utils/entity-choices.ts).
+const notSaid = computed(() => (run.value?.results.length ? namedUnsupported(run.value.unsupported_words ?? [], run.value.instruction, unsupported.value) : []))
+const notSaidText = computed(() => (notSaid.value.length
+  ? `The text doesn’t say ${quoteNames(notSaid.value, 'or')}, so ${notSaid.value.length === 1 ? 'it isn’t' : 'they aren’t'} added: the box only chooses what to read; it never adds facts.`
+  : ''))
+// In the list's order: people first, then places, then the rest.
+const results = computed(() => {
+  const at = new Map(names.value.map((n, i) => [n.name, i]))
+  return [...(run.value?.results ?? [])].sort((a, b) => (at.get(a.name) ?? 99) - (at.get(b.name) ?? 99))
 })
-// The "Sent to Review" notice: its sentences as a list joined with a space (a space leading a template's text is dropped).
-const sentText = computed(() => {
-  const r = result.value
-  if (!r) return ''
-  const name = proposal.value?.target_name
-  return [r.created ? `${counted(r.created, 'candidate')} about ${name} ${r.created === 1 ? 'is' : 'are'} waiting in Review.` : 'Nothing new was sent: the project already has these facts.',
-    r.merged && `${counted(r.merged, 'fact')} already in canon (merged).`,
-    r.waiting && `${counted(r.waiting, 'fact')} already waiting in Review.`,
-    r.rejected && `${counted(r.rejected, 'fact')} rejected earlier, left out.`,
-    r.aliasesLeftOut.length && `${name} has no room for ${r.aliasesLeftOut.length === 1 ? 'the alias' : 'the aliases'} ${r.aliasesLeftOut.join(', ')} (a page keeps 20).`].filter(Boolean).join(' ')
+const titleOf = (name: string) => { const n = run.value?.names.find(x => x.name === name); return n ? shownTitle(n) : name }
+// The entity a result is about, said once: its page's name (or the name read, when no page was made).
+// An unnamed entity's page keeps its stored title ("old scientist (unnamed)"); the result reads "old scientist · no name given".
+const UNNAMED = /\s*\(unnamed\)\s*$/i
+const headOf = (r: Result) => (r.entity?.name ?? titleOf(r.name)).replace(UNNAMED, '')
+const unnamedResult = (r: Result) => UNNAMED.test(r.entity?.name ?? '') || !!run.value?.names.find(n => n.name === r.name)?.unnamed
+const otherNames = (r: Result) => (r.names ?? []).map(titleOf).filter(n => normName(n) !== normName(headOf(r)))
+const pageWord = (r: Result) => (r.status === 'failed' ? 'not read' : !r.entity ? 'no page made' : r.entity.created ? 'new page' : 'existing page')
+const sentWord = (r: Result) => (r.status === 'failed' ? '' : madeOf(r) ? `${madeOf(r)} sent to Review` : 'nothing new sent')
+// The top line: what happened, from the run's own data.
+const summary = computed(() => {
+  const r = run.value
+  if (!r) return { tone: 'info', text: '' }
+  if (made.value) return { tone: 'info', text: `${counted(made.value, 'candidate')} sent to Review.` }
+  if (missing.value.length && !r.results.length) return { tone: 'warn', text: `${quoteNames(missing.value)} ${missing.value.length === 1 ? 'isn’t' : 'aren’t'} in this document, so nothing was read.` }
+  if (!r.results.length) return { tone: 'warn', text: 'No entity in this document matches the instruction, so nothing was read.' }
+  if (notSaidText.value) return { tone: 'warn', text: notSaidText.value }
+  if (r.instruction && unsupported.value) return { tone: 'warn', text: 'Nothing in this document supports what the instruction asks, so nothing new was sent. The box only chooses what to read; it never adds facts.' }
+  const already = r.results.some(x => x.same || x.merged)
+  return { tone: 'info', text: already ? 'Nothing new was sent: the project already has what the AI found.' : 'Nothing new was sent.' }
 })
-const title = computed(() => (phase.value === 'sent' ? 'Sent to Review' : 'Create entity from this document'))
+// Why the rest didn't become a candidate, per entity, in plain words (one line under the entity).
+const DROPPED: Record<string, [string, string]> = {
+  not_in_text: ['the text doesn’t say it', 'the text doesn’t say them'],
+  quote_not_found: ['its quote isn’t in the text', 'their quote isn’t in the text'],
+  off_topic: ['it isn’t about this entity', 'they aren’t about this entity'],
+  unquoted: ['it came without a quote', 'they came without a quote'],
+  malformed: ['the AI’s answer couldn’t be read', 'the AI’s answer couldn’t be read'],
+  repeats: ['it repeated another suggestion', 'they repeated other suggestions'],
+}
+function reasons(r: Result) {
+  const out: string[] = []
+  const conflicting = factsOf(r).filter(f => f.class === 'conflicting').length
+  const changed = factsOf(r).filter(f => f.class === 'changed').length
+  if (conflicting) out.push(`${conflicting} ${conflicting === 1 ? 'conflicts' : 'conflict'} with the page.`)
+  if (changed) out.push(`${changed} ${changed === 1 ? 'changes' : 'change'} what the page says.`)
+  if (r.same) out.push(`${counted(r.same, 'fact')} already waiting in Review.`)
+  if (r.merged) out.push(`${counted(r.merged, 'fact')} already in canon.`)
+  const rejected = r.skipped?.rejected ?? 0
+  if (rejected) out.push(`${counted(rejected, 'fact')} rejected before, so not sent again.`)
+  for (const [k, [one, many]] of Object.entries(DROPPED)) {
+    const n = r.dropped[k] ?? 0
+    if (n) out.push(`${counted(n, 'suggestion')} left out: ${n === 1 ? one : many}.`)
+  }
+  // Nothing new and no reason above: said with the entity's name, plus what already waits in Review about it (c200: "The AI found
+  // no facts about it" while Review held two of them).
+  if (r.status === 'done' && !madeOf(r) && !out.length) {
+    const waiting = (r.entity && entityList.value?.find(e => e.id === r.entity!.id)?.pending) || 0
+    out.push(`No new facts about ${headOf(r)} in this document${waiting ? `; ${waiting} ${waiting === 1 ? 'is' : 'are'} already waiting in Review` : ''}.`)
+  }
+  return out
+}
+
+const title = computed(() => (phase.value === 'done' ? 'Create entity: result' : 'Create entity from this document'))
+const submit = () => (phase.value === 'ask' ? find() : phase.value === 'names' ? extract() : (shown.value = false))
 </script>
 
 <template>
-  <UiDialog v-model:open="shown" wide class="from-doc" :title="title" @submit="phase === 'preview' ? send() : (shown = false)">
-    <template v-if="phase === 'reading'">
-      <p class="row reading" role="status"><span class="spinner" aria-hidden="true" />AI is reading “{{ doc?.title }}”…</p>
-      <p class="small faint">It proposes one page and the facts this document states about it. Nothing is saved until you send it to Review.</p>
-    </template>
+  <UiDialog v-model:open="shown" wide class="from-doc" :title="title" @submit="submit">
+    <div ref="body" class="from-doc-body">
+      <template v-if="phase === 'ask'">
+        <p class="small">From <b>{{ doc?.title }}</b>. Leave the box empty to list every entity it mentions, or say what to do (“Update Thomas Brandt”). The instruction only narrows: facts come from the text, never from the box.</p>
+        <UiField label="Instruction (optional)"><textarea v-model="instruction" rows="2" maxlength="1000" placeholder="Create Thomas Brandt's entity from this document" /></UiField>
+      </template>
 
-    <template v-else-if="phase === 'failed'">
-      <AiBlockedNotice v-if="refused" feature="Create entity" />
-      <p v-else-if="error" class="notice bad" role="alert"><UiIcon name="conflicts" :size="16" /><span>{{ error }}</span></p>
-      <p v-if="refused" class="small faint">{{ error }}</p>
-    </template>
+      <template v-else-if="phase === 'reading' || phase === 'extracting'">
+        <p class="row reading" role="status"><span class="spinner" aria-hidden="true" />{{ phase === 'reading' ? `AI is reading “${doc?.title}”…` : `AI is finding the facts for ${counted(ticked.length || 1, 'name')}…` }}</p>
+        <p class="small faint">Facts go to Review as candidates. Nothing becomes canon until someone accepts it.</p>
+      </template>
 
-    <template v-else-if="phase === 'preview' && proposal">
-      <p class="small">From <b>{{ proposal.document.title }}</b>. Facts go to Review as candidates; nothing becomes canon until someone accepts it.</p>
-      <div class="grid">
-        <UiField label="Name"><input :value="proposal.name" readonly></UiField>
-        <UiField label="Type">
-          <select v-model="form.type" :disabled="form.target === 'match'">
-            <option v-for="t in types" :key="t.key" :value="t.key">{{ t.one }}</option>
-          </select>
-        </UiField>
-      </div>
-      <p v-if="proposal.summary" class="story small summary">{{ proposal.summary }}</p>
+      <template v-else-if="phase === 'failed'">
+        <AiBlockedNotice v-if="refused" feature="Create entity" />
+        <p v-else-if="error" class="notice bad" role="alert"><UiIcon name="conflicts" :size="16" /><span>{{ error }}</span></p>
+        <p v-if="refused" class="small faint">{{ error }}</p>
+      </template>
 
-      <fieldset v-if="proposal.match" class="choice">
-        <legend class="small">Page</legend>
-        <label class="opt"><input v-model="form.target" type="radio" value="match"> <span><b>Add to {{ proposal.match.name }}</b> <span class="faint">({{ typeWord(kindLabel(proposal.match.type).one) }}<template v-if="proposal.match.by === 'alias' && !same(proposal.match.on, proposal.match.name)">, known as {{ proposal.match.on }}</template>)</span></span></label>
-        <label class="opt" :class="{ off: separateBlocked }"><input v-model="form.target" type="radio" value="new" :disabled="separateBlocked"> <span><b>Create a separate page</b><span v-if="separateBlocked" class="faint"> · a page already has this name</span></span></label>
-      </fieldset>
-      <p v-else-if="proposal.name_held_by" class="notice warn"><UiIcon name="conflicts" :size="16" /><span>“{{ proposal.name }}” is already a name or alias of {{ proposal.name_held_by }}, so it can’t have a page of its own. Rename it there, or add these facts by selecting words in the text.</span></p>
+      <template v-else-if="phase === 'names' && run">
+        <p v-if="run.scope_question" class="notice warn"><UiIcon name="conflicts" :size="16" /><span>{{ run.scope_question.text }}</span></p>
+        <p v-else class="small">Tick the entities to read. Each one’s facts go to Review as candidates.</p>
+        <p v-if="missing.length" class="notice warn" data-test="missing"><UiIcon name="conflicts" :size="16" /><span>{{ quoteNames(missing) }} {{ missing.length === 1 ? 'isn’t' : 'aren’t' }} in this document.</span></p>
+        <p v-if="!run.names.length" class="notice warn"><UiIcon name="conflicts" :size="16" /><span>No entity with a quote from the document was found. Close this and add facts by selecting words in the text.</span></p>
+        <fieldset v-else class="names">
+          <legend class="names-head">
+            <span>Entities <span class="faint" data-test="tick-count">({{ ticked.length }} of {{ run.names.length }} ticked)</span></span>
+            <button type="button" class="linklike small" data-test="tick-all" @click="tickAll">{{ allTicked ? 'Untick all' : `Tick all (${run.names.length})` }}</button>
+          </legend>
+          <div v-for="n in names" :key="n.name" class="name" data-test="name-row" :data-name="n.name">
+            <div class="name-line">
+              <label class="pick">
+                <input type="checkbox" :checked="ticked.includes(n.name)" @change="toggle(n.name, ($event.target as HTMLInputElement).checked)">
+                <span><b data-test="name-title">{{ shownTitle(n) }}</b> <span class="faint small" data-test="name-meta">{{ metaLine(n) }}</span></span>
+              </label>
+              <button type="button" class="quote-toggle small" :aria-expanded="quoteOpen.has(n.name)" data-test="quote-toggle" @click="showQuote(n)">
+                Quote<UiIcon name="down" :size="14" class="chev" />
+              </button>
+            </div>
+            <p v-if="quoteOpen.has(n.name)" class="small quote" data-test="quote">{{ n.quote }}<span v-if="n.line" class="faint line"> (line {{ n.line }})</span></p>
+            <fieldset v-if="n.question && ticked.includes(n.name)" class="choices" data-test="question">
+              <legend class="small">{{ n.question.text }}</legend>
+              <div class="choice-row">
+                <label v-for="o in choicesOf(n)" :key="o.value" class="choice" :class="{ on: answers[n.name] === o.value }" data-test="choice">
+                  <input type="radio" :name="`same-${n.name}`" :value="o.value" :checked="answers[n.name] === o.value" @change="answer(n, o.value)">{{ o.label }}
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </fieldset>
+      </template>
 
-      <fieldset v-if="aliasChoices.length" class="aliases">
-        <legend class="small">Aliases <span class="faint">(added to {{ pageName }} when the first fact is accepted)</span></legend>
-        <label v-for="a in aliasChoices" :key="a" class="chip"><input type="checkbox" :checked="form.aliases.includes(a)" @change="toggle(form.aliases, a, ($event.target as HTMLInputElement).checked)"> {{ a }}</label>
-      </fieldset>
-
-      <fieldset class="facts">
-        <legend class="small">Facts <span class="faint">({{ form.facts.length }} of {{ proposal.facts.length }} kept)</span></legend>
-        <p class="small faint counts">{{ countsText }}</p>
-        <p v-if="!proposal.facts.length" class="notice warn"><UiIcon name="conflicts" :size="16" /><span>No fact with a quote from the document is left to send. Close this and add facts by selecting words in the text.</span></p>
-        <label v-for="f in proposal.facts" :key="f.index" class="fact">
-          <input type="checkbox" :checked="form.facts.includes(f.index)" @change="toggle(form.facts, f.index, ($event.target as HTMLInputElement).checked)">
-          <span class="fact-body">
-            <span class="story">{{ f.statement }}</span>
-            <span v-if="f.time_text" class="small faint"> · {{ f.time_text }}</span>
-            <q class="small quote">{{ f.quote }}</q>
-          </span>
-        </label>
-      </fieldset>
-      <p v-if="error" class="notice bad" role="alert"><UiIcon name="conflicts" :size="16" /><span>{{ error }}</span></p>
-    </template>
-
-    <template v-else-if="phase === 'sent' && result">
-      <p class="notice info" role="status"><UiIcon name="review" :size="16" /><span>{{ sentText }}</span></p>
-      <p class="small faint">The page gets its type and aliases when someone accepts the first one.</p>
-    </template>
+      <template v-else-if="phase === 'done' && run">
+        <p class="notice" :class="summary.tone" role="status" data-test="summary"><UiIcon :name="summary.tone === 'warn' ? 'conflicts' : 'review'" :size="16" /><span>{{ summary.text }}</span></p>
+        <p v-if="made && notSaidText" class="notice warn" data-test="unsupported"><UiIcon name="conflicts" :size="16" /><span>{{ notSaidText }}</span></p>
+        <p v-if="missing.length && run.results.length" class="notice warn" data-test="missing"><UiIcon name="conflicts" :size="16" /><span>{{ quoteNames(missing) }} {{ missing.length === 1 ? 'isn’t' : 'aren’t' }} in this document, so nothing was read for {{ missing.length === 1 ? 'it' : 'them' }}.</span></p>
+        <section v-for="r in results" :key="r.name" class="result" data-test="result">
+          <h3 class="result-head">
+            <NuxtLink v-if="r.entity" :to="`/entities/${r.entity.id}`" @click="shown = false">{{ headOf(r) }}</NuxtLink><template v-else>{{ headOf(r) }}</template>
+            <span class="faint small"><template v-if="unnamedResult(r)"> · no name given</template> · {{ pageWord(r) }}<template v-if="otherNames(r).length"> · also {{ otherNames(r).join(', ') }}</template><template v-if="sentWord(r)"> · <span :class="{ ink: madeOf(r) }">{{ sentWord(r) }}</span></template></span>
+          </h3>
+          <p v-if="r.status === 'failed'" class="small bad-text">{{ r.error ?? 'The AI could not read this one.' }}</p>
+          <p v-else-if="reasons(r).length" class="reasons small" data-test="reasons">{{ reasons(r).join(' ') }}</p>
+        </section>
+      </template>
+    </div>
 
     <template #actions>
-      <template v-if="phase === 'preview'">
-        <UiButton variant="ghost" @click="dismiss">Dismiss</UiButton>
-        <UiButton type="submit" variant="primary" icon="review" :loading="busy" :disabled="!form.facts.length || (form.target === 'new' && separateBlocked)">Send to Review</UiButton>
+      <template v-if="phase === 'ask'">
+        <UiButton variant="ghost" @click="shown = false">Cancel</UiButton>
+        <UiButton type="submit" variant="primary" icon="entities">{{ instruction.trim() ? 'Run' : 'Find entities' }}</UiButton>
       </template>
-      <template v-else-if="phase === 'sent'">
+      <template v-else-if="phase === 'names'">
+        <template v-if="whyDisabled && run?.names.length">
+          <button v-if="unanswered.length && ticked.length" type="button" class="why small linklike" data-test="why" @click="toQuestion">{{ whyDisabled }}</button>
+          <span v-else class="why small" data-test="why" role="status">{{ whyDisabled }}</span>
+        </template>
+        <UiButton variant="ghost" @click="shown = false">Cancel</UiButton>
+        <UiButton type="submit" variant="primary" icon="review" :disabled="!!whyDisabled" data-test="find-facts">{{ findLabel }}</UiButton>
+      </template>
+      <template v-else-if="phase === 'done'">
         <UiButton variant="ghost" @click="shown = false">Close</UiButton>
-        <UiButton v-if="result?.created" variant="primary" icon="review" :to="`/review?doc=${proposal?.document.id}`" @click="shown = false">Open review</UiButton>
+        <UiButton v-if="made" variant="primary" icon="review" :to="`/review?entity_run=${run?.id}`" data-test="review-these" @click="shown = false">Review these</UiButton>
       </template>
       <UiButton v-else variant="ghost" @click="shown = false">Close</UiButton>
     </template>
@@ -187,24 +297,47 @@ const title = computed(() => (phase.value === 'sent' ? 'Sent to Review' : 'Creat
 </template>
 
 <style scoped>
-.reading { gap: var(--s-2); color: var(--ink); }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
-.grid input[readonly] { background: var(--surface); }
-.summary { color: var(--ink); }
-fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: var(--s-2); min-width: 0; }
-legend { padding: 0; margin-bottom: var(--s-1); font-weight: 600; color: var(--ink); }
-.opt { display: flex; gap: var(--s-2); align-items: baseline; min-height: 32px; color: var(--ink); cursor: pointer; }
-.opt.off { color: var(--muted); cursor: default; }
-.aliases { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.aliases legend { width: 100%; }
-.chip { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 2px 12px; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--ink); cursor: pointer; }
-.counts { margin: 0; }
-.fact { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2) 0; border-top: 1px solid var(--line); color: var(--ink); cursor: pointer; }
-.fact input { margin-top: 4px; flex: none; }
-.fact-body { display: grid; gap: 2px; min-width: 0; }
-.story { font-family: var(--font-story); }
-.quote { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+/* One scroll region at most: the dialog's body (Dialog.vue), and only when a names list is longer than about eight; the page
+   behind is locked (main.css, html:has(dialog:modal)). The footer is opaque, so nothing shows through under it. */
+.from-doc :deep(.ui-dialog-body) { overscroll-behavior: contain; }
+.from-doc :deep(.ui-dialog-actions) { align-items: center; background: var(--raised); }
+.from-doc-body { display: grid; gap: var(--s-3); min-width: 0; }
 @media (max-width: 720px) {
-  .grid { grid-template-columns: 1fr; }
+  /* Two buttons side by side, the reason above them: the footer stays short so more names fit. */
+  .from-doc :deep(.ui-dialog-actions) { flex-direction: row; }
+  .from-doc :deep(.ui-dialog-actions .btn) { width: auto; flex: 1 1 0; }
+  .why { flex-basis: 100%; text-align: center; margin-right: 0; }
 }
+.reading { gap: var(--s-2); color: var(--ink); }
+textarea { width: 100%; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.names { display: grid; gap: 0; }
+.names-head { display: flex; width: 100%; justify-content: space-between; align-items: baseline; gap: var(--s-3); padding: 0; margin-bottom: var(--s-1); font-weight: 600; color: var(--ink); }
+.linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; min-height: 32px; }
+.linklike:hover { text-decoration-color: currentColor; }
+.name { display: grid; gap: var(--s-1); padding: 4px 0; border-top: 1px solid var(--line); }
+.name-line { display: flex; gap: var(--s-2); align-items: flex-start; justify-content: space-between; }
+.pick { display: flex; gap: var(--s-2); align-items: flex-start; color: var(--ink); cursor: pointer; min-width: 0; padding-top: 3px; }
+.pick input { margin-top: 3px; flex: none; }
+.quote-toggle { flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.quote-toggle:hover { color: var(--ink); background: var(--sunken); }
+.quote-toggle .chev { transition: transform .15s; }
+.quote-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+/* The quote is shown once, as the text holds it: no quotation marks added around a quote that may carry its own. */
+.quote { margin: 0 0 0 26px; color: var(--muted); font-style: italic; overflow-wrap: anywhere; font-family: var(--font-story); border-left: 2px solid var(--line-strong); padding-left: var(--s-2); }
+.quote .line { font-style: normal; font-family: var(--font-ui); }
+.choices { margin-left: 26px; }
+.choices legend { padding: 0; margin-bottom: var(--s-1); color: var(--ink); }
+.choice-row { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.choice { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--ink); cursor: pointer; font-size: var(--text-sm); }
+.choice.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice input { margin: 0; }
+.why { margin-right: auto; color: var(--muted); }
+button.why { color: var(--ink); }
+.result { display: grid; gap: 2px; padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.result-head { margin: 0; font-size: var(--text-md, 1rem); color: var(--ink); }
+.result-head .faint { font-weight: 400; }
+.reasons { margin: 0; color: var(--muted); }
+.ink { color: var(--ink); }
+.bad-text { color: var(--bad); }
 </style>

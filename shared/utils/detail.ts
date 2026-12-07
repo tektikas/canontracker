@@ -67,8 +67,14 @@ const DIES = /^(?:die|dies|died|dead|is_dead|death|perishes|perished|drowned|was
 const KILLS = /^(?:kill|kills|killed|murder|murders|murdered|slays|slew|executes|executed|assassinates|assassinated)$/
 const STATE = /^(?:alive|status|state|life_status|vital_status|condition)_is$/
 const deadAnswer = (v: string | null | undefined) => /^(?:dead|deceased|killed|slain|died|murdered)$/.test((v ?? '').toLowerCase().replace(/[^\p{L}\s]+/gu, '').trim())
-type LifeFact = { kind?: string, subject: string, predicate: string, object: string | null, value?: string | null }
+type LifeFact = { kind?: string, subject: string, predicate: string, object: string | null, value?: string | null, speaker?: string | null }
+// A spoken claim (kind 'claim' with a speaker, c184: what someone says or believes) is never a death and never its subject acting:
+// "Tobin said Ines had taught him" after Ines died is no conflict; its speaker speaks at its time (ACTS_AFTER_DEATH reads it).
+// A claim without a speaker keeps the old reading: 'claim' is Add fact's default kind and older extraction used it for plain
+// statements ("Moth is at the Ember Well at 21:00"), so it still states its subject's death, act or place.
+export const spokenClaim = (f: { kind?: string, speaker?: string | null }) => f.kind === 'claim' && !!f.speaker?.trim()
 export function diesIn(f: LifeFact): string | null {
+  if (spokenClaim(f)) return null
   if (DIES.test(f.predicate) || (STATE.test(f.predicate) && deadAnswer(f.value))) return f.subject
   if (KILLS.test(f.predicate) && f.object?.trim()) return f.object
   return null
@@ -78,7 +84,7 @@ export function diesIn(f: LifeFact): string | null {
 // acts: a dead character keeps those.
 const PASSIVE = /(?:^|_)(?:buried|burial|funeral|grave|tomb|corpse|body|remains|mourned|remembered|memorial|mentioned|named|legacy|ghost|spirit|haunts|haunted|posthumous|ancestor|inherited|honoured|honored|avenged|statue|portrait)(?:_|$)/
 export function actsAlive(f: LifeFact) {
-  if (f.kind === 'rule' || diesIn(f) || PASSIVE.test(f.predicate) || f.predicate === 'is') return false
+  if (f.kind === 'rule' || spokenClaim(f) || diesIn(f) || PASSIVE.test(f.predicate) || f.predicate === 'is') return false
   if (isDetailPredicate(f.predicate)) return STATE.test(f.predicate) && !!f.value?.trim()
   return true
 }

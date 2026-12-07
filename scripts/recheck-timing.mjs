@@ -1,6 +1,6 @@
 // Re-check read cost on a big source: node scripts/recheck-timing.mjs <baseUrl> [passages=2105] [citations=20]
 // One document of N paragraphs, C canon facts citing it, then a v2 that changes one uncited line, so all C citations are
-// stale and unchanged (re-classified on every read). Prints the v2 upload time (its import classifies them first, cold) and
+// re-pinned to v2 by the import (c181: a new evidence row each, the v1 rows are history). Prints the v2 upload time (its import classifies and re-pins them first, cold) and
 // the first read after that upload (the upload already warmed the memo, so it is not a cold read) and warm (median of 5) times of GET /api/facts?status=canon and GET /api/stats. Read-only after the upload.
 import assert from 'node:assert/strict'
 
@@ -31,7 +31,7 @@ const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 
 await api('/api/auth/signup', { method: 'POST', body: { name: 'Tim', email: `timing-${run}@probe.test`, password: 'correct horse' } })
 const studio = await api('/api/studios', { method: 'POST', body: { name: 'Timing Studio' } })
-await api('/api/projects', { method: 'POST', body: { name: 'Big Source', studio_id: studio.id } })
+await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Big Source', studio_id: studio.id } })
 
 const line = i => `Line ${i}: the keeper of tower ${i} counts ${i * 7} gulls before the tide turns at the harbor.`
 const lines = Array.from({ length: N }, (_, i) => line(i + 1))
@@ -47,13 +47,14 @@ lines[0] = 'Line 1: an uncited line, changed in v2.'
 const [upMs, up] = await timed(() => upload('big.md', lines.join('\n\n')))
 assert.equal(up.results[0].version, 2)
 assert.equal(up.results[0].stale_facts, C, 'every fact cites v1')
+assert.equal(up.results[0].repinned_facts, C, 'the import re-pins every one of them to v2 (c181)')
 assert.equal(up.results[0].outdated_facts, 0, 'no cited line changed')
 
 for (const path of ['/api/facts?status=canon', '/api/stats']) {
   const times = []
   for (let k = 0; k < 6; k++) {
     const [ms, data] = await timed(() => api(path))
-    if (path.startsWith('/api/facts')) assert.equal(data.filter(f => f.recheck === 'unchanged').length, C, 'all unchanged')
+    if (path.startsWith('/api/facts')) assert.equal(data.filter(f => f.evidence.length === 1 && f.evidence[0].document_version === 2 && !f.recheck).length, C, 'all re-pinned, none waiting')
     times.push(ms)
   }
   console.log(`${path}: first read after upload (memo already warm) ${times[0].toFixed(0)} ms, warm median ${median(times.slice(1)).toFixed(0)} ms (${times.slice(1).map(t => t.toFixed(0)).join(', ')})`)

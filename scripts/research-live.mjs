@@ -22,7 +22,7 @@ async function fresh(k) {
   cookie = ''
   await call('/api/auth/signup', { method: 'POST', body: { name: 'Riley', email: `riley-${run}-${k}@research.test`, password: 'correct horse' } })
   const studio = (await call('/api/studios', { method: 'POST', body: { name: 'Research Live' } })).data
-  await call('/api/projects', { method: 'POST', body: { name: 'Research live run', studio_id: studio.id } })
+  await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Research live run', studio_id: studio.id } })
 }
 
 const SCENE_1850 = 'London, March 1850. Inspector Hale lit a cigarette with a safety match, glanced at his wristwatch and told the constable to telephone Scotland Yard. Outside, a hansom cab waited under the gas lamps while a newsboy shouted the latest from the Crimean War.'

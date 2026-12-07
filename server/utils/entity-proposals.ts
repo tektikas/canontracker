@@ -1,27 +1,11 @@
-// Create entity from a document (c169). A person (or an agent with any token) asks the AI to read one document and propose ONE
-// wiki page: name, type (one of the project's entity types), aliases, a summary, and the facts the document states about it,
-// each with a quote. A proposal, never canon and never identity on its own:
-// - Grounded or dropped: every fact's quote is checked word for word against the stored version (findQuotePassage); a quote
-//   that isn't there is dropped and counted (`dropped`), never stored. A fact naming neither the entity nor one of its aliases
-//   is left out too (`off_topic`). Only verified facts are stored in the proposal (entity_proposals.facts).
-// - Match, by analysis identity only: an existing page whose analysis name or a name merged into it (entity_merges) reads as the
-//   proposed name or one of its aliases (case and typography folded) is offered as the place for the facts. Titles and
-//   hand-typed aliases are editorial and never match; a separate page can't take a name a page holds that way (NAME_TAKEN).
-//   The preview's match carries a key; Apply sends it back and is refused 409 PROPOSAL_STALE when the match changed since
-//   (the page was renamed, merged or removed, or a page now has the name), so the person chooses again.
-// - Apply (a person in the web app, or a propose token: it only proposes) makes PENDING candidates, origin "entity:<proposal id>",
-//   subject = the matched page's analysis name or the proposed name; deduplicated by extraction's identity (candidateIdentity:
-//   statement + story time, or kind + names + time; equal to canon = merged; a person's rejection stands). No page is made then;
-//   the chosen page's id is stored (target_entity_id).
-// - The page: when a person accepts the first of its candidates (acceptCandidate → fileProposedPage, inside the accept's
-//   transaction), the stored target (followed through entity_merges when it was merged since; for "new", the page whose
-//   analysis identity is the proposed name, filed when none has it) gets the proposal's type (only a page the system filed and
-//   nobody edited, or a new one), the aliases the person kept (names no other page holds, up to the page's 20) and its summary
-//   (when the page has none): editorial, audited entity.proposal_page_applied, once.
-// - In the background (MCP: an agent's tool call has ~30 s): the row is stored "reading" and answered at once; the run fills it
-//   (proposed) or records why it failed (failed, plainOf + code). A restart marks a reading row failed (db.ts).
-// The model call: proposeEntity (model.ts), extraction's model and wallet, prompt entity-from-doc-v1, target type entity_proposal.
-// A wallet refusal throws before the call: no row anywhere. Recorded mode has no recording of it: 409 MODEL_OFFLINE.
+// Create entity from a document (c169), retired by entity generation (c182, server/utils/entity-generation.ts): no new proposal
+// is made or applied (both routes answer 410 USE_ENTITY_GENERATION). What stays is what proposals made before still need:
+// - reading one (GET /api/entity-proposals/<id>) and dismissing an open one;
+// - the page: when a person accepts a candidate an applied proposal made (origin "entity:<id>"), acceptCandidate →
+//   fileProposedPage files or updates its page once, inside the accept's transaction (the c169 rules below);
+// - Review's line for those candidates (proposalsOf).
+// Match, by analysis identity only: an existing page whose analysis name or a name merged into it (entity_merges) reads as the
+// proposed name or one of its aliases (case and typography folded). Titles and hand-typed aliases are editorial and never match.
 
 const fail = (statusCode: number, statusMessage: string, message: string) => createError({ statusCode, statusMessage, message })
 // Names compared for a match: normName plus typography (curly apostrophes, dashes, compatibility forms).
@@ -78,76 +62,6 @@ function aliasPlan(page: EntityRow | undefined, wanted: string[], identity: stri
   return { added: free.slice(0, room), skipped: wanted.filter(a => taken.has(fold(a))), left_out: free.slice(room) }
 }
 
-/** Runs the AI on the latest version of a document and stores its grounded proposal. Editors and up. `background` (MCP): the
- * wallet is asked first (a refusal answers now, nothing stored), the row is stored "reading" and answered at once, the run
- * goes on in this request's context and fills it. Otherwise the answer waits for the run, and a failure stores nothing. */
-export async function runEntityProposal(documentId: string, background = false) {
-  const db = useDb()
-  const row = db.prepare('select filename from documents where id = ? and project_id = ?').get(documentId, pid()) as { filename: string } | undefined
-  if (!row) throw fail(404, 'NOT_FOUND', 'Document not found.')
-  const { user, studio } = requireRole('editor')
-  if (modelInfo('extract').mode !== 'meta')
-    throw fail(409, 'MODEL_OFFLINE', 'Create entity runs on the live AI, which this workspace doesn’t use. Nothing was proposed.')
-  const wait = runs(user.id)
-  if (wait) throw fail(429, 'TOO_MANY_REQUESTS', `Too many entity proposals at once. Try again in ${Math.ceil(wait / 60_000)} minutes.`)
-  const doc = latestDocument(row.filename)!
-  const id = newId('eprop')
-  if (!background) return entityProposalView(await readDocument(doc, id, user.id, false))
-  const model = modelInfo('extract')
-  await refreshIfUnpriced(model.id, studio.id, { input_chars: 4 })
-  settleCall(holdForCall('extract', model.id, { input_chars: 4 }), null, model.id,
-    { input_tokens: 0, output_tokens: 0, units: null, unit_kind: 'tokens', source: 'none', missing: false })
-  db.prepare(`insert into entity_proposals (id, project_id, document_id, version, created_by, name, type, status, created_at) values (?, ?, ?, ?, ?, '', '', 'reading', ?)`)
-    .run(id, pid(), doc.id, doc.version, user.id, now())
-  void readDocument(doc, id, user.id, true).catch((e) => {
-    const code = (e as { statusMessage?: string }).statusMessage ?? ''
-    try {
-      db.prepare(`update entity_proposals set status = 'failed', error = ?, error_code = ? where id = ? and status = 'reading'`).run(plainOf(e), /^[A-Z_]+$/.test(code) ? code : null, id)
-    } catch (inner) { console.error('Create entity could not record its failure', id, inner) }
-  })
-  return entityProposalView(getProposal(id))
-}
-
-async function readDocument(doc: NonNullable<ReturnType<typeof latestDocument>>, id: string, userId: string, update: boolean) {
-  const db = useDb()
-  const passages = db.prepare('select id, text from passages where document_id = ? order by ordinal').all(doc.id) as { id: string, text: string }[]
-  // Grounded inside the call's trace (so its note counts repeats): a fact about the entity whose quote is in the document, word for
-  // word; then, among those verified facts only, a fact that is the same as an earlier one by extraction's identity is left out
-  // (withoutRepeats: the same kind, names, predicate, object, value and time, or the same statement and time with the same value
-  // and object). An unverified twin never pushes out the one whose quote is there; facts with different values are never repeats.
-  const ground = (d: EntityDraft) => {
-    const names = new Set([d.name, ...d.aliases].map(fold))
-    const about = (c: { subject: string, object?: string | null }) => names.has(fold(c.subject)) || (!!c.object && names.has(fold(c.object)))
-    const verified: ProposalFact[] = []
-    let dropped = 0, offTopic = 0
-    // A fact given without a quote can't be checked: dropped like one whose quote isn't in the document.
-    for (const u of d.unquoted) about(u) ? dropped++ : offTopic++
-    for (const c of d.facts) {
-      if (!about(c)) { offTopic++; continue }
-      const hit = findQuotePassage(passages, c.quote)
-      if (!hit) { dropped++; continue }
-      verified.push({ kind: c.kind, subject: c.subject, predicate: c.predicate, object: c.object ?? null, object_type: c.object_type ?? null, value: c.value == null ? null : String(c.value),
-        statement: c.statement, quote: hit.quote, passage_id: hit.passage.id, time: c.time ?? null, confidence: c.confidence ?? null })
-    }
-    const once = withoutRepeats(verified)
-    return { facts: once.kept.slice(0, 60), dropped, offTopic, repeats: once.repeats }
-  }
-  const result = await proposeEntity({ id: doc.id, title: doc.title, text: doc.content, names: knownNames() }, entityTypes(), id, ground)
-  const call = db.prepare(`select id from model_calls where project_id = ? and target_type = 'entity_proposal' and target_id = ? order by rowid desc limit 1`).get(pid(), id) as { id: string } | undefined
-  if (!result) throw fail(422, 'NO_ENTITY', 'The AI found no entity to propose in this document. Nothing was stored.')
-  // The call can take a minute: a project reset in the meantime removes the document it read.
-  if (!db.prepare('select 1 from documents where id = ? and project_id = ?').get(doc.id, pid())) throw fail(409, 'DOCUMENT_CHANGED', 'The document was removed while the AI was reading it. Nothing was stored.')
-  const { draft, grounded: { facts, dropped, offTopic } } = result
-  const match = entityProposalMatch(draft.name, draft.aliases)
-  const values = [draft.name, draft.type, JSON.stringify(draft.aliases), draft.summary, JSON.stringify(facts), facts.length, dropped, offTopic, match?.entity.id ?? null, call?.id ?? null]
-  if (update) db.prepare(`update entity_proposals set name = ?, type = ?, aliases = ?, summary = ?, facts = ?, verified = ?, dropped = ?, off_topic = ?, match_entity_id = ?,
-    model_call_id = ?, status = 'proposed' where id = ? and status = 'reading'`).run(...values, id)
-  else db.prepare(`insert into entity_proposals (name, type, aliases, summary, facts, verified, dropped, off_topic, match_entity_id, model_call_id,
-    id, project_id, document_id, version, created_by, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?)`)
-    .run(...values, id, pid(), doc.id, doc.version, userId, now())
-  return getProposal(id)
-}
-
 /** What the preview shows (and MCP returns): the proposal, its verified facts with their story time, and the match as it is now. */
 export function entityProposalView(p: ProposalRow) {
   const db = useDb()
@@ -186,92 +100,6 @@ const notOpen = (p: ProposalRow) => fail(409, p.status === 'reading' ? 'PROPOSAL
   dismissed: 'This proposal was dismissed.',
   proposed: '',
 })[p.status])
-
-/** Sends a proposal to Review: pending candidates only. `target`: the matched page ("match") or the proposed name ("new");
- * `match_key` (required): the preview's match key (null when it showed none); a different match now is 409 PROPOSAL_STALE.
- * Left out = 400 MATCH_KEY_REQUIRED: the match stored when the proposal was made may differ from the preview the caller saw
- * (c169r2: a refreshed preview showed another page, a keyless apply filed the facts on the old one). The person may change
- * the type, keep some of the aliases and leave facts out (indices); nothing else of the proposal changes. */
-export function applyEntityProposal(id: string, body: { target?: unknown, type?: unknown, aliases?: unknown, facts?: unknown, match_key?: unknown }) {
-  const { user, agent } = requireRole('editor')
-  if (body.target !== 'new' && body.target !== 'match') throw fail(400, 'BAD_TARGET', 'target must be "match" (add to the existing page) or "new" (a page of its own).')
-  const target = body.target
-  const db = useDb()
-  return tx(() => {
-    const p = getProposal(id)
-    if (p.status !== 'proposed') throw notOpen(p)
-    if (body.match_key !== undefined && body.match_key !== null && typeof body.match_key !== 'string') throw fail(400, 'BAD_MATCH_KEY', 'match_key must be the preview\'s match key, or null.')
-    const types = entityTypes()
-    const type = body.type === undefined ? p.type : String(body.type)
-    if (!types.some(t => t.key === type)) throw fail(400, 'BAD_TYPE', `Type must be one of ${types.map(t => t.key).join(', ')}.`)
-    const proposed = JSON.parse(p.aliases) as string[]
-    if (body.aliases !== undefined && (!Array.isArray(body.aliases) || body.aliases.some(a => typeof a !== 'string' || !proposed.some(x => fold(x) === fold(a)))))
-      throw fail(400, 'BAD_ALIASES', 'aliases must be some of the aliases the proposal lists.')
-    const aliases = body.aliases === undefined ? proposed : proposed.filter(x => (body.aliases as string[]).some(a => fold(a) === fold(x)))
-    const all = JSON.parse(p.facts) as ProposalFact[]
-    if (body.facts !== undefined && (!Array.isArray(body.facts) || body.facts.some(i => !Number.isInteger(i) || i < 0 || i >= all.length)))
-      throw fail(400, 'BAD_FACTS', `facts must be indices of the proposal's facts (0 to ${all.length - 1}).`)
-    const chosen = body.facts === undefined ? all.map((_, i) => i) : [...new Set(body.facts as number[])].sort((a, b) => a - b)
-    if (!chosen.length) throw fail(400, 'NOTHING_SELECTED', 'Keep at least one fact to send to Review.')
-    const doc = db.prepare('select id, filename, title, version from documents where id = ? and project_id = ?').get(p.document_id, pid()) as { id: string, filename: string, title: string, version: number } | undefined
-    if (!doc || latestDocument(doc.filename)?.id !== doc.id) throw fail(409, 'DOCUMENT_CHANGED', 'This document has a newer version. Run Create entity again on it.')
-    const pages = listEntities()
-    const match = entityProposalMatch(p.name, proposed, pages)
-    if (body.match_key === undefined)
-      throw fail(400, 'MATCH_KEY_REQUIRED', 'Send match_key: the match.key of the preview you chose from (null when it showed no match). Read the proposal again to get it.')
-    if (body.match_key !== matchKey(match))
-      throw fail(409, 'PROPOSAL_STALE', 'The pages changed since this preview (a page was renamed, merged or removed, or one now has this name). Look at the choice again and send it.')
-    if (target === 'match' && !match) throw fail(409, 'NO_MATCH', 'No existing page matches this name. Create a separate page instead.')
-    if (target === 'new') {
-      // A separate page can't carry a name another page already has, as its analysis name, title or alias.
-      if (match?.by === 'name') throw fail(409, 'NAME_TAKEN', `There is already a page for ${match.entity.name}. Add the facts to it instead.`)
-      const holder = nameHolder(p.name, pages)
-      if (holder) throw fail(409, 'NAME_TAKEN', `“${p.name}” is already a name or alias of ${holder}, so it can’t have a page of its own.`)
-    }
-    const targetName = target === 'match' ? analysisName(match!.entity) : p.name
-    const targetType = target === 'match' ? match!.entity.kind : type
-    const names = new Set([p.name, ...proposed].map(fold))
-    const passages = db.prepare('select id, text from passages where document_id = ? order by ordinal').all(doc.id) as { id: string, text: string }[]
-    const modelId = (db.prepare('select model_id from model_calls where id = ?').get(p.model_call_id ?? '') as { model_id: string } | undefined)?.model_id ?? null
-    const identity = candidateIdentity(pid())
-    const created: string[] = []
-    const skipped: Record<string, number> = {}
-    for (const i of chosen) {
-      const f = all[i]!
-      const isSubject = names.has(fold(f.subject))
-      const c = { ...f, subject: isSubject ? targetName : f.subject, object: !isSubject && f.object && names.has(fold(f.object)) ? targetName : f.object }
-      const objectType = c.object === targetName && f.object !== null && !isSubject ? targetType : f.object_type
-      // Same version the proposal read, so the quote is there; checked again all the same, never stored unverified.
-      const hit = findQuotePassage(passages, f.quote, f.passage_id)
-      if (!hit) { skipped.unverified = (skipped.unverified ?? 0) + 1; continue }
-      const { keys, tFrom, tTo, day } = identity.keysOf({ ...c, time: c.time ?? undefined })
-      const already = identity.already(keys, () => true)
-      if (already) { skipped[already.status] = (skipped[already.status] ?? 0) + 1; continue }
-      const factId = newId('fact')
-      identity.remember(keys, { id: factId, status: 'pending' })
-      const precision = c.time ? (c.time.precision ?? 'exact') : null
-      db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence, origin, model_id,
-        created_at, project_id, subject_type, object_type, created_by, proposed_by_token, proposed_by_user) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(factId, c.kind, c.subject, c.predicate, c.object, c.value, c.statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, c.confidence,
-          `entity:${p.id}`, modelId, now(), pid(), isSubject ? targetType : null, c.object ? objectType : null, user.id, agent?.token_id ?? null, agent ? user.id : null)
-      db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
-        .run(newId('ev'), factId, doc.id, hit.passage.id, hit.quote, pid())
-      audit('candidate.created', 'fact', factId, { document_id: doc.id, quote_verified: true, model_id: modelId, entity_proposal_id: p.id })
-      created.push(factId)
-    }
-    const targetPage = target === 'match' ? match!.entity : undefined
-    const plan = aliasPlan(targetPage, aliases.filter(a => fold(a) !== fold(targetName)), normName(targetName), pages)
-    db.prepare(`update entity_proposals set status = 'applied', target = ?, target_name = ?, target_entity_id = ?, type = ?, aliases = ?, applied_at = ?, applied_by = ?, created = ? where id = ?`)
-      .run(target, targetName, targetPage?.id ?? null, type, JSON.stringify(aliases), now(), user.id, created.length, p.id)
-    audit('entity.proposed', 'entity_proposal', p.id, {
-      name: p.name, target, target_name: targetName, match_entity_id: target === 'match' ? match!.entity.id : null, document_id: doc.id, title: doc.title, version: doc.version,
-      type, aliases, ...(type !== p.type && { proposed_type: p.type }), ...(aliases.length !== proposed.length && { proposed_aliases: proposed }),
-      facts: chosen.length, created: created.length, skipped, candidate_ids: created, ...(plan.left_out.length && { aliases_over_limit: plan.left_out }),
-    })
-    // aliases_left_out: kept aliases the page has no room for (it keeps 20), as the page stands now; the accept decides.
-    return { proposal: entityProposalView(getProposal(p.id)), created: created.length, created_ids: created, merged: skipped.canon ?? 0, skipped_by_status: skipped, aliases_left_out: plan.left_out }
-  })
-}
 
 export function dismissEntityProposal(id: string) {
   const { user } = requireRole('editor')
@@ -320,9 +148,13 @@ export function fileProposedPage(fact: Fact, after: { subject: string, object: s
   let kindSet: string | null = null
   let summarySet = false
   if (!page) {
-    entityId = newId('ent')
-    db.prepare(`insert into entities (id, name, analysis_name, kind, summary, aliases, origin, created_at, created_by, updated_at, updated_by, project_id) values (?, ?, ?, ?, ?, ?, 'canon', ?, ?, ?, ?, ?)`)
+    // A stub holding the name (the candidates' links, c184) becomes the page: same row, links and all.
+    const stub = stubFor(p.target_name)
+    entityId = stub?.id ?? newId('ent')
+    if (stub) adoptStub(stub.id, { name: p.target_name, kind, origin: 'canon', summary: p.target === 'new' ? (p.summary ?? '') : '', aliases: plan.added, created_by: user.id, updated_by: user.id })
+    else db.prepare(`insert into entities (id, name, analysis_name, kind, summary, aliases, origin, created_at, created_by, updated_at, updated_by, project_id) values (?, ?, ?, ?, ?, ?, 'canon', ?, ?, ?, ?, ?)`)
       .run(entityId, p.target_name, p.target_name, kind, p.target === 'new' ? (p.summary ?? '') : '', JSON.stringify(plan.added), at, user.id, at, user.id, pid())
+    if (!stub) linkNewPage(entityId) // facts naming it as an object or answer are on it now (c184)
     kindSet = kind
     summarySet = p.target === 'new' && !!p.summary
   } else {

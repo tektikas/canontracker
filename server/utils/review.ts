@@ -11,6 +11,10 @@ export function hasVerifiedQuote(factId: string) {
  * given, replaces the story time (parsed by the caller); otherwise the candidate's time stays. */
 export interface StoryTimeFields { t_from: number | null, t_to: number | null, time_label: string | null, precision: string | null }
 export function acceptCandidate(fact: Fact, decision: 'accept' | 'correct_and_accept', corrected: { statement?: string, subject?: string, predicate?: string, object?: string | null, value?: string, time?: StoryTimeFields } = {}, rationale: string | null = null, extra: Record<string, unknown> = {}) {
+  // Only the id may cross the write-lock boundary. An unmerge can restore the candidate while acceptance waits.
+  fact = getFact(fact.id)
+  if (fact.status !== 'pending')
+    throw createError({ statusCode: 409, statusMessage: 'INVALID_STATE_TRANSITION', message: `Candidate is already ${fact.status}.` })
   const c = decision === 'correct_and_accept' ? corrected : {}
   // A detail's answer (shared/utils/detail.ts) is stored as its value. A corrected answer, sent as the object (the Review form's
   // Answer box) or as value, replaces the candidate's: conflicts then check the edited answer.
@@ -40,6 +44,8 @@ export function acceptCandidate(fact: Fact, decision: 'accept' | 'correct_and_ac
     ...(identity.length && { identity: identity.map(i => ({ role: i.role, from: i.from, to: i.to, merge_audit_id: i.audit_id })) }),
     ...extra,
   })
+  // An edited name (Edit & accept), or a merged-away name canon now uses, puts the fact on the pages its names are now (c184).
+  relinkFact(fact.id, { subject: fact.subject, object: fact.object, value: fact.value }, { subject: after.subject, object: after.object, value: value ?? null })
   // A fact from a newer version that clashes with canon still citing an older version of that document: a conflict candidate now.
   conflictsWithOlderVersions(fact.id)
   // A candidate a review re-run counted as contradicting canon (server/utils/rerun-review.ts): its conflicts open now, no scan needed.

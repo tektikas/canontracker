@@ -10,6 +10,8 @@ import type { SelectionMode, TextSelection } from './SelectionDialog.vue'
 const props = defineProps<{
   doc: { id?: string, title?: string, content: string, passages: Record<string, any>[], timeline_id?: string | null }
   active?: string | null, quote?: string, clamp?: boolean, annotate?: boolean, research?: boolean
+  /** Other cited quotes in the active passage, marked lighter (overlapping quotes stay visible; full view only, not `clamp`). */
+  also?: string[]
   notes?: { id: string, anchor: string | null, status: string }[]
 }>()
 const emit = defineEmits<{ saved: [kind: 'fact' | 'note', result: Record<string, any>], notes: [passageId: string] }>()
@@ -28,6 +30,11 @@ function marked(p: Record<string, any>): [number, number] | null {
   return i < 0 ? null : [i, i + props.quote.length]
 }
 const notesAt = (id: string) => props.notes?.filter(n => n.anchor === id) ?? []
+function softMarks(p: Record<string, any>): [number, number][] {
+  if (p.id !== props.active || props.clamp || !props.also?.length) return []
+  return props.also.filter(q => q && q !== props.quote).map((q) => { const i = p.text.indexOf(q); return i < 0 ? null : [i, i + q.length] as [number, number] }).filter((x): x is [number, number] => !!x)
+}
+
 // One margin mark per passage, shaped by its most pressing note: open (note), ready (check), only done ones (filled check).
 const MARK = {
   open: { icon: 'note', label: 'open' }, ready: { icon: 'check', label: 'ready' }, done: { icon: 'checked', label: 'done' },
@@ -181,7 +188,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="reader" :class="{ clamp }" :style="{ '--gutter': gutter }">
     <div
       v-for="{ p, text, mark, head, tail } in shown" :id="String(p.id)" :key="String(p.id)"
-      class="passage" :class="{ active: active === p.id, heading: heading(p), 'cut-head': head, 'cut-tail': tail }"
+      class="passage" :class="{ active: active === p.id, quoted: !!mark, heading: heading(p), 'cut-head': head, 'cut-tail': tail }"
       :aria-current="active === p.id ? 'location' : undefined"
     >
       <span class="ln">
@@ -195,7 +202,7 @@ onBeforeUnmount(() => {
         </button>
       </span>
       <span class="text">
-        <StoryText :text="head ? `…${text}` : text" :mark="mark && head ? [mark[0] + 1, mark[1] + 1] : mark" />
+        <StoryText :text="head ? `…${text}` : text" :mark="mark && head ? [mark[0] + 1, mark[1] + 1] : mark" :soft="head || tail ? undefined : softMarks(p)" />
       </span>
     </div>
 
@@ -224,6 +231,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .reader { display: grid; gap: 2px; max-width: 72ch; }
+/* A cited quote is marked on its own characters (StoryText): its passage keeps the edge that says "here", not a wash over the
+   whole paragraph that would read as the quote (c192). */
+.passage.quoted.active, .passage.quoted:target { background: none; }
 .reader.clamp { max-width: none; }
 .reader-more { display: block; justify-self: start; min-height: 36px; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .reader-more:hover { text-decoration-color: currentColor; }

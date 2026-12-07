@@ -23,7 +23,7 @@ create table addon_lines (line_id text primary key, invoice_id text not null, st
 create table addon_invoice_states (seq integer primary key, invoice_id text not null, paid integer not null, status text, at text not null);
 create table addon_credits (credit_note_line_id text not null, voided integer not null, credit_note_id text not null, line_id text not null, invoice_id text not null,
   amount integer not null, at text not null, primary key (credit_note_line_id, voided));
-create table model_calls (id text primary key, purpose text, model_id text, prompt_version text, target_type text, target_id text, input_refs text,
+create table model_calls (id text primary key, purpose text, model_id text, answered_model text, prompt_version text, target_type text, target_id text, input_refs text,
   input text, status text, latency_ms integer, output_summary text, error text, created_at text, project_id text, step integer, tool text, tokens integer,
   effort text, studio_id text, user_id text, input_tokens integer, output_tokens integer, units real, unit_kind text, cost_usd real, usage_source text,
   usage_missing integer, price_missing integer);

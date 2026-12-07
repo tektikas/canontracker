@@ -40,7 +40,7 @@ const reply = msgs => msgs.at(-1).parts[0]
 // Ada owns the Ashbell Pass demo, every candidate accepted. Bo is an editor, Vi a viewer, Cy has her own studio.
 const ada = await account('Ada')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Conversation Studio' } })).data
-const project = (await ada('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass', studio_id: studio.id } })).data
+const project = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass', studio_id: studio.id } })).data
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const pending = (await ada('/api/facts?status=pending')).data
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
@@ -52,7 +52,7 @@ const vi = await account('Vi')
 await join(vi, ada, 'viewer', project.id)
 const cy = await account('Cy')
 const cyStudio = (await cy('/api/studios', { method: 'POST', body: { name: 'Elsewhere' } })).data
-await cy('/api/projects', { method: 'POST', body: { name: 'Other', studio_id: cyStudio.id } })
+await cy('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other', studio_id: cyStudio.id } })
 ok('setup', `${canonBefore} canon facts; Ada owner, Bo editor, Vi viewer, Cy elsewhere`)
 
 // --- Ada starts a conversation; the title is her first question.

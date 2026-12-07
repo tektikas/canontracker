@@ -57,7 +57,7 @@ try {
   const ada = await account('Ada')
   const studio = (await ada('/api/studios', { method: 'POST', body: { name: `Ada Studio ${run}` } })).data
   const projectName = `Broken Tide ${run}`
-  const project = (await ada('/api/projects', { method: 'POST', body: { name: projectName, studio_id: studio.id } })).data
+  const project = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: projectName, studio_id: studio.id } })).data
   const pid = project.id ?? project.project?.id ?? (await ada('/api/me')).data.current.project.id
   check('sample loads', (await ada('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } })).status, 200)
   const me = (await ada('/api/me')).data
@@ -232,7 +232,7 @@ try {
   check('a scan afterwards finds no second copy of them', [scanned.status, (await openConflicts()).filter(c => ['EXACT_TIME_LOCATION_OVERLAP', 'RELATIONSHIP_AFTER_END'].includes(c.rule) && [cross2.id, fiance2.id].some(id => [c.left_fact_id, c.right_fact_id].includes(id))).length], [200, 2])
 
   // ---------- The latest version of every document (Ashbell S03 v2, recorded), and nothing closed when it can't read ----------
-  const ash = (await ada('/api/projects', { method: 'POST', body: { name: `Ashbell ${run}`, studio_id: studio.id } })).data
+  const ash = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Ashbell ${run}`, studio_id: studio.id } })).data
   check('Ashbell loads', (await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
   const gold = JSON.parse(readFileSync(new URL('../server/assets/ashbell-pass/gold.json', import.meta.url), 'utf8'))
   const s03 = (await ada('/api/documents')).data.find(d => d.name === gold.recheck.file)

@@ -39,7 +39,7 @@ const PASSAGE = { label: 'reader selection (S06)', file: 'S06-lamps-along-kiln-s
 if (mode === 'prepare') {
   if ((await call('/api/auth/signup', { method: 'POST', body: account })).status !== 200) throw new Error('sign up failed (run prepare once per database)')
   const studio = (await call('/api/studios', { method: 'POST', body: { name: 'Continuity Live' } })).data
-  await call('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass (continuity)', studio_id: studio.id } })
+  await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass (continuity)', studio_id: studio.id } })
   if ((await call('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status !== 200) throw new Error('load failed')
   const pending = (await call('/api/facts?status=pending')).data
   const bulk = (await call('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data

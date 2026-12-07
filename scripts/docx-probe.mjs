@@ -138,7 +138,7 @@ async function account(name) {
   const c = client()
   assert.equal((await c('/api/auth/signup', { method: 'POST', body: { name, email: `${name.toLowerCase()}-${run}@probe.test`, password: 'correct horse' } })).status, 200)
   const studio = (await c('/api/studios', { method: 'POST', body: { name: `${name} Studio` } })).data
-  await c('/api/projects', { method: 'POST', body: { name: `${name} Docs`, studio_id: studio.id } })
+  await c('/api/projects', { method: 'POST', body: { auto_extract: true, name: `${name} Docs`, studio_id: studio.id } })
   return c
 }
 
@@ -190,8 +190,11 @@ const v2 = await up('lantern.docx', docx('long spring'))
 check('same name, changed text → v2', [v2.status, v2.version], ['imported', 2])
 check('v2: one outdated of two canon facts', [v2.outdated_facts, v2.stale_facts], [1, 2])
 check('v2: the same comment is not noted twice', v2.word_notes, 0)
-const canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f.recheck]))
-check('only the fact on the changed sentence is outdated', [canon.get(fa.data.id), canon.get(fb.data.id)], ['outdated', 'unchanged'])
+// c181: the fact whose quote v2 still holds is re-pinned to v2 at import (nothing to re-check); only the other lost support.
+const canon = new Map((await a('/api/facts?status=canon')).data.map(f => [f.id, f]))
+check('only the fact on the changed sentence is outdated (support lost); the other is re-pinned to v2',
+  [canon.get(fa.data.id).recheck, canon.get(fa.data.id).support_lost, canon.get(fb.data.id).recheck, canon.get(fb.data.id).support_lost, canon.get(fb.data.id).evidence.map(e => e.document_version)],
+  ['outdated', true, null, false, [2]])
 const diff = (await a(`/api/documents/${v2.document_id}/diff?from=${v1.document_id}`)).data
 check('the diff shows one changed passage citing that fact', [diff.counts.changed, diff.rows.find(x => x.op === 'changed')?.facts.map(f => f.id)], [1, [fa.data.id]])
 check('each version keeps its own original', Buffer.compare((await a(`/api/documents/${v2.document_id}/original`, { raw: true })).data, docx('long spring')), 0)

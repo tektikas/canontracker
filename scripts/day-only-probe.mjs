@@ -13,7 +13,7 @@ const call = async (path, { method = 'GET', body } = {}) => {
 const run = Date.now().toString(36)
 assert.equal((await call('/api/auth/signup', { method: 'POST', body: { name: 'Day', email: `day-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await call('/api/studios', { method: 'POST', body: { name: 'Day Studio' } })).data
-await call('/api/projects', { method: 'POST', body: { name: 'Day Only', studio_id: studio.id } })
+await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Day Only', studio_id: studio.id } })
 const text = ['# Fort', '', 'Yasar visited the Old Fort.', '', 'Yasar stood on the Wharf.', '', 'The trip between the Old Fort and the Wharf takes two hours.', '', 'Mara and Yasar were allies.', '', 'The alliance ended.', '', 'Mara and Yasar were allies again.'].join('\n')
 const d = (await call('/api/drafts', { method: 'POST', body: { title: 'Fort', kind: 'scene', content: text } })).data
 const doc = (await call(`/api/drafts/${d.id}/save`, { method: 'POST' })).data

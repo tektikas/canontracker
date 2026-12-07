@@ -43,7 +43,7 @@ const filesForm = (files, folder, keepWhole) => {
 const a = await account('Ada')
 const upTo0 = async (name, text, f) => (await a('/api/documents', { method: 'POST', form: filesForm([[name, text]], f) })).data.results[0]
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Library Studio' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })
 check('demo set loads', (await a('/api/demo/load', { method: 'POST' })).status, 200)
 const demoDocs = (await a('/api/documents')).data
 check('demo has 13 documents', demoDocs.length, 13)
@@ -131,7 +131,9 @@ check('those candidates cite v2, the passage with their quote', pendingS04.map(f
   pendingS04.map(f => f.evidence.map(e => [follows.includes(f.id), 1, e.quote])))
 check('they keep their origin and model', pendingS04.map(f => [afterS04.get(f.id).origin, afterS04.get(f.id).model_id]), pendingS04.map(f => [f.origin, f.model_id]))
 const canonS04 = (await a('/api/facts?status=canon')).data.find(f => f.id === cand.id)
-check('the accepted (canon) citation stays on v1, stale', [canonS04.evidence[0].document_id, canonS04.evidence[0].latest_version], [s04.id, 2])
+// c181: canon keeps its work too. Its quote still stands once in v2, so the import re-pinned it: a new row on v2, the v1 row is history.
+check('the accepted (canon) fact stays canon and cites v2 (re-pinned), v1 kept as history', [count(text, cand.evidence[0].quote), canonS04.status, canonS04.evidence.map(e => e.document_id), canonS04.evidence_history.map(e => e.document_id), canonS04.support_lost],
+  [1, 'canon', [s04v2.document_id], [s04.id], false])
 const moved = (await a('/api/audit')).data.filter(e => e.event_type === 'candidate.evidence_moved' && e.target_id === follows[0])
 check('the audit records where the quote was and where it is now', moved.map(e => [e.detail.filename, e.detail.from.version, e.detail.to.version, e.detail.to.document_id]), [['S04.md', 1, 2, s04v2.document_id]])
 check('v2 keeps the folder, tags and kind', [(await a(`/api/documents/${s04v2.document_id}`)).data.folder?.id, (await a(`/api/documents/${s04v2.document_id}`)).data.tags.length], [sub.id, 2])
@@ -154,9 +156,9 @@ check('pending and canon facts on note-4', [pAmb.status, pGone.status, pOnce.sta
 const n4v2 = await upTo0('note-4.md', '# Note 4\n\nThe tide turns on day 4.\n\nThe tide turns on day 4, again.\n\nThe gulls circle the north wall at noon.', folder.id)
 check('the quote found once and the one still in its own unchanged passage move', [n4v2.evidence_moved, n4v2.candidates_rejected], [2, 1])
 const cites = async (status, id) => (await a(`/api/facts?status=${status}`)).data.find(f => f.id === id).evidence[0].document_id
-check('once: now cites v2; twice but its passage reads the same: cites that passage in v2; gone: rejected automatically, on v1; canon: stays',
+check('once: now cites v2; twice but its passage reads the same: cites that passage in v2; gone: rejected automatically, on v1; canon: re-pinned to v2 (c181, v1 kept as history)',
   [await cites('pending', pOnce.id), await cites('pending', pAmb.id), await cites('rejected', pGone.id), await cites('canon', cOnce.id)],
-  [n4v2.document_id, n4v2.document_id, n4v1.id, n4v1.id])
+  [n4v2.document_id, n4v2.document_id, n4v1.id, n4v2.document_id])
 check('the gone one says why', (await a('/api/facts?status=rejected')).data.find(f => f.id === pGone.id).rationale, `Not in the newer version (v${n4v2.version})`)
 const n2 = docs.find(d => d.filename === 'note-2.md')
 const n2v2 = (await a('/api/documents', { method: 'POST', form: filesForm([['note-2.md', '# Note 2\n\nKeeper 2 lights the lamp.\n\nA new closing line.']], folder.id) })).data.results[0]
@@ -172,7 +174,7 @@ check('the edit pairs with its own old text', d3.rows[2].from.text, 'Keeper 3 li
 check('same text on both sides has no changes', (await a(`/api/documents/${s04v2.document_id}/diff?from=${s04v2.document_id}`)).data.counts.changed, 0)
 check('diff across two documents is refused', (await a(`/api/documents/${s04v2.document_id}/diff?from=${lore.id}`)).status, 404)
 docs = (await a('/api/documents')).data
-check('the list counts the stale fact on S04', row('S04.md').stale_facts, 1)
+check('the list counts nothing to re-check on S04: its canon fact was re-pinned (c181)', [row('S04.md').stale_facts, row('S04.md').outdated_facts], [0, 0])
 // Large documents keep exact alignment (lead c18r #1): 2,002 passages, only the first and the last edited.
 const bigText = n => Array.from({ length: n }, (_, i) => `Passage ${i}: the keeper counts tide ${i} at the north wall.`)
 const bigV1 = bigText(2002)
@@ -278,7 +280,7 @@ for (const t of ['folder.created', 'folder.renamed', 'tag.created', 'tag.updated
 // 8. Another studio sees nothing; a viewer reads only.
 const b = await account('Bea')
 const sb = (await b('/api/studios', { method: 'POST', body: { name: 'Other Studio' } })).data
-await b('/api/projects', { method: 'POST', body: { name: 'Other', studio_id: sb.id } })
+await b('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other', studio_id: sb.id } })
 check('other studio: document 404', (await b(`/api/documents/${s04.id}`)).status, 404)
 check('other studio: diff 404', (await b(`/api/documents/${s04v2.document_id}/diff?from=${s04.id}`)).status, 404)
 check('other studio: re-extract 404', (await b(`/api/documents/${s04.id}/extract`, { method: 'POST' })).status, 404)
@@ -384,7 +386,7 @@ check('a person can set a split chapter’s kind', (await a('/api/library/organi
   check('the Archived filter shows it, at its latest version', [!!arch?.archived_at, arch?.version], [true, 2])
   check('the manuscript leaves it out', (await manuscript()).includes(s04Title), false)
   const kept = (await a('/api/facts?status=canon')).data.find(f => f.id === cand.id)
-  check('canon citing it stays canon with its citation', [kept?.status, kept?.evidence[0].document_id], ['canon', s04.id])
+  check('canon citing it stays canon with its citation', [kept?.status, kept?.evidence[0].document_id], ['canon', s04v2.document_id])
   check('its page still opens and says archived', !!(await a(`/api/documents/${s04v2.document_id}`)).data.archived_at, true)
   check('unarchive S04', (await a('/api/library/organise', { method: 'POST', body: { document_ids: [s04v2.document_id], archived: false } })).status, 200)
   check('back in the list and the manuscript', [(await a('/api/documents')).data.some(d => d.filename === 'S04.md'), (await manuscript()).includes(s04Title)], [true, true])

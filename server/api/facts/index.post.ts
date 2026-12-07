@@ -3,7 +3,8 @@
 // to = review: it waits in the review queue like any candidate. continuity_id (to = review only): a "new" finding of that
 // continuity check sent to review; the candidate's origin is continuity:<id>. The check must be one this person can read, of
 // this document, and the quote must be the sentence of one of its "new" findings (else 422).
-const KINDS = ['character', 'location', 'relationship', 'event', 'rule', 'claim']
+// sentence: a plain statement (c184, shared/utils/attributes.ts); claim: what a character says or believes, `speaker` naming them.
+const KINDS = ['character', 'location', 'relationship', 'event', 'rule', 'claim', 'sentence']
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
 const fail = (statusCode: number, statusMessage: string, message: string) => createError({ statusCode, statusMessage, message })
 
@@ -30,7 +31,7 @@ export default defineEventHandler(async (event) => {
   const latest = latestDocument(doc.filename)!
   if (latest.id !== doc.id) throw fail(409, 'OLD_VERSION', `This is v${doc.version}; cite the latest version (v${latest.version}) instead.`)
   // A person's explicit act works on a reference document too (c168, server/utils/document-role.ts: the one switch).
-  if (!explicitActAllowed(doc.id)) throw referenceRefusal(doc.title)
+  if (!explicitActAllowed(doc.id)) throw referenceRefusal(doc.title, doc.id)
   const quote = typeof b.quote === 'string' ? b.quote.trim() : ''
   if (!quote) throw fail(422, 'QUOTE_REQUIRED', 'Select the words in the source that say this.')
   const passages = db.prepare('select * from passages where document_id = ? order by ordinal').all(doc.id) as unknown as PassageRow[]
@@ -53,6 +54,8 @@ export default defineEventHandler(async (event) => {
   // "Arin → is" says nothing on its own: who or what they are is the object.
   if (predicate === 'is' && !names.object) throw fail(400, 'OBJECT_REQUIRED', 'Say what they are in Object, for example “keeper of the lighthouse”.')
   const value = detail.value || null
+  // A claim's speaker ("Thomas says …"): stored with the claim and linked to their page (fact_entities role speaker, c184).
+  const speaker = kind === 'claim' ? str(b.speaker).slice(0, 80) || null : null
   // What each name is, picked by the person from the project's entity types (stored like extraction's typing, so a new name's
   // wiki page gets that type). Empty = not said. An object type only goes with an object name.
   const typeKeys = new Set(entityTypes().map(t => t.key))
@@ -90,16 +93,17 @@ export default defineEventHandler(async (event) => {
   const id = newId('fact')
   tx(() => {
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
-      origin, model_id, created_at, decided_at, decided_by, decided_token, created_by, project_id, subject_type, object_type) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, null, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      origin, model_id, created_at, decided_at, decided_by, decided_token, created_by, project_id, subject_type, object_type, speaker) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, null, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, kind, names.subject, predicate, names.object, value, statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision,
-        to === 'canon' ? 'canon' : 'pending', continuity ? `continuity:${continuity}` : 'human', now(), to === 'canon' ? now() : null, to === 'canon' ? user : null, to === 'canon' ? agentToken() : null, user, pid(), types.subject, types.object)
+        to === 'canon' ? 'canon' : 'pending', continuity ? `continuity:${continuity}` : 'human', now(), to === 'canon' ? now() : null, to === 'canon' ? user : null, to === 'canon' ? agentToken() : null, user, pid(), types.subject, types.object, speaker)
     db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
       .run(newId('ev'), id, doc.id, passage.id, match.quote, pid())
     audit('fact.authored', 'fact', id, {
-      to, statement, subject: names.subject, predicate, object: names.object, ...(types.subject && { subject_type: types.subject }), ...(types.object && { object_type: types.object }), document_id: doc.id, passage_id: passage.id, quote: match.quote,
+      to, statement, subject: names.subject, predicate, object: names.object, ...(types.subject && { subject_type: types.subject }), ...(types.object && { object_type: types.object }), ...(speaker && { speaker }), document_id: doc.id, passage_id: passage.id, quote: match.quote,
       ...(linked.length && { linked }), ...(continuity && { continuity_id: continuity }),
       ...(identity.length && { identity: identity.map(i => ({ role: i.role, from: i.from, to: i.to, merge_audit_id: i.audit_id })) }),
     })
+    linkFactsByName([id]) // on its names' pages (c184)
     // Canon from a newer version that clashes with canon still citing an older version of this document: a conflict candidate now.
     if (to === 'canon') conflictsWithOlderVersions(id)
   })

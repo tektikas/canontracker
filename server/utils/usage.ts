@@ -29,12 +29,21 @@ export interface Usage { input_tokens: number | null, output_tokens: number | nu
 export const estimateTokens = (chars: number) => Math.ceil(chars / 4)
 
 // A traced call (server/utils/model.ts traced()) may make several requests (a long recording in chunks): each adds to its meter.
-interface Meter { requests: number, input: number, output: number, cached: number, units: number, unitKind: UnitKind | null, missing: boolean, tokensSeen: boolean }
+interface Meter { requests: number, input: number, output: number, cached: number, units: number, unitKind: UnitKind | null, missing: boolean, tokensSeen: boolean, answeredModels: Set<string> }
 const meters = new AsyncLocalStorage<Meter>()
 export function withMeter<T>(fn: () => Promise<T>) {
-  const meter: Meter = { requests: 0, input: 0, output: 0, cached: 0, units: 0, unitKind: null, missing: false, tokensSeen: false }
+  const meter: Meter = { requests: 0, input: 0, output: 0, cached: 0, units: 0, unitKind: null, missing: false, tokensSeen: false, answeredModels: new Set() }
   return { meter, run: () => meters.run(meter, fn) }
 }
+/** Provider provenance only: never infer an answering model from the requested id. */
+export const answeredModel = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value.trim() : null
+export function meterModel(value: unknown) {
+  const model = answeredModel(value)
+  if (model) meters.getStore()?.answeredModels.add(model)
+}
+// A chunked recording can have several answering models after a combo fallback; keep every observed id.
+export const meterAnsweredModel = (m: Meter, replay: boolean) => replay ? null : [...m.answeredModels].join(' + ') || null
+
 /** One completed provider request, inside a traced call. */
 export function meterRequest(u: { input_tokens?: number | null, output_tokens?: number | null, cached_tokens?: number, units?: number, unit_kind?: UnitKind, missing?: boolean }) {
   const m = meters.getStore()

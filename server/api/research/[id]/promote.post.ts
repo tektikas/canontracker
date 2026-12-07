@@ -26,18 +26,22 @@ function basisDocument(note: ResearchNote) {
   const name = `research-${note.id}.md`
   const title = `Research: ${note.question.length > 90 ? `${note.question.slice(0, 89)}…` : note.question}`
   const passages = splitPassages(content).map(p => ({ ...p, id: newId('psg') }))
-  db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id)
-    values (?, ?, ?, ?, 'other', ?, 1, ?, ?, ?, 'research', ?, ?)`).run(id, title, name, name, createHash('sha256').update(content).digest('hex'), content, now(), pid(), user, folder.id)
+  // Library type research (card c180): real-world knowledge, a reference source (role follows), never extracted.
+  db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id, type, work_state, role)
+    values (?, ?, ?, ?, 'other', ?, 1, ?, ?, ?, 'research', ?, ?, 'research', null, 'reference')`).run(id, title, name, name, createHash('sha256').update(content).digest('hex'), content, now(), pid(), user, folder.id)
   const ins = db.prepare('insert into passages (id, document_id, ordinal, start_line, end_line, text, project_id) values (?, ?, ?, ?, ?, ?, ?)')
   for (const p of passages) ins.run(p.id, id, p.ordinal, p.start_line, p.end_line, p.text, pid())
   db.prepare('update research_notes set document_id = ? where id = ?').run(id, note.id)
-  audit('document.research_saved', 'document', id, { filename: name, title, research_note_id: note.id, passages: passages.length, folder: 'Research' })
+  audit('document.research_saved', 'document', id, { filename: name, title, research_note_id: note.id, passages: passages.length, folder: 'Research', type: 'research' })
   return id
 }
 
 export default defineEventHandler(async (event) => {
   const note = getResearchNote(getRouterParam(event, 'id')!)
   const b = await readObject<Record<string, unknown>>(event)
+  // The basis document's library type is always research (card c180); an agent's call (MCP ct_research promote) naming a type,
+  // a state or a role is refused 409 TYPE_CHANGE_ON_WEB before anything is stored (MCP refuses it before any tool runs, too).
+  if (event.context.mcpAccess && (b.type != null || b.work_state != null || b.role != null)) throw typeChangeRefusal()
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
   // Times typed in the calendar the page had (calendar_version): a calendar changed since is refused before the basis document is
   // made. The candidate cites the note's basis document: the main timeline's calendar for a new one, else its document's timeline's.
@@ -49,6 +53,8 @@ export default defineEventHandler(async (event) => {
   const subject = str(b.subject, 80)
   const object = str(b.object, 80) || null
   const statement = str(b.statement, 500)
+  // A claim's speaker ("Weber says …", c184): stored with the claim and linked to their page (role speaker), as Add fact does.
+  const speaker = kind === 'claim' ? str(b.speaker, 80) || null : null
   const predicate = as === 'rule' ? 'rule' : str(b.predicate, 60).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')
   if (!subject) throw fail(400, 'SUBJECT_REQUIRED', as === 'rule' ? 'Say what the rule is about.' : 'Say who or what the fact is about.')
   if (!predicate) throw fail(400, 'PREDICATE_REQUIRED', 'Say how they relate, for example died_at.')
@@ -70,12 +76,13 @@ export default defineEventHandler(async (event) => {
     // Throwing rolls the transaction back, so a refused promote leaves no basis document behind either.
     if (!match) throw fail(422, 'UNVERIFIED_EVIDENCE', `The quote must be words from the research note (its answer, a claim or a source quote), at least ${MIN_QUOTE_CHARS} characters, within one paragraph.`)
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
-      origin, model_id, created_at, created_by, project_id) values (?, ?, ?, ?, ?, null, ?, ?, ?, ?, ?, 'pending', null, ?, ?, ?, ?, ?)`)
-      .run(factId, kind, subject, predicate, object, statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, `research:${note.id}`, note.model_id, now(), access().user.id, pid())
+      origin, model_id, created_at, created_by, project_id, speaker) values (?, ?, ?, ?, ?, null, ?, ?, ?, ?, ?, 'pending', null, ?, ?, ?, ?, ?, ?)`)
+      .run(factId, kind, subject, predicate, object, statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, `research:${note.id}`, note.model_id, now(), access().user.id, pid(), speaker)
     db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
       .run(newId('ev'), factId, docId, match.passage.id, match.quote, pid())
+    linkFactsByName([factId]) // on its names' pages (c184)
     audit('candidate.created', 'fact', factId, { document_id: docId, quote_verified: true, research_note_id: note.id, statement })
-    audit('research.promoted', 'research_note', note.id, { as, fact_id: factId, statement, quote: match.quote })
+    audit('research.promoted', 'research_note', note.id, { as, fact_id: factId, statement, quote: match.quote, ...(speaker && { speaker }) })
     return { id: factId, status: 'pending', document_id: docId }
   })
 })

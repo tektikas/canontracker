@@ -49,7 +49,7 @@ function client() {
 const a = client()
 assert.equal((await a('/api/auth/signup', { method: 'POST', body: { name: 'Tess', email: `tlcal-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: `Timeline calendars ${run}` } })).data
-const project = (await a('/api/projects', { method: 'POST', body: { name: 'Two calendars (probe)', studio_id: studio.id, medium: 'prose' } })).data
+const project = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Two calendars (probe)', studio_id: studio.id, medium: 'prose' } })).data
 assert.ok(project?.id, JSON.stringify(project))
 const projectId = (await a('/api/me')).data.current.project.id
 assert.equal(projectId, project.id)

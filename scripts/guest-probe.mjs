@@ -95,7 +95,7 @@ console.log(JSON.stringify(counts))
 const n = web(`${net}.3`)
 check('normal account signs up', (await n('/api/auth/signup', { method: 'POST', body: { name: 'Norma', email: `norma-${run}@probe.test`, password: 'correct horse' } })).status === 200)
 const studio = (await n('/api/studios', { method: 'POST', body: { name: 'Probe studio' } })).data
-await n('/api/projects', { method: 'POST', body: { name: 'Plain demo', studio_id: studio.id } })
+await n('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Plain demo', studio_id: studio.id } })
 const loaded = await n('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } })
 const plain = (await n('/api/facts?status=pending')).data
 check('normal demo load: no canon, all 25 candidates pending', loaded.status === 200 && plain.length === 25 && (await n('/api/facts?status=canon')).data.length === 0, `${plain.length} pending`)

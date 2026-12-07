@@ -120,7 +120,7 @@ const STEPS = computed<Step[]>(() => {
       title: 'A page for every name',
       page: i.arin && `/entities/${i.arin}`,
       pageName: 'Arin’s page',
-      targets: i.arin ? [{ sel: '[data-tour="wiki-facts"]', phone: '[data-tour="wiki-facts"] .panel-head', body: 'Every name in canon gets a wiki page. What canon says lists Arin’s accepted facts, each with the passage it came from; the Relationships tab draws who he’s tied to. Summary and notes are your team’s words, never canon.' }] : [],
+      targets: i.arin ? [{ sel: '[data-tour="wiki-facts"]', phone: '[data-tour="wiki-facts"] .panel-head', body: 'Every name in canon gets a wiki page. Facts lists what your sources say about Arin in plain words, each with its source and the source’s type; the Relationships tab draws who he’s tied to. Summary and notes are your team’s words, never canon.' }] : [],
       missing: 'Pages are filed from accepted canon. Accept a few candidates in Review, then open Entities.',
     },
     {

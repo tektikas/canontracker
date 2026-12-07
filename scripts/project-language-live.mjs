@@ -52,7 +52,7 @@ if (health.model !== 'meta') throw new Error(`${base} runs recorded output (mode
 if (process.env.LIVE_EMAIL) await api('/api/auth/login', { method: 'POST', body: { email: process.env.LIVE_EMAIL, password: process.env.LIVE_PASSWORD } })
 else await api('/api/auth/signup', { method: 'POST', body: { name: 'Language Live', email: `lang-live-${Date.now().toString(36)}@project-language-live.test`, password: 'correct horse battery staple' } })
 const studioId = process.env.LIVE_STUDIO || (await api('/api/studios', { method: 'POST', body: { name: 'Language live check' } })).id
-const project = await api('/api/projects', { method: 'POST', body: { name: `Language live ${started.slice(0, 16)}`, studio_id: studioId, medium: 'prose' } })
+const project = await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Language live ${started.slice(0, 16)}`, studio_id: studioId, medium: 'prose' } })
 await api(`/api/projects/${project.id}/language`, { method: 'PUT', body: { language: 'tr' } })
 console.log(`${started} · ${base} · project ${project.id} · language Turkish`)
 

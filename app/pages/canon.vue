@@ -2,6 +2,7 @@
 // Story times in each fact's timeline's calendar (useStoryCalendar: the project's unless a branch has its own).
 // The axis note reads in the filtered timeline's calendar (the project's without a filter).
 const calendar = useStoryCalendar(() => tlF.value || undefined)
+const plain = useFactText() // a fact in plain words, as every screen writes it (c191)
 const { data: canon, refresh: refreshCanon } = await useFetch('/api/facts', { query: { status: 'canon' } })
 const { data: superseded } = await useFetch('/api/facts', { query: { status: 'superseded' } })
 const route = useRoute()
@@ -27,9 +28,10 @@ const unchanged = computed(() => (canon.value ?? []).filter(f => f.recheck === '
 // Confirm re-pins every unchanged citation of these facts, so the button counts citations, not facts.
 const unchangedCitations = computed(() => unchanged.value.reduce((n, f) => n + f.evidence.filter((e: Ev) => e.recheck === 'unchanged').length, 0))
 watch(recheckOnly, (v) => { if (v) tab.value = 'facts' }, { immediate: true })
-const matches = (f: { statement: string, subject: string, object: string | null }) => {
+// The search reads the line as the list shows it (factText) too, so "full name" finds "Thomas’s full name: …" (c191f).
+const matches = (f: FactTextInput) => {
   const q = filter.value.trim().toLowerCase()
-  return !q || `${f.statement} ${f.subject} ${f.object ?? ''}`.toLowerCase().includes(q)
+  return !q || `${f.statement} ${f.subject} ${f.object ?? ''} ${plain(f)}`.toLowerCase().includes(q)
 }
 // Timelines (server/utils/timelines.ts): a filter shows what one timeline sees (the server decides; its shared history is marked).
 await useTimelines()
@@ -248,7 +250,7 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
             <button type="button" class="line" :aria-expanded="open.has(f.id)" @click="toggle(f.id)">
               <UiIcon name="down" :size="14" class="chev" />
               <UiBadge v-if="groupBy !== 'kind'" class="kb">{{ f.kind }}</UiBadge>
-              <span class="text">{{ f.statement }}</span>
+              <span class="text">{{ plain(f) }}</span>
               <span class="flags">
                 <UiBadge v-if="f.recheck === 'outdated'" tone="bad" dot>Evidence outdated</UiBadge>
                 <UiBadge v-else-if="f.recheck === 'unchanged'" tone="warn">Source updated</UiBadge>

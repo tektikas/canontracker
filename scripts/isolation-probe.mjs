@@ -43,7 +43,7 @@ const check = (label, actual, expected) => { assert.equal(actual, expected, labe
 
 const a = await account('Ada', true)
 const studioA = (await a('/api/studios', { method: 'POST', body: { name: 'Tidewright' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studioA.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studioA.id } })
 check('A loads demo into own project', (await a('/api/demo/load', { method: 'POST' })).status, 200)
 const factA = (await a('/api/facts?status=pending')).data[0]
 const docA = (await a('/api/documents')).data[0]
@@ -107,7 +107,7 @@ if (imgA) {
 const b = await account('Bo')
 check('B with no project is refused content', (await b('/api/facts?status=pending')).status, 409)
 const studioB = (await b('/api/studios', { method: 'POST', body: { name: 'Other Studio' } })).data
-await b('/api/projects', { method: 'POST', body: { name: 'Other Game', studio_id: studioB.id } })
+await b('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other Game', studio_id: studioB.id } })
 check('B sees none of A’s candidates', (await b('/api/facts?status=pending')).data.length, 0)
 check('B gets 404 reviewing A’s fact', (await b(`/api/facts/${factA.id}/review`, { method: 'POST', body: { decision: 'accept' } })).status, 404)
 check('B gets 404 reading A’s document', (await b(`/api/documents/${docA.id}`)).status, 404)
@@ -199,7 +199,7 @@ check('Last owner cannot step down', (await a(`/api/team/${me}`, { method: 'PATC
 // Removed member with another studio to fall back to: the SSR page load re-points the session and forwards the
 // cookie, so the next content request lands on a valid project (no 409).
 const eStudio = (await e('/api/studios', { method: 'POST', body: { name: 'Eli Games' } })).data
-await e('/api/projects', { method: 'POST', body: { name: 'Eli Game', studio_id: eStudio.id } })
+await e('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Eli Game', studio_id: eStudio.id } })
 await e(`/api/projects/${projA}/switch`, { method: 'POST' })
 check('Editor works in A’s project', (await e('/api/facts?status=pending')).status, 200)
 check('Admin removes editor', (await a(`/api/team/${(await e('/api/me')).data.user.id}`, { method: 'DELETE' })).status, 200)

@@ -25,7 +25,7 @@ const sorted = x => [...x].sort()
 
 check('sign up', (await a('/api/auth/signup', { method: 'POST', body: { name: 'Ana', email: `ana-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Analysis Studio' } })).data
-check('project', (await a('/api/projects', { method: 'POST', body: { name: 'Broken Tide', studio_id: studio.id } })).status, 200)
+check('project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Broken Tide', studio_id: studio.id } })).status, 200)
 check('load broken-tide', (await a('/api/demo/load', { method: 'POST', body: { set: 'broken-tide' } })).status, 200)
 
 // 1. Review filters.

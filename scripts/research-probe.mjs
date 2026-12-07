@@ -29,7 +29,7 @@ async function account(name) {
 
 const a = await account('Rosa')
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Research Probe Studio' } })).data
-const project = (await a('/api/projects', { method: 'POST', body: { name: 'Research probe', studio_id: studio.id } })).data
+const project = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Research probe', studio_id: studio.id } })).data
 check('mock mode', (await a('/api/stats')).data.model.mode, 'mock')
 
 // 1. Research profile on the project (admin+), validated, merged field by field.
@@ -159,7 +159,7 @@ check('viewer cannot pin', (await v(`/api/research/${noteId}`, { method: 'PATCH'
 check('viewer cannot change the profile', (await v(`/api/projects/${project.id}`, { method: 'PATCH', body: { research_profile: { notes: 'x' } } })).status, 403)
 const b = await account('Boris')
 const sb = (await b('/api/studios', { method: 'POST', body: { name: 'Other Studio' } })).data
-await b('/api/projects', { method: 'POST', body: { name: 'Other', studio_id: sb.id } })
+await b('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other', studio_id: sb.id } })
 check('other studio: 404 on the note', (await b(`/api/research/${noteId}`)).status, 404)
 check('other studio: empty list', (await b('/api/research')).data.length, 0)
 check('other studio: 404 promoting', (await b(`/api/research/${noteId}/promote`, { method: 'POST', body: { as: 'rule', subject: 'x', statement: 'x', quote } })).status, 404)

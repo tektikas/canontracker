@@ -47,7 +47,7 @@ const step = n => console.log(`\n-- step ${n}`)
 const a = client()
 check('sign up', (await enter(a, { name: 'Ada', email: `ada-${run}@probe.test`, password: 'correct horse' })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Baker Street Studio' } })).data
-check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'Sherlock Holmes (sample)', studio_id: studio.id } })).status, 200)
+check('create project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Sherlock Holmes (sample)', studio_id: studio.id } })).status, 200)
 
 // 1. Load: 31 documents filed by the manifest; recorded candidates pending; no canon.
 step(1)
@@ -256,7 +256,7 @@ check('every cited fact has a verified quote', wounded.cited.every(f => f.eviden
   }
   await n('/api/auth/signup', { method: 'POST', body: { name: 'Nell', email: `nell-${run}@probe.test`, password: 'correct horse' } })
   const ns = await n('/api/studios', { method: 'POST', body: { name: 'Gate Studio' } })
-  await n('/api/projects', { method: 'POST', body: { name: 'Gate', studio_id: ns.id } })
+  await n('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Gate', studio_id: ns.id } })
   const f = new FormData()
   f.append('files', new Blob(['The new gate opens.\n\nThe keeper used the lamp at dusk.\n\nLen guards the gate.\n\nThe floor is even.\n'], { type: 'text/markdown' }), 'gate.md')
   const gate = (await n('/api/documents', { method: 'POST', form: f })).results[0]

@@ -72,7 +72,7 @@ const FILE = 'dallanma-noktasi.md'
 // --- Setup: Ada (owner) with a project, Vic a viewer, a full MCP token.
 const ada = await account('Ada')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Supersede Studio' } })).data
-const project = (await ada('/api/projects', { method: 'POST', body: { name: 'Bölüm 2', studio_id: studio.id, medium: 'game' } })).data
+const project = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Bölüm 2', studio_id: studio.id, medium: 'game' } })).data
 const vic = await account('Vic')
 const link = (await ada('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } })).data
 assert.ok(link.token, `viewer invite (${JSON.stringify(link).slice(0, 200)})`)
@@ -183,7 +183,7 @@ check('conflict detected on accept is audited', (await ada('/api/audit')).data.f
 check('canon E is still canon', byId((await ada('/api/facts?status=canon')).data, E)?.status, 'canon')
 
 // --- Ashbell S03 v2 with its recorded extraction (sync upload): nothing pending twice, every S03 candidate cites v2.
-await ada('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass', studio_id: studio.id } })
+await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass', studio_id: studio.id } })
 check('Ashbell loads', (await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const gold = JSON.parse(readFileSync(new URL('../server/assets/ashbell-pass/gold.json', import.meta.url), 'utf8'))
 const s03 = (await ada('/api/documents')).data.find(d => d.name === gold.recheck.file)
@@ -210,7 +210,7 @@ console.log(`--  S03: ${s03Pending.length} pending on v1 → ${s03v2.evidence_mo
 // (the probe checks that order in the audit trail instead of assuming it). Broken Tide S04's two recorded candidates sit in
 // different paragraphs: v2 keeps the first (supported) and drops the third (gone). (meta-fake can't stand in here: none of its
 // recorded replies carries extraction candidates.)
-await ada('/api/projects', { method: 'POST', body: { name: 'Race', studio_id: studio.id } })
+await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Race', studio_id: studio.id } })
 const s04v1 = readFileSync(new URL('../server/assets/broken-tide/docs/S04.md', import.meta.url), 'utf8')
 const GONE = '\n\nLeya picks up the chord stone with her bare hands and turns it toward the window. The light inside it hums.'
 assert.ok(s04v1.includes(GONE))

@@ -9,6 +9,7 @@
 // identities. The database is opened read-only to see entity_merges and analysis_name, which no route exposes.
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { mergeSnapshot } from './merge-snapshot.mjs'
 
 const argv = process.argv.slice(2)
 const uncapped = argv.includes('--uncapped')
@@ -38,7 +39,7 @@ const ok = (r, label, allowed = [200]) => { assert.ok(allowed.includes(r.status)
 
 assert.equal((await api('/api/auth/signup', { method: 'POST', body: { name: 'Fuzz', email: `fuzz-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await api('/api/studios', { method: 'POST', body: { name: 'Fuzz Studio' } })).data
-const project = (await api('/api/projects', { method: 'POST', body: { name: 'Merge Fuzz', studio_id: studio.id } })).data
+const project = (await api('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Merge Fuzz', studio_id: studio.id } })).data
 ok(await api('/api/demo/load', { method: 'POST' }), 'demo load')
 // S06 and S10 candidates stay pending, so accepts and the pending re-pin on a new version have something to work on.
 for (const f of (await api('/api/facts?status=pending')).data)
@@ -50,7 +51,10 @@ const change = ok(await api('/api/changes', { method: 'POST', body: { target_fac
 const db = new DatabaseSync(dbPath, { readOnly: true })
 const q = (sql, ...a) => db.prepare(sql).all(...a)
 const merges = () => new Map(q('select name_norm, canonical from entity_merges where project_id = ?', project.id).map(m => [m.name_norm, m.canonical]))
-const entityRows = () => q('select id, name, aliases, analysis_name from entities where project_id = ?', project.id)
+// Pages a person can reach. Stub pages (origin 'stub', c184: a name no page holds by analysis identity) are 404 to every route
+// and hidden from the wiki, so actions never pick them; checkInvariants checks them on their own.
+const entityRows = () => q("select id, name, aliases, analysis_name from entities where project_id = ? and origin != 'stub'", project.id)
+const stubRows = () => q("select id, name, analysis_name from entities where project_id = ? and origin = 'stub'", project.id)
 const resolve = (m, n) => (n && m.has(norm(n)) ? norm(m.get(norm(n))) : norm(n))
 
 let lastMerges = merges()
@@ -77,8 +81,14 @@ async function checkInvariants(step, action) {
     }
   }
   for (const id of identities.keys()) assert.ok(!m.has(id), `live identity "${id}" is also mapped away`)
+  // A stub holds a name no page and no merge holds: never a page's identity, never a merged-away name.
+  for (const st of stubRows()) {
+    const id = norm(st.analysis_name ?? st.name)
+    assert.ok(!identities.has(id), `stub ${st.id} "${st.name}" shares an identity with page ${identities.get(id)?.name}`)
+    assert.ok(!m.has(id), `stub ${st.id} "${st.name}" holds a merged-away name`)
+  }
   // Mappings only change on a merge; a stored analysis name never changes.
-  if (action !== 'merge') assert.deepEqual(m, lastMerges, `entity_merges changed on ${action}`)
+  if (!['merge', 'unmerge', 'laterAccept'].includes(action)) assert.deepEqual(m, lastMerges, `entity_merges changed on ${action}`)
   lastMerges = m
   for (const e of ents) {
     if (pinned.has(e.id)) assert.equal(e.analysis_name, pinned.get(e.id), `analysis name of ${e.id} changed`)
@@ -106,6 +116,26 @@ async function checkInvariants(step, action) {
 }
 
 const actions = {
+  async laterAccept() {
+    const suffix = `${run}-${Math.floor(rand() * 1e9)}`
+    const source = ok(await api('/api/entities', { method: 'POST', body: { name: `Later source ${suffix}`, kind: 'character' } }), 'later source').data
+    const target = pick(entityRows().filter(e => e.id !== source.id))
+    const alias = `Inherited alias ${suffix}`
+    ok(await api(`/api/entities/${source.id}`, { method: 'PATCH', body: { aliases: [alias] } }), 'later alias')
+    const merged = ok(await api(`/api/entities/${source.id}/merge`, { method: 'POST', body: { into: target.id } }), 'later merge').data
+    const cited = (await api('/api/facts?status=canon')).data.find(f => f.evidence.some(e => e.verified))
+    const evidence = cited.evidence.find(e => e.verified)
+    const candidate = ok(await api('/api/facts', { method: 'POST', body: { to: 'review', document_id: evidence.document_id,
+      quote: evidence.quote, kind: 'event', subject: alias, predicate: 'waits_at', object: null, statement: `Later fact ${suffix}.` } }), 'later candidate').data
+    ok(await api(`/api/facts/${candidate.id}/review`, { method: 'POST', body: { decision: 'accept' } }), 'later accept')
+    const before = mergeSnapshot(db, project.id)
+    const undone = await api(`/api/entities/${target.id}/unmerge`, { method: 'POST', body: { merge_audit_id: merged.audit_id } })
+    assert.equal(undone.status, 409, 'undo must not move a later accepted inherited-alias fact')
+    assert.match(undone.data.message, /1 fact now uses.*inherited/)
+    assert.deepEqual(mergeSnapshot(db, project.id), before, 'later-accept refusal changes no rows')
+    assert.ok((await api(`/api/entities/${target.id}`)).data.facts.some(f => f.id === candidate.id))
+    return { status: 200 }
+  },
   async rename() {
     const e = pick(entityRows())
     const name = rand() < 0.3 ? pick([...lastMerges.keys(), ...entityRows().map(x => x.analysis_name ?? x.name)]) : `Place ${Math.floor(rand() * 1e6)}`
@@ -141,6 +171,31 @@ const actions = {
     const src = pick(pool.length > 1 ? pool : ents)
     const dst = pick(ents.filter(e => e.id !== src.id))
     return ok(await api(`/api/entities/${src.id}/merge`, { method: 'POST', body: { into: dst.id } }), `merge ${src.name} → ${dst.name}`, [200, 409])
+  },
+  async roundTrip() {
+    const ents = entityRows()
+    if (ents.length < 2) return { status: 'skip' }
+    const src = pick(ents), dst = pick(ents.filter(e => e.id !== src.id))
+    const before = mergeSnapshot(db, project.id)
+    const merged = ok(await api(`/api/entities/${src.id}/merge`, { method: 'POST', body: { into: dst.id } }), 'round-trip merge', [200, 409])
+    if (merged.status !== 200) return merged
+    ok(await api(`/api/entities/${dst.id}/unmerge`, { method: 'POST', body: { merge_audit_id: merged.data.audit_id } }), 'round-trip unmerge')
+    assert.deepEqual(mergeSnapshot(db, project.id), before, 'merge/unmerge restores every full row, timestamps included')
+    return { status: 200 }
+  },
+  async unmerge() {
+    const active = q(`select a.id, a.target_id from audit_events a where a.project_id = ? and a.event_type = 'entity.merged'
+      and not exists (select 1 from audit_events u where u.project_id = a.project_id and u.event_type = 'entity.unmerged' and json_extract(u.detail, '$.merge_audit_id') = a.id)`, project.id)
+    if (!active.length) return { status: 'skip' }
+    const m = pick(active), before = mergeSnapshot(db, project.id)
+    const r = ok(await api(`/api/entities/${m.target_id}/unmerge`, { method: 'POST', body: { merge_audit_id: m.id } }), 'unmerge', [200, 409])
+    if (r.status === 409) assert.deepEqual(mergeSnapshot(db, project.id), before, 'blocked unmerge writes nothing')
+    else {
+      // Only these two pages may regain earlier (including null) names; every other pin still has to hold.
+      pinned.delete(m.target_id)
+      pinned.delete(r.data.id)
+    }
+    return r
   },
   // A new version of a scene, edited, after merges and aliases exist. Recorded output belongs to the sample's own text only,
   // so the edited version proposes nothing; its pending citations follow it where the quote is still there once.
@@ -179,7 +234,7 @@ const actions = {
     return ok(await api(`/api/facts/${f.id}/review`, { method: 'POST', body: { decision: 'accept' } }), `accept ${f.statement}`)
   },
 }
-const weights = [['rename', 3], ['addAlias', 2], ['removeAlias', 2], ['create', 2], ['remove', 2], ['merge', 3], ['reimport', 2], ['reextract', 2], ['accept', 3]]
+const weights = [['rename', 3], ['addAlias', 2], ['removeAlias', 2], ['create', 2], ['remove', 2], ['merge', 3], ['roundTrip', 3], ['unmerge', 2], ['laterAccept', 1], ['reimport', 2], ['reextract', 2], ['accept', 3]]
 const total = weights.reduce((a, [, w]) => a + w, 0)
 
 let step = 0
@@ -187,6 +242,9 @@ let action = 'setup'
 try {
   await api('/api/entities') // files pages for canon names
   await checkInvariants(0, 'setup')
+  await actions.laterAccept()
+  await checkInvariants(0, 'laterAccept')
+  console.log('ok  later accepted inherited-alias fact refuses unmerge and stays on kept page')
   for (step = 1; step <= steps; step++) {
     let r = rand() * total
     action = weights.find(([, w]) => (r -= w) < 0)[0]

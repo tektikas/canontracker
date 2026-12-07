@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   requireRole('editor')
   const latest = latestDocument(doc.filename)!
   // A reference source is never read by AI review (server/utils/document-role.ts): set it as a canon source in the Library first.
-  if (latest.role === 'reference') throw referenceRefusal(latest.title)
+  if (latest.role === 'reference') throw referenceRefusal(latest.title, latest.id)
   // { background: true } ("Try again" after a background run failed): queued like an upload's extraction; answers at once.
   // A run of this version still in progress (an agent's import, then extract) is returned, not started twice (two paid calls).
   if ((await readObject(event)).background === true) {

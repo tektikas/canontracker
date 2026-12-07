@@ -42,7 +42,7 @@ async function account(name, admin = false) {
 
 const a = await account('Ada', true)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Continuity Studio' } })).data
-check('create project', (await a('/api/projects', { method: 'POST', body: { name: 'Ashbell (continuity probe)', studio_id: studio.id } })).status, 200)
+check('create project', (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell (continuity probe)', studio_id: studio.id } })).status, 200)
 check('load ashbell-pass', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 check('recorded mode', (await a('/api/stats')).data.model.mode, 'mock')
 const pending = (await a('/api/facts?status=pending')).data

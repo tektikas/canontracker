@@ -271,7 +271,7 @@ export default [
     slug: 'versions-and-recheck',
     group: 'concepts',
     title: 'Versions and re-check',
-    summary: 'Sources are never edited in place: a changed file is a new version, and canon that cites an older version asks to be re-checked.',
+    summary: 'Sources are never edited in place: a changed file is a new version. Canon whose quote is still there moves to it by itself; canon whose quote is gone asks to be re-checked.',
     sections: [
       {
         title: 'Versions',
@@ -280,7 +280,7 @@ export default [
           'A file with exactly the same text as an existing version is skipped.',
           'Documents are never changed. **Edit** on a document opens its latest text in the writing view, and saving makes a new version.',
           '**History** on a document lists every version, who added it and how, and compares two versions passage by passage.',
-          'New facts always cite the latest version. Older citations stay as they were until someone re-checks them.',
+          'New facts always cite the latest version. When a new version is saved, canon facts that cite an older one are sorted out at once (see below); nothing accepted is ever removed or rejected by a new version.',
         ],
       },
       {
@@ -296,19 +296,21 @@ export default [
         ],
       },
       {
-        title: 'What a re-check says',
-        text: 'When a canon fact cites an older version, CanonTracker looks for its quote in the newest one.',
+        title: 'What happens to canon when a version is saved',
+        text: 'When a canon fact cites an older version, CanonTracker looks for its quote in the newest one, as soon as the new version is saved.',
         points: [
-          'Unchanged: the quote is still in the newest version, exactly once. The fact shows **Source updated** and the citation "Same quote in v…". Confirm moves the citation to the newest version.',
-          'Outdated: the quote is gone, or it now appears more than once so no single passage holds it. The fact shows **Evidence outdated**, and the citation says which.',
+          'The quote is still in the newest version, exactly once: the fact keeps its place and now also cites the newest version. The older citation stays, marked **Re-pinned to a newer version**, so you can still open the version it came from (a saved impact report keeps linking to it). The upload says how many canon facts were kept this way.',
+          'The quote is gone, or it now appears more than once so no single passage holds it: the fact stays canon but shows **Evidence outdated** (its support is lost), and the citation says which. The upload says how many lost support.',
           'Kept: a person checked an outdated citation and kept it on its version. It reads "Kept on v… (checked v…)". A later version asks again.',
+          'Restoring the sentence in a later version brings the support back by itself.',
+          'Facts that show **Source updated** are older ones that were never moved; **Confirm** moves them to the newest version.',
         ],
       },
       {
         title: 'Doing the re-check',
         points: [
           'Open Canon\'s **Needs re-check** view (Home and Library link to it too). It lists only the facts with outdated evidence.',
-          'Use the Confirm button at the top to move every unchanged citation to the newest version in one step.',
+          'If any facts still show **Source updated**, use the Confirm button at the top to move them to the newest version in one step.',
           'For each outdated citation, see what changed, then propose a change to the fact or choose **Keep as is**.',
           'Confirm and keep are for editors, admins and owners, and each is saved to the audit log.',
         ],
@@ -336,7 +338,8 @@ export default [
           'Open rule-based conflicts that only existed because these were two pages close as **Resolved by merge**. Their history stays.',
           'Waiting change proposals whose impact the merge changed show **Impact out of date.** and need a fresh analysis before they can be accepted.',
           'Later candidates that name a merged name are shown to the reviewer with the kept name, and saved under it when accepted.',
-          'The audit log keeps a full copy of the old page and every fact\'s previous names, so the merge can be traced and undone by hand.',
+          'The audit log keeps the original pages, fact links and names. On the kept page, open **Merge history** and choose **Unmerge** to restore them. Conflicts closed by the merge reopen. Any analysis run using the merged identities needs **Re-run analysis**.',
+          'Unmerge stops with a reason if a later decision, edit, fact using an inherited name or dependent merge prevents an exact restore. Undo a dependent merge first. If the original type was removed, the restored page uses its replacement type or the project’s fallback; the confirmation names it. Older merges without a complete snapshot cannot be undone automatically.',
         ],
       },
       {

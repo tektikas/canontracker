@@ -9,7 +9,13 @@ const active = computed(() => route.hash.slice(1))
 const lineOf = (ev: Record<string, any>) => (ev.start_ms != null ? `At ${clockMs(ev.start_ms)}` : `Line ${ev.start_line}${ev.end_line !== ev.start_line ? `–${ev.end_line}` : ''}`)
 // Evidence from this document, any version. One that cites another version is shown as such, never as this text.
 const here = (f: Record<string, any>) => f.evidence.filter((ev: any) => ev.document_key === doc.value?.filename)
-const activeQuote = computed(() => doc.value?.facts.flatMap(f => f.evidence).find(ev => ev.verified && ev.passage_id === active.value)?.quote)
+// Every citation, re-pinned ones too (c181: a fact's history row still opens and marks its quote on the version it came from).
+const cites = (f: Record<string, any>) => [...f.evidence, ...f.evidence_history ?? []]
+// ?ev=<evidence id> (a citation's link, c192): that citation's own quote is the one marked; others cited in the same passage are
+// marked lighter (`also`), so overlapping quotes are all visible. Without it, the first verified quote of the passage.
+const quotesHere = computed(() => (doc.value?.facts.flatMap(cites) ?? []).filter(ev => ev.verified && ev.passage_id === active.value))
+const activeQuote = computed(() => (quotesHere.value.find(ev => ev.id === route.query.ev) ?? quotesHere.value[0])?.quote)
+const alsoQuotes = computed(() => [...new Set(quotesHere.value.map(ev => ev.quote as string))].filter(q => q !== activeQuote.value))
 // Unfinished re-review tasks on this document (any version), grouped by the change that caused them.
 const { data: allTasks } = await useFetch('/api/tasks', { default: () => [] })
 const taskGroups = computed(() => {
@@ -100,6 +106,22 @@ async function showNotes(passageId: string) {
 const generator = ref<{ open: () => void }>()
 // Create entity from this document (c169): the AI's page proposal, sent to Review by the person.
 const fromDoc = ref<{ open: (d: { id: string, title: string }) => void }>()
+// Change type (c190): the same dialog as the Library's. The AI starts reading the document again when it moves back to Works or World.
+const typeDlg = ref<{ open: (d: { id: string, title: string, type: LibraryType, work_state: WorkState | null }[]) => void }>()
+const docType = computed(() => (doc.value?.type ? { type: doc.value.type, state: doc.value.work_state ?? null, text: documentTypeText(doc.value.type, doc.value.work_state) } : null))
+const typed = ref<{ ok: string | null, failed: string | null }>()
+// The notice is about the document it was made on: another document (the version picker, a link) starts without it.
+watch(() => route.params.id, () => { typed.value = undefined })
+const changeType = () => { if (doc.value && docType.value) typeDlg.value?.open([{ id: doc.value.latest.id, title: doc.value.title, type: docType.value.type, work_state: docType.value.state }]) }
+// What changed here is told to the Library (client-side state): back on a Library still filtered on the old type, it clears the
+// filter and says so rather than hiding the document (library.vue, `movedOnPage`).
+const movedOnPage = useState<{ id: string, title: string, text: string }[]>('library-type-moved', () => [])
+async function typeChanged(r: TypeChange) {
+  movedOnPage.value = r.changed.filter(c => c.outcome !== 'failed').map(c => ({ id: c.id, title: c.title, text: documentTypeText(c.type_to, c.state_to) }))
+  for (const c of r.changed) if (c.extraction) extractions.track(c.id, c.extraction, { title: c.title })
+  typed.value = typeChangeText(r) // a failed document is said here, with its reason, never closed silently
+  await Promise.all([refresh(), refreshNuxtData('stats')])
+}
 const undo = ref('')
 async function undoRemove() {
   const id = undo.value
@@ -256,7 +278,12 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     <UiPageHeader :title="doc.title">
       <span class="meta">
         <UiBadge><UiIcon :name="docKind(doc.kind).icon" :size="12" />{{ docKind(doc.kind).label }}</UiBadge>
-        <NuxtLink v-if="doc.role === 'reference'" :to="{ path: '/library', query: { role: 'reference' } }" title="Reference: searchable and read by Research, never sent to Review. Change it in the Library."><UiBadge>Reference</UiBadge></NuxtLink>
+        <template v-if="docType">
+          <button v-if="editor" type="button" class="type-badge" :title="`${docType.text}. Change type`" :aria-label="`${docType.text}. Change type`" data-test="doc-type" @click="changeType"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'">{{ docType.text }}</UiBadge></button>
+          <span v-else data-test="doc-type"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'">{{ docType.text }}</UiBadge></span>
+          <button v-if="editor" type="button" class="type-change small" data-test="doc-change-type" @click="changeType">Change type</button>
+          <UiButton v-if="editor && latest" size="sm" icon="entities" data-test="doc-create-entity" title="The AI lists the entities this document mentions and finds each one’s facts; they go to Review as candidates" @click="fromDoc?.open({ id: doc.latest.id, title: doc.title })">Create entity</UiButton>
+        </template>
         <select v-if="doc.versions.length > 1" class="version-pick" aria-label="Version" :value="doc.id" @change="pickVersion(($event.target as HTMLSelectElement).value)">
           <option v-for="v in doc.versions" :key="v.id" :value="v.id">v{{ v.version }}{{ v.id === doc.latest.id ? ' · latest' : '' }} · {{ shortDate(v.imported_at) }}</option>
         </select>
@@ -288,7 +315,6 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <UiButton icon="history" :to="`/documents/${doc.id}/history`">History<template v-if="doc.versions.length > 1"> · {{ doc.versions.length }}</template></UiButton>
         <template v-if="editor">
           <UiButton v-if="latest" icon="refresh" :loading="reextracting" :title="'Run extraction again; new candidates go to review'" @click="reextract">Re-extract</UiButton>
-          <UiButton v-if="latest" icon="entities" title="The AI proposes one page (a character, place, group, item…) and its facts from this document; you choose what goes to Review" @click="fromDoc?.open({ id: doc.latest.id, title: doc.title })">Create entity</UiButton>
           <UiButton v-if="latest && !doc.recording" icon="review" :to="`/write?doc=${doc.latest.id}`">Edit</UiButton>
           <UiButton v-if="!doc.recording" icon="upload" :loading="versionBusy" title="Pick a file to save as the next version of this document, whatever its name" @click="versionInput?.click()">Upload new version</UiButton>
           <!-- Phones: the empty cover slot gives way to this, so the story text starts higher. -->
@@ -305,6 +331,7 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     </UiPageHeader>
     <ImageGenerator v-if="editor" :id="doc.id" ref="generator" type="document" @changed="coverChanged" />
     <EntityFromDocument v-if="editor" ref="fromDoc" />
+    <LibraryTypeDialog v-if="editor" ref="typeDlg" @changed="typeChanged" />
     <UndoToast v-if="undo" message="Cover removed. It stays in Images." @undo="undoRemove" @close="undo = ''" />
     <input v-if="editor" ref="coverInput" type="file" :accept="IMAGE_UPLOAD_TYPES.join(',')" hidden @change="onCoverPick">
     <input v-if="editor && !doc.recording" ref="versionInput" type="file" :accept="TEXT_ACCEPT" hidden aria-label="Upload new version" @change="uploadVersion">
@@ -372,6 +399,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
       <UiIcon name="file" :size="16" />
       <span>You’re reading v{{ doc.version }}. The latest is v{{ doc.latest.version }}; new facts and notes go there. <NuxtLink :to="`/documents/${doc.latest.id}`">Open v{{ doc.latest.version }}</NuxtLink></span>
     </p>
+    <p v-if="typed?.ok" class="notice ok gap" role="status" data-test="type-ok"><UiIcon name="check" :size="16" /><span>{{ typed.ok }}</span></p>
+    <p v-if="typed?.failed" class="notice bad gap" role="alert" data-test="type-failed"><UiIcon name="conflicts" :size="16" /><span>{{ typed.failed }}</span></p>
     <p v-if="reextracted" class="notice gap" :class="reextracted.tone" :role="reextracted.tone === 'bad' ? 'alert' : 'status'">
       <UiIcon :name="reextracted.tone === 'bad' ? 'conflicts' : 'refresh'" :size="16" />
       <span>{{ reextracted.text }} <NuxtLink v-if="reextracted.review" to="/review">Open review</NuxtLink></span>
@@ -392,7 +421,7 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <p v-if="annotate" class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="canon" :size="14" />Select words to add a fact, an entity or a note, to research them or to check their continuity. <span class="hide-sm">Then press <kbd>F</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>R</kbd> or <kbd>C</kbd>.</span></p>
         <p v-else class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="research" :size="14" />Select words to research them or check their continuity. <span class="hide-sm">Then press <kbd>{{ keyLabel('reader.research') }}</kbd> or <kbd>{{ keyLabel('reader.continuity') }}</kbd>.</span></p>
         <div ref="readerBox">
-          <PassageReader :doc="doc" :active="active" :quote="activeQuote" :annotate="annotate" research :notes="doc.notes" @saved="onSaved" @notes="showNotes" />
+          <PassageReader :doc="doc" :active="active" :quote="activeQuote" :also="alsoQuotes" :annotate="annotate" research :notes="doc.notes" @saved="onSaved" @notes="showNotes" />
         </div>
       </UiPanel>
 
@@ -401,14 +430,14 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <template v-if="side === 'facts'">
           <p v-if="!doc.facts.length" class="small muted none">No canon facts or pending candidates cite this document.<template v-if="annotate"> Select words in the text to add one.</template></p>
           <ul v-else class="fact-list">
-            <li v-for="f in doc.facts" :key="f.id" :class="{ current: here(f).some((ev: any) => ev.passage_id === active) }">
+            <li v-for="f in doc.facts" :key="f.id" :class="{ current: cites(f).some((ev: any) => ev.passage_id === active) }">
               <div class="fact-top">
                 <UiBadge :tone="f.status === 'canon' ? 'accent' : 'pencil'">{{ f.status === 'canon' ? 'Canon' : 'Pending review' }}</UiBadge>
                 <template v-for="ev in here(f)" :key="ev.id">
-                  <NuxtLink v-if="ev.document_id !== doc.id" :to="`/documents/${ev.document_id}${ev.passage_id ? `#${ev.passage_id}` : ''}`" class="small line-link other" :title="ev.document_version < doc.version ? 'Cites an older version of this document. Re-check it still holds.' : undefined">
+                  <NuxtLink v-if="ev.document_id !== doc.id" :to="`/documents/${ev.document_id}${ev.passage_id ? `?ev=${ev.id}#${ev.passage_id}` : ''}`" class="small line-link other" :title="ev.document_version < doc.version ? 'Cites an older version of this document. Re-check it still holds.' : undefined">
                     {{ ev.document_version < doc.version ? `Cites v${ev.document_version}, ${lineOf(ev).toLowerCase()} · re-check` : `Cites v${ev.document_version}` }}
                   </NuxtLink>
-                  <NuxtLink v-else-if="ev.passage_id" :to="`#${ev.passage_id}`" class="small line-link">{{ lineOf(ev) }}</NuxtLink>
+                  <NuxtLink v-else-if="ev.passage_id" :to="{ query: { ...route.query, ev: ev.id }, hash: `#${ev.passage_id}` }" class="small line-link">{{ lineOf(ev) }}</NuxtLink>
                   <span v-else class="small line-link bad">Quote not found in this source</span>
                 </template>
               </div>
@@ -439,6 +468,9 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
 
 <style scoped>
 .tag-menu :deep(.menu-pop) { min-width: 220px; }
+.type-change { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.type-badge { padding: 0; border: 0; background: none; cursor: pointer; }
+.type-badge:hover :deep(.chip), .type-badge:focus-visible :deep(.chip) { text-decoration: underline; }
 .tag-chip { display: inline-flex; align-items: center; gap: 2px; }
 .tag-chip a { text-decoration: none; }
 .tag-x { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
@@ -490,6 +522,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
 }
 @media (max-width: 720px) {
   .version-pick { min-height: 44px; }
+  .type-change, .type-badge { min-height: 44px; padding: 0 var(--s-2); }
+  .meta :deep(.btn) { min-height: 44px; }
   .doc { padding: var(--s-3) var(--s-2); }
 }
 /* "Add cover" is a quiet text button in the action row on phones only; wider screens keep the cover slot with its drop target. */

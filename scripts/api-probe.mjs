@@ -34,7 +34,7 @@ async function account(name) {
 // Ada: the Ashbell Pass demo, accepted, scanned, a change and a note, so ids exist for every kind of route.
 const ada = await account('Ada')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Probe Studio' } })).data
-const project = (await ada('/api/projects', { method: 'POST', body: { name: 'Probe Pass', studio_id: studio.id } })).data
+const project = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Probe Pass', studio_id: studio.id } })).data
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const pending = (await ada('/api/facts?status=pending')).data
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
@@ -171,7 +171,7 @@ ok('site settings: 404 signed out and for a studio member', `${ADMIN_ROUTES.leng
 // Another studio: Cy's own project is open; Ada's ids are 404 for her, reads and writes alike.
 const cy = await account('Cy')
 const cyStudio = (await cy('/api/studios', { method: 'POST', body: { name: 'Elsewhere' } })).data
-await cy('/api/projects', { method: 'POST', body: { name: 'Other', studio_id: cyStudio.id } })
+await cy('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Other', studio_id: cyStudio.id } })
 const foreign = [['GET', `/api/documents/${doc.id}`], ['GET', `/api/entities/${entity.id}`], ['GET', `/api/projects/${project.id}`], ['GET', `/api/changes/${change.id}/export`],
   ['PATCH', `/api/notes/${note.id}`, { body: 'x' }], ['POST', `/api/facts/${canon[1].id}/review`, { decision: 'reject', rationale: 'x' }], ['POST', `/api/conflicts/${conflict.id}/decision`, { decision: 'confirmed', rationale: 'x' }],
   ['PATCH', `/api/library/folders/${folder.id}`, { name: 'x' }], ['DELETE', `/api/shares/${share.id}`], ['DELETE', `/api/agent-tokens/${token.id}`], ['GET', `/api/drafts/${draft.id}`],

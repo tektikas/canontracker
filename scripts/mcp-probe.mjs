@@ -69,7 +69,7 @@ function makeDocx(text) {
 // Ada owns a studio with the Ashbell Pass demo, accepted, scanned, one change applied (tasks) and S03 v2 imported (re-check).
 const ada = await account('Ada')
 const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Ashbell Studio' } })).data
-await ada('/api/projects', { method: 'POST', body: { name: 'The Ashbell Pass', studio_id: studio.id } })
+await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass', studio_id: studio.id } })
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const pendingAll = (await ada('/api/facts?status=pending')).data
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: pendingAll.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
@@ -105,7 +105,7 @@ const boTok = (await bo('/api/agent-tokens', { method: 'POST', body: { name: 'Bo
 
 const cy = await account('Cy')
 const cyStudio = (await cy('/api/studios', { method: 'POST', body: { name: 'Other Studio' } })).data
-await cy('/api/projects', { method: 'POST', body: { name: 'Elsewhere', studio_id: cyStudio.id } })
+await cy('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Elsewhere', studio_id: cyStudio.id } })
 const cyTok = (await cy('/api/agent-tokens', { method: 'POST', body: { name: 'Cy agent' } })).data
 
 // --- Transport: auth and body size
@@ -192,8 +192,11 @@ ok('ct_list_documents: kind / folder / tag / re-check filters, 3 pages of 10', `
 const read = await call(c, 'ct_read_document', { document: gold.recheck.file })
 assert.deepEqual([read.data.document.version, read.data.document.latest_version, read.data.note], [2, 2, undefined])
 assert.ok(read.data.passages.every(p => /^\d+-\d+$/.test(p.lines) && p.text))
-// Canon cites v1 until a person re-pins it, so v1's passages carry the citing facts and v2's carry none yet.
-assert.ok(read.data.passages.every(p => !p.canon_fact_ids.length))
+// c181: the import re-pinned the canon whose quote v2 still holds once, so v2's passages carry those facts; the two that lost support
+// stay on v1 only (the old rows stay too: v1's passages still carry every citing fact).
+const lostIds = canon.filter(f => [gold.recheck.outdated_gone, gold.recheck.outdated_twice].includes(f.statement)).map(f => f.id)
+assert.ok(read.data.passages.some(p => p.canon_fact_ids.length), 'v2 passages carry the re-pinned canon facts')
+assert.ok(read.data.passages.every(p => !p.canon_fact_ids.some(id => lostIds.includes(id))), 'support-lost facts are not on v2')
 const old = await call(c, 'ct_read_document', { document: gold.recheck.file, version: 1 })
 assert.ok(old.data.passages.some(p => p.canon_fact_ids.length), 'passages carry the canon facts citing them')
 assert.ok(old.data.document.version === 1 && old.data.note.includes('latest is 2'))
@@ -322,7 +325,8 @@ const rc = await call(c, 'ct_list_recheck')
 const gone = rc.data.facts.find(f => f.statement === gold.recheck.outdated_gone)
 assert.ok(gone && gone.state === 'outdated' && gone.citations[0].found_in_latest === 0 && gone.citations[0].cites.version === 1 && gone.citations[0].latest.version === 2)
 assert.equal(rc.data.facts.find(f => f.statement === gold.recheck.outdated_twice).citations[0].found_in_latest, 2)
-assert.ok(rc.data.facts.find(f => f.statement === gold.recheck.unchanged[0]).citations[0].now_at_line > 0)
+assert.ok(!rc.data.facts.find(f => f.statement === gold.recheck.unchanged[0]), 'a re-pinned fact is not waiting for anyone (c181)')
+assert.equal(rc.data.total, 2)
 assert.equal((await call(c, 'ct_list_recheck', { state: 'outdated' })).data.total, 2)
 const tasks = await call(c, 'ct_list_tasks')
 assert.equal(tasks.data.total, 5) // 4 scenes + the bell lore page
@@ -613,7 +617,13 @@ await levelRefusal('ct_document', { action: 'import', filename: `probe-${run}.md
 await no(V, 'ct_document', { action: 'import', filename: `probe-${run}.md`, text: 'The bell keeper sleeps by day.' }, 'FORBIDDEN', 'viewer imports')
 const imported = await yes(F, 'ct_document', { action: 'import', filename: `S29-the-ferry-${run}.md`, text: `# The ferry\n\nOdo waits at the Salt Gate for the night ferry, lantern in hand.\n\nThe ferry never sails when the Ashbell is silent.\n` })
 assert.equal(imported.status, 'imported', JSON.stringify(imported))
-assert.equal(imported.extraction?.status, 'queued', JSON.stringify(imported)) // stored and answered; extraction in the background
+// Card c180: an agent's new document is Notes, never extracted; only a person sets a type (any call naming one is refused).
+assert.deepEqual([imported.type, imported.work_state, imported.role, imported.extraction], ['notes', null, 'reference', null], JSON.stringify(imported))
+await no(F, 'ct_document', { action: 'import', filename: `typed-${run}.md`, text: 'Typed by an agent.', type: 'works' }, 'FORBIDDEN', 'an agent naming a type')
+await no(F, 'ct_library', { action: 'set_type', documents: [imported.document_id], type: 'works' }, 'FORBIDDEN', 'an agent setting a type')
+// A person makes it a Works document on the web; it is then read in the background.
+const typed = (await ada('/api/library/type', { method: 'POST', body: { document_ids: [imported.document_id], type: 'works' } })).data
+assert.deepEqual(typed.changed?.map(c => [c.type_to, c.state_to, c.extraction?.status]), [['works', 'draft', 'queued']], JSON.stringify(typed))
 assert.ok(['queued', 'reading', 'failed', 'done'].includes((await yes(P, 'ct_document', { action: 'status', document: imported.document_id })).status))
 await no(F, 'ct_document', { action: 'import', filename: `bad-${run}.pdf`, text: 'x' }, 'BAD_INPUT', 'unsupported file type')
 await no(F, 'ct_document', { action: 'import', filename: 'x.md' }, 'BAD_INPUT', 'neither text nor docx')
@@ -627,7 +637,7 @@ assert.ok(diff.from.version === 1 && diff.to.version === 2 && diff.rows.length &
 const ex = await yes(P, 'ct_document', { action: 'extract', document: imported.document_id })
 assert.equal(ex.document_id, imported.document_id)
 const written = await yes(F, 'ct_document', { action: 'write', document: imported.document_id, content: `# The ferry\n\nOdo waits at the Salt Gate for the night ferry.\n\nThe ferry never sails when the Ashbell is silent.\n` })
-assert.equal(written.version, 2, JSON.stringify(written))
+assert.deepEqual([written.version, written.type], [2, 'works'], JSON.stringify(written))
 await no(X, 'ct_document', { action: 'history', document: imported.document_id }, 'NOT_FOUND', 'other project document')
 ok('ct_document: import text + .docx, history, diff, extract (propose), write a new version (full)', `${imported.filename} v2`)
 
@@ -789,7 +799,7 @@ await P.close(); await F.close(); await V.close(); await X.close()
 
 // ===================== End to end on a fresh Ashbell Pass project: agents read, check and propose; a person decides =====================
 const homeProject = (await ada('/api/me')).data.projects.find(p => p.name === 'The Ashbell Pass')
-const e2eProject = (await ada('/api/projects', { method: 'POST', body: { name: 'Ashbell E2E', studio_id: studio.id } })).data
+const e2eProject = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell E2E', studio_id: studio.id } })).data
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 // The demo's recorded candidates: a person accepts them in the app, one confirmation with the fingerprints Review showed.
 const e2ePending = (await ada('/api/facts?status=pending')).data
@@ -801,8 +811,10 @@ const EP = await connect(e2eProp.secret)
 assert.equal((await okCall(E, 'ct_list_projects', {})).projects[0].id, e2eProject.id)
 const scene = `# The night ferry\n\nThe ferryman Halvard rows travellers across the Ember Well channel every night.\n\nHalvard refuses to sail when the Ashbell has rung that day.\n`
 const e2eDoc = await okCall(E, 'ct_document', { action: 'import', filename: `S30-night-ferry-${run}.md`, text: scene })
+// An agent's new document is Notes (card c180): a person makes it a Works document before the agent asks for extraction.
+assert.equal((await ada('/api/library/type', { method: 'POST', body: { document_ids: [e2eDoc.document_id], type: 'works', work_state: 'draft' } })).status, 200)
 const e2eEx = await okCall(EP, 'ct_document', { action: 'extract', document: e2eDoc.document_id })
-assert.equal(e2eEx.extraction.status, 'queued') // answers at once; extraction runs in the background (recorded mode has no output for a new text)
+assert.ok(['queued', 'reading'].includes(e2eEx.extraction.status), JSON.stringify(e2eEx)) // answers at once; extraction runs in the background (the type switch may have queued it already)
 const cand = await okCall(EP, 'ct_review', { action: 'add', document: e2eDoc.filename, quote: 'The ferryman Halvard rows travellers across the Ember Well channel every night.',
   statement: 'Halvard rows travellers across the Ember Well channel every night.', kind: 'claim', subject: 'Halvard', predicate: 'rows_across', object: 'Ember Well channel' })
 assert.equal(cand.status, 'pending')

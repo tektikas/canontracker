@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { liveModelLabels } from '~~/shared/utils/model-label'
 // Site admins only: anyone else who types /metrics goes Home before the page (and its two 403 requests) exists.
 definePageMeta({ middleware: () => { if (!useMe().value?.user?.site_admin) return navigateTo('/') } })
 // Only site admins get here, so everyone here may run the evaluation, even as a viewer of this project (server/middleware/access.ts allows it).
@@ -110,7 +111,7 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
     </UiPanel>
   </template>
 
-  <UiPanel flush title="Model calls" description="Every call to the model (Meta Model API, Muse Spark): what it was for, which sources it saw, how long it took. Prompts, keys and full documents are not stored." class="gap">
+  <UiPanel flush title="Model calls" description="Every AI call: the requested model, which model answered, which sources it saw, and how long it took. Prompts, keys and full documents are not stored." class="gap">
     <UiEmptyState v-if="!calls?.length" title="No model calls yet" icon="metrics">Each time the AI reads a document or answers a question, the call is listed here.</UiEmptyState>
     <div v-else ref="callsWrap" class="table-wrap" @scroll.passive="checkCalls">
       <table>
@@ -121,7 +122,8 @@ const tone = (id: string) => ({ recorded: 'neutral', live: 'good', mixed: 'neutr
             <td><UiBadge>{{ c.purpose.replace('_', ' ') }}</UiBadge></td>
             <td>
               <UiBadge :tone="tone(c.model_id)" dot>{{ provenance(c.model_id).label }}</UiBadge>
-              <div class="mono small muted">{{ c.model_id }} · {{ c.prompt_version }}</div>
+              <div class="mono small muted">Requested model: {{ c.model_id.startsWith('mock:') ? 'AI' : liveModelLabels(c.model_id) }} · {{ c.prompt_version }}</div>
+              <div class="mono small muted">Answered by: {{ c.answered_model ? liveModelLabels(c.answered_model) : 'Not reported' }}</div>
             </td>
             <td class="small hide-sm">{{ c.input_refs.length }} {{ c.target_type === 'document' ? 'document' : 'facts' }}</td>
             <td class="small">

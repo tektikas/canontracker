@@ -25,6 +25,19 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.0',
+    date: '2026-12-07',
+    items: [
+      { title: 'Four kinds of document', text: 'Every document is Works, World, Research or Notes; Works are draft, finished or published. Choose at upload, change it in the Library.' },
+      { title: 'Each fact shows where it stands', text: 'Every fact shows its source’s kind and state. Accepting means the text says it; how binding it is comes from the source.' },
+      { title: 'Create entity', text: 'Pick names in a document, or say what to read, and the AI proposes the entity and its facts. It never adds what the text doesn’t say.' },
+      { title: 'Entity pages in plain words', text: 'Facts read as sentences, grouped by who they are, family and links, and what happens. Accepted and waiting facts are kept apart.' },
+      { title: 'New versions keep your work', text: 'A new version keeps accepted facts whose quote is still there. Only facts whose quote is gone are flagged.' },
+      { title: 'Uploads wait for you', text: 'In a new project an upload is stored, not read. Facts come from Create entity, Add fact, or a read you ask for.' },
+      { title: 'Undo a merge', text: 'Two entities merged by mistake can be split again from the page’s merge history.' },
+    ],
+  },
+  {
     version: '1.0.16',
     date: '2026-12-06',
     items: [

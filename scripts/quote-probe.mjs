@@ -21,7 +21,7 @@ const a = async (path, { method = 'GET', body } = {}) => {
 
 assert.equal((await a('/api/auth/signup', { method: 'POST', body: { name: 'Quinn', email: `quinn-${run}@probe.test`, password: 'correct horse' } })).status, 200)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Quote Studio' } })).data
-await a('/api/projects', { method: 'POST', body: { name: 'Typography', studio_id: studio.id } })
+await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Typography', studio_id: studio.id } })
 
 const scene = [
   '# The Keeper’s Oath',

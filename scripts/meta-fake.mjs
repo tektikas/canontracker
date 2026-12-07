@@ -13,10 +13,12 @@
 // recorded envelope: it tests what the app does with an answer of that shape and never stands for what the model said
 // (scripts/project-language-probe.mjs). On a Responses fixture (POST /responses) "content" replaces the text of its last
 // assistant message, and "call": {"name", "arguments"} the name and arguments of its function_call (the app's own function
-// tool, e.g. research's search_reference: scripts/document-role-probe.mjs), same envelope. Nothing else is ever added. "status": 4xx/5xx
+// tool, e.g. research's search_reference: scripts/document-role-probe.mjs), same envelope. Other content stays recorded. "status": 4xx/5xx
 // answers that request with that error status and a plain error body instead of the fixture's reply (a provider that fails on
 // this call; the fixture still has to be for the same endpoint). aiproxy's POST /v1/search (fixture search-aiproxy, Brave) is queued
 // like the others (scripts/research-search-probe.mjs). DELETE /_queue empties the queue (a probe starting after another left replies).
+// A queue entry may also set "model": "<id>" to exercise a gateway reporting its answering model (metadata only;
+// never a claim about which model produced the recorded content). Omit it to preserve the recorded envelope, or strip model.
 // GET /_requests returns
 // (and clears) what the app sent: method, path, whether it sent a Bearer key (never the key) and the JSON body.
 // GET /models (the model list, server/utils/model-catalog.ts) is answered outside the queue and is not in /_requests: the app
@@ -60,7 +62,7 @@ createServer(async (req, res) => {
   }
   if (path === '/_queue' && req.method === 'POST') {
     const entries = (body?.fixtures ?? []).map(n => (typeof n === 'string' ? { fixture: n, strip: [], delay_ms: 0 } : { fixture: n?.fixture, strip: Array.isArray(n?.strip) ? n.strip : [], usage: n?.usage && typeof n.usage === 'object' ? n.usage : undefined,
-      delay_ms: Math.min(Math.max(Number(n?.delay_ms) || 0, 0), 120_000), content: typeof n?.content === 'string' ? n.content : undefined,
+      delay_ms: Math.min(Math.max(Number(n?.delay_ms) || 0, 0), 120_000), content: typeof n?.content === 'string' ? n.content : undefined, model: typeof n?.model === 'string' ? n.model : undefined,
       call: n?.call && typeof n.call.name === 'string' && typeof n.call.arguments === 'string' ? { name: n.call.name, arguments: n.call.arguments } : undefined,
       status: Number.isInteger(n?.status) && n.status >= 400 && n.status <= 599 ? n.status : undefined }))
     const unknown = entries.filter(e => !fixtures[e.fixture]).map(e => e.fixture)
@@ -110,7 +112,7 @@ function modelList(body) {
 function replay(res, method, path) {
   const next = queue.shift()
   if (!next) return fail(res, `no fixture queued for ${endpoint(method, path)}`)
-  const { fixture: name, strip, usage, content, call, status } = next
+  const { fixture: name, strip, usage, content, call, status, model } = next
   const f = fixtures[name]
   const want = endpoint(f.request.method, f.request.path), got = endpoint(method, path)
   if (want !== got) return fail(res, `fixture ${name} is for ${want}, got ${got}`)
@@ -119,6 +121,7 @@ function replay(res, method, path) {
   if (content !== undefined && !responses && (got !== 'POST /chat/completions' || !Array.isArray(f.body?.choices))) return fail(res, `content is for a chat completion or Responses fixture, not ${name}`)
   if (call !== undefined && !(responses && f.body.output.some(o => o.type === 'function_call'))) return fail(res, `call is for a Responses fixture with a function_call, not ${name}`)
   let out = strip.length && f.body && typeof f.body === 'object' ? Object.fromEntries(Object.entries(f.body).filter(([k]) => !strip.includes(k))) : f.body
+  if (model !== undefined) out = { ...out, model }
   if (content !== undefined && !responses) out = { ...out, choices: out.choices.map((c, i) => (i ? c : { ...c, message: { ...c.message, content } })) }
   if (content !== undefined && responses) {
     const last = out.output.map(o => o.type).lastIndexOf('message')

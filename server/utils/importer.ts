@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import type { Turn } from './audio'
 import type { SplitBook } from '../../shared/utils/manuscript'
+import type { LibraryType, WorkState } from '../../shared/utils/document-type'
 
 // A passage is a heading line or a run of non-empty lines. Line numbers are 1-based. A text with no blank line between its
 // lines (a barks file, a CSV, one paragraph per line) is one passage per line, so a quote cites its own row.
@@ -67,16 +68,22 @@ export interface RecordingImport { turns: Turn[], audio_sha256: string, bytes: n
 // (server/utils/extractions.ts) and the result carries `extraction` (status queued) instead of candidate counts.
 // `part`: one chapter of a manuscript split on upload: its title and kind come from the split (a kind a person set on an earlier
 // version stays), and every re-upload renames it from the manuscript's heading.
-// `opts.role`: canon source (default) or reference for a NEW document (server/utils/document-role.ts); a new version keeps its
-// document's role. `opts.strictRole` (an agent's call): a role that differs from an existing document's is refused 409
-// ROLE_CHANGE_ON_WEB, never silently applied. A reference version is stored without extraction or the calendar suggestion.
-export async function importDocument(filename: string, content: string, written?: { title: string, kind: string }, folderId?: string | null, recording?: RecordingImport, word?: { original?: Buffer, comments: WordComment[] }, storeAfter?: Promise<unknown>, background = false, part?: { title: string, kind: string, claimCalendar?: boolean }, opts: { role?: DocumentRole, strictRole?: boolean } = {}) {
+// `opts`: the library type (card c180, server/utils/document-role.ts) of a NEW document: `type` (+ `workState` for works) as a
+// person chose it, else the legacy `role` (reference = notes), else defaultDocumentType from its kind (works for a scene or
+// recording, else world); `workState` alone sets the state a Works document gets (a sample: finished). A new version keeps its
+// document's type and state whatever is asked. `opts.agent` (an MCP call): a new document is notes, and naming a type, state or
+// role is refused 409 TYPE_CHANGE_ON_WEB, never applied. The role (canon | reference) follows the type; a reference version
+// (research, notes) is stored without extraction or the calendar suggestion.
+export interface ImportTypeOpts { type?: LibraryType, workState?: WorkState, role?: DocumentRole, agent?: boolean }
+export async function importDocument(filename: string, content: string, written?: { title: string, kind: string }, folderId?: string | null, recording?: RecordingImport, word?: { original?: Buffer, comments: WordComment[] }, storeAfter?: Promise<unknown>, background = false, part?: { title: string, kind: string, claimCalendar?: boolean }, opts: ImportTypeOpts = {}) {
   const db = useDb()
   const projectId = pid()
   const sha256 = createHash('sha256').update(content).digest('hex')
   const prev = (written
     ? db.prepare('select * from documents where project_id = ? and filename = ? order by version desc limit 1').get(projectId, filename)
     : db.prepare('select * from documents where project_id = ? and name = ? and folder_id is ? order by version desc limit 1').get(projectId, filename, folderId ?? null)) as unknown as DocumentRow | undefined
+  // An agent never sets or changes a type: checked before anything, a duplicate included.
+  if (opts.agent && (opts.type || opts.workState || opts.role)) throw typeChangeRefusal()
   // Unchanged: a document's next version is compared with its own latest version only, ignoring line endings and trailing
   // whitespace (so going back to an earlier draft is a new version). A new file is skipped when its text is already a document.
   // The stored text and its sha256 stay exactly as given (recorded samples replay by that hash).
@@ -84,12 +91,6 @@ export async function importDocument(filename: string, content: string, written?
     ? (sameText(prev.content, content) ? prev : undefined)
     : db.prepare('select id, name, title, version from documents where project_id = ? and sha256 = ? limit 1').get(projectId, sha256) as { id: string, name: string, title: string, version: number } | undefined
   if (dup) return { filename, status: 'duplicate' as const, document_id: dup.id, same_as: { filename: dup.name, title: dup.title, version: dup.version } }
-  // A new version keeps its document's role; only a new document takes the one asked for.
-  const prevRole: DocumentRole | null = prev ? (prev.role === 'reference' ? 'reference' : 'canon') : null
-  if (prevRole && opts.strictRole && opts.role && opts.role !== prevRole)
-    throw createError({ statusCode: 409, statusMessage: 'ROLE_CHANGE_ON_WEB', data: { code: 'ROLE_CHANGE_ON_WEB', role: prevRole },
-      message: `${prev!.name} is a ${ROLE_LABELS[prevRole].toLowerCase()} already, so its new version is one too. A person changes a document's role in the Library.` })
-  const role: DocumentRole = prevRole ?? opts.role ?? 'canon'
   const folder = prev ? prev.folder_id : (folderId ?? null)
   let key = prev?.filename ?? filename
   let sameNameIn: { folder: string | null } | null = null
@@ -116,12 +117,18 @@ export async function importDocument(filename: string, content: string, written?
   if (!passages.length) throw createError({ statusCode: 422, statusMessage: 'EMPTY_DOCUMENT', message: recording ? `No speech was found in ${filename}.` : `${filename} has no text.` })
   if (recording && recording.turns.length !== passages.length) throw new Error('Transcript turns and passages do not line up.')
   const origin = recording ? 'recording' : written ? 'written' : 'import'
+  // The type: a new version keeps its document's; a new document takes the one chosen (an agent's is always notes).
+  const { type, work_state: workState } = prev ? typeOfRow(prev)
+    : opts.agent ? { type: 'notes' as const, work_state: null }
+    : (t => ({ type: t, work_state: workStateFor(t, opts.workState) }))(opts.type ?? defaultDocumentType(opts.role ?? 'canon', kind, filename))
+  const role = roleOfType(type)
 
   // The key is identity only (it can carry the folder the first upload landed in); audit and results show the name and folder.
   const name = prev?.name ?? filename
   const where = folderPath(folder)
   let staleFacts = 0
   let outdatedFacts = 0
+  let repinnedFacts = 0
   let evidenceMoved = 0
   let candidatesRejected = 0
   let wordNotes = 0
@@ -145,8 +152,10 @@ export async function importDocument(filename: string, content: string, written?
   try {
     tx(() => {
       // A new version stays on its document's timeline, like its folder (server/utils/timelines.ts).
-      db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id, kind_source, timeline_id, role)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(documentId, title, key, name, kind, sha256, version, content, now(), projectId, origin, access().user.id, folder, kindSource, prev?.timeline_id ?? null, role)
+      db.prepare(`insert into documents (id, title, filename, name, kind, sha256, version, content, imported_at, project_id, origin, created_by, folder_id, kind_source, timeline_id, role, type, work_state)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(documentId, title, key, name, kind, sha256, version, content, now(), projectId, origin, access().user.id, folder, kindSource, prev?.timeline_id ?? null, role, type, workState)
+      // An older version from before documents.type (a row the open-time mapping hasn't reached) takes its document's type too.
+      if (prev && !prev.type) db.prepare('update documents set type = ?, work_state = ?, role = ? where project_id = ? and filename = ? and type is null').run(type, workState, role, projectId, key)
       // A written version (or a manuscript chapter) may carry a new title or kind: the labels are per document, so earlier versions follow.
       if (prev && (prev.title !== title || prev.kind !== kind || prevSource !== kindSource))
         db.prepare('update documents set title = ?, kind = ?, kind_source = ? where project_id = ? and filename = ?').run(title, kind, kindSource, projectId, key)
@@ -168,17 +177,15 @@ export async function importDocument(filename: string, content: string, written?
           recording.mode, JSON.stringify(recording.session_ids), scriptKey ?? null, access().user.id, now(), projectId)
       const event = recording ? (version > 1 ? 'recording.version_added' : 'recording.imported')
         : written ? (version > 1 ? 'document.version_written' : 'document.written') : (version > 1 ? 'document.version_added' : 'document.imported')
-      audit(event, 'document', documentId, { filename: name, title, kind, version, sha256, passages: passages.length, folder: where, ...(role === 'reference' && { role }),
+      audit(event, 'document', documentId, { filename: name, title, kind, version, sha256, passages: passages.length, folder: where, type, ...(workState && { work_state: workState }), ...(role === 'reference' && { role }),
         ...(recording && { audio_sha256: recording.audio_sha256, duration_ms: recording.duration_ms, model_id: recording.model_id }) })
-      // Old canon citations are not silently moved to the new version. Each is checked against it (recheck.ts): a quote that
-      // still reads the same waits for a person to confirm it, a quote that is gone marks the fact "evidence outdated".
+      // Canon keeps its work (c181): every canon citation of an older version whose quote the new one holds exactly once is re-pinned
+      // there, the rest lose support (derived, never rejected). Pending candidates are re-judged next.
       if (version > 1) {
-        const byFact = recheckByFact(staleCanonCitations().filter(c => c.document_key === key))
-        const ids = (state: string) => [...byFact].filter(([, s]) => s === state).map(([id]) => id)
-        const outdated = ids('outdated')
-        staleFacts = byFact.size
-        outdatedFacts = outdated.length
-        if (byFact.size) audit('citation.stale', 'document', documentId, { filename: name, title, folder: where, version, fact_ids: [...byFact.keys()], outdated_fact_ids: outdated, unchanged_fact_ids: ids('unchanged') })
+        const kept = keepCanonWork(key, { name, title, folder: where }, documentId, version)
+        staleFacts = kept.stale
+        outdatedFacts = kept.supportLost
+        repinnedFacts = kept.repinned
         const judged = judgePendingCandidates(key, documentId, version, passages, { name, title, folder: where })
         evidenceMoved = judged.moved
         candidatesRejected = judged.rejected
@@ -196,13 +203,19 @@ export async function importDocument(filename: string, content: string, written?
   }
 
   const stored = {
-    filename, title, status: 'imported' as const, document_id: documentId, version, folder: where, same_name_in: sameNameIn, passages: passages.length, stale_facts: staleFacts, outdated_facts: outdatedFacts, evidence_moved: evidenceMoved, candidates_rejected: candidatesRejected,
-    word_notes: wordNotes, role,
+    filename, title, status: 'imported' as const, document_id: documentId, version, folder: where, same_name_in: sameNameIn, passages: passages.length, stale_facts: staleFacts, outdated_facts: outdatedFacts, repinned_facts: repinnedFacts, support_lost_facts: outdatedFacts, evidence_moved: evidenceMoved, candidates_rejected: candidatesRejected,
+    word_notes: wordNotes, role, type, work_state: workState,
   }
   // A reference source is never read by AI review: stored, searchable, no extraction (server/utils/document-role.ts).
   if (role === 'reference') return { ...stored, extraction: null, candidates: 0, unverified: 0, skipped: 0, extraction_error: null }
   // After extraction (and the critic), never before or alongside it: the import and its candidates come first.
   const afterExtraction = suggest ? () => suggestCalendar(projectId) : undefined
+  // An upload extracts only in a project that has it on (projects.auto_extract, c184; off for a new project: facts come from Create
+  // entity, Add fact and MCP proposals). A sample load always replays its recording. The calendar suggestion still follows the import.
+  if (!autoExtractOn(projectId)) {
+    if (afterExtraction) void afterExtraction()
+    return { ...stored, extraction: null, candidates: 0, unverified: 0, skipped: 0, extraction_error: null, auto_extract: false }
+  }
   if (background) return { ...stored, extraction: queueExtraction({ id: documentId, filename: key, title, content, name, version, folder: where }, false, afterExtraction) }
 
   // Extraction failing must not lose the import.
@@ -221,6 +234,12 @@ export async function importDocument(filename: string, content: string, written?
   }
 }
 
+/** Whether an upload into the project runs extraction: its auto_extract setting, or a sample load (always replays). */
+export function autoExtractOn(projectId: string) {
+  try { if (useEvent().context.sampleReplay) return true } catch {}
+  return !!(useDb().prepare('select auto_extract from projects where id = ?').get(projectId) as { auto_extract: number } | undefined)?.auto_extract
+}
+
 // A whole book in one upload (shared/utils/manuscript.ts): each chapter is imported as its own document through importDocument
 // (hash, versions, passages, stale citations), into a folder named after the book, under a file name keyed by its position
 // ("dracula-ch-007.md"). A re-upload of the book therefore finds every chapter again: the same text is skipped, a changed
@@ -230,13 +249,15 @@ export async function importDocument(filename: string, content: string, written?
 // The folder: the one the uploader chose when it has the book's name; else the book's folder inside it (folders nest two
 // levels; inside a second-level folder the chapters land in the chosen folder itself); else a top-level folder with the book's
 // name, made when missing. Word comments go to the chapter they are in; the .docx itself is not kept for a split book.
-// `opts`: the book's role (every chapter takes it; an existing chapter keeps its own, as any new version does).
-export async function importManuscript(filename: string, book: SplitBook, chosenFolderId: string | null, comments: WordComment[] = [], opts: { role?: DocumentRole, strictRole?: boolean } = {}) {
+// `opts`: the book's type (every new chapter takes a type named for it; with none, chapters are Works and the front matter World;
+// an existing chapter keeps its own, as any new version does).
+export async function importManuscript(filename: string, book: SplitBook, chosenFolderId: string | null, comments: WordComment[] = [], opts: ImportTypeOpts = {}) {
   const folderId = bookFolder(book.book.slice(0, 60).trim(), chosenFolderId)
   const parts: Record<string, unknown>[] = []
   // A book into an empty project: the AI's calendar suggestion (calendar-suggest.ts) reads its first chapter, not the front
   // matter (a title page's publication date is no story date); a book with no chapter part, its first part. A reference book never.
-  const fresh = (opts.role ?? 'canon') === 'canon' && !useDb().prepare(`select 1 from documents where project_id = ? and role = 'canon' limit 1`).get(pid())
+  const bookRole = opts.agent ? 'reference' : opts.type ? roleOfType(opts.type) : (opts.role ?? 'canon')
+  const fresh = bookRole === 'canon' && !useDb().prepare(`select 1 from documents where project_id = ? and role = 'canon' limit 1`).get(pid())
   const firstChapter = Math.max(0, book.parts.findIndex(p => p.kind === 'scene'))
   for (const [i, p] of book.parts.entries()) {
     const lines = p.text.split('\n').length
@@ -305,6 +326,23 @@ function commentNotes(comments: WordComment[], key: string, documentId: string, 
   return n
 }
 
+// c181: a new version keeps accepted work. Canon citations of an older version of this document are checked against it, in the import's
+// own transaction (recheck.ts): a quote the new version holds exactly once is RE-PINNED (a new evidence row on the new version, the
+// old row stays and still opens its revision; audited citation.repinned per fact), a quote that is gone or now repeated leaves the
+// fact with SUPPORT LOST (derived from its citations, shown on the fact; a person keeps it or proposes a change through the
+// re-check). Canon is never rejected, superseded or deleted here, and nothing is stored for the flag, so a later version that
+// restores the sentence clears it and an equal re-upload (skipped as a duplicate before this runs) changes nothing.
+// Returns facts: `repinned` = facts with a citation re-pinned, `supportLost` = facts with a citation now outdated, `stale` = either.
+function keepCanonWork(key: string, doc: { name: string, title: string, folder: string | null }, documentId: string, version: number) {
+  const repinned = repinCitations(staleCanonCitations(undefined, key), 'import')
+  const outdated = recheckByFact(staleCanonCitations(undefined, key).filter(c => c.state !== 'unchanged'))
+  const lost = [...outdated].filter(([, s]) => s === 'outdated').map(([id]) => id)
+  const repinnedIds = repinned.map(r => r.fact_id)
+  const touched = new Set([...repinnedIds, ...lost])
+  if (touched.size) audit('citation.stale', 'document', documentId, { filename: doc.name, title: doc.title, folder: doc.folder, version, fact_ids: [...touched], outdated_fact_ids: lost, unchanged_fact_ids: repinnedIds, repinned_fact_ids: repinnedIds, support_lost_fact_ids: lost })
+  return { stale: touched.size, repinned: repinnedIds.length, supportLost: lost.length }
+}
+
 // A new version re-judges the PENDING candidates citing an older version of the document, in the transaction that stores it
 // (before any extraction, so a background upload answers with the queue already right). Per citation:
 // - supported: its quote appears exactly once in the new version (matched like findQuotePassage, counted as canon re-check counts
@@ -316,7 +354,7 @@ function commentNotes(comments: WordComment[], key: string, documentId: string, 
 // A candidate none of whose citations is supported, with no verified citation in another document, is REJECTED by the system,
 // never accepted: "Changed in the newer version (vN)" / "Not in the newer version (vN)", facts.auto_rejected_doc = the new
 // version, decided_by null, audited candidate.auto_rejected with the system as actor. A person can reopen it (POST
-// /api/facts/<id>/reopen). Canon evidence never moves here: a person re-checks it (recheck.ts).
+// /api/facts/<id>/reopen). Canon is not judged here: keepCanonWork re-pins it (c181).
 // `onlyFacts`: judge just these candidates (extraction of an older version that finished after a newer one was stored).
 function judgePendingCandidates(key: string, documentId: string, version: number, passages: { id: string, text: string, start_line: number }[], doc: { name: string, title: string, folder: string | null }, onlyFacts?: string[]) {
   const db = useDb()
@@ -493,12 +531,12 @@ export async function extractInto(doc: { id: string, filename: string, title: st
   const projectId = pid()
   // A reference source is never read by AI review (server/utils/document-role.ts): refused before the model call, and again
   // below in the storing transaction, so a run that a switch to reference overtook stores nothing.
-  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
+  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title, doc.id)
   const { candidates: drafts, document_kind, prompt_version: extractVersion } = await extractCandidates({ id: doc.id, filename: doc.filename, title: doc.title, text: doc.content, names: knownNames() })
   await storeAfter?.catch(() => {})
   // The model call can take a minute: a project reset (demo load) in the meantime removes the document it read.
   if (!db.prepare('select 1 from documents where id = ? and project_id = ?').get(doc.id, projectId)) throw new Error('The document was removed while the AI was reading it.')
-  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
+  if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title, doc.id)
   const model = modelInfo()
   if (document_kind) setKindFromAi(doc.id, document_kind === 'story' ? 'scene' : 'lore', model.id)
   const recording = (db.prepare('select origin from documents where id = ?').get(doc.id) as { origin: string } | undefined)?.origin === 'recording'
@@ -508,7 +546,7 @@ export async function extractInto(doc: { id: string, filename: string, title: st
   const unverifiedIds = new Set<string>()
   const skipped: Record<string, number> = {}
   tx(() => {
-    if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title)
+    if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title, doc.id)
     // The identity set is read here, under the transaction's write lock: what was decided, added or deleted while the AI read
     // (another request, an operator's purge) is what the new candidates are compared with.
     const identity = candidateIdentity(projectId)
@@ -541,6 +579,7 @@ export async function extractInto(doc: { id: string, filename: string, title: st
       created.push(factId)
       if (!passage) unverifiedIds.add(factId)
     }
+    linkFactsByName(created) // every candidate is on its names' pages (c184), in the transaction that stores it
     // The document got a newer version while the AI was reading this one (a background run: an agent writes v1, then v2 a few
     // seconds later). What was just stored is judged against the latest version here, in the same transaction, exactly as an
     // older version's pending candidates are when a new version arrives: still there = cites the latest version; changed or

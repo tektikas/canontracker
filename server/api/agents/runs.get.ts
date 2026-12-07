@@ -55,13 +55,14 @@ export default defineEventHandler(async (event) => {
       id: first.step == null ? first.id : first.target_id, purpose: first.purpose, agent: first.target_type === 'calendar' ? 'Calendar suggestion' : AGENTS[first.purpose] ?? first.purpose,
       target_type: first.target_type, target_id: first.target_id, started_at: first.created_at, about: about(first),
       model_id: [...new Set(steps.map(s => (s.model_id.startsWith('mock:') ? 'AI' : s.model_id)))].join(' + '), prompt_version: first.prompt_version, effort: steps.find(s => s.effort)?.effort ?? null,
+      answered_model: [...new Set(steps.map(s => s.answered_model).filter(Boolean))].join(' + ') || null,
       status: steps.some(s => s.status === 'failed' && !s.tool) ? 'failed' : 'ok',
       error: steps.findLast(s => s.status === 'failed' && !s.tool)?.error ?? null,
       model_steps: steps.filter(s => !s.tool || s.tool === 'web_search').length, tool_calls: steps.filter(s => s.tool && s.tool !== 'web_search').length,
       latency_ms: steps.reduce((n, s) => n + s.latency_ms, 0), tokens: steps.reduce((n, s) => n + (s.tokens ?? 0), 0) || null,
       outcome: outcome(first), cost: runCost(steps),
       steps: steps.map(s => ({ id: s.id, step: s.step, tool: s.tool, status: s.status, input: cut(s.input), result: s.output_summary, error: s.error, latency_ms: s.latency_ms, tokens: s.tokens, inputs: (JSON.parse(s.input_refs) as string[]).length,
-        cost: runCost([s]) })),
+        model_id: s.model_id, answered_model: s.answered_model, usage_source: s.usage_source, cost: runCost([s]) })),
     }
   })
 })

@@ -142,12 +142,12 @@ async function savePin(value: { document_id: string, quote: string } | null) {
       </ol>
     </UiPanel>
 
-    <UiPanel v-if="n.sources.length" title="Sources" description="Each web page was fetched and its quote looked up word for word. PDFs and other non-text files are listed but not text-checked. A quote from the project’s reference documents is looked up in that document.">
+    <UiPanel v-if="n.sources.length" title="Sources" description="Each web page was fetched and its quote looked up word for word. PDFs and other non-text files are listed but not text-checked. A quote from the project’s Notes is looked up in that document.">
       <ol class="sources">
         <li v-for="s in n.sources" :id="`src-${s.n}`" :key="s.n">
           <div class="spread">
-            <NuxtLink v-if="s.kind === 'reference' && s.document_id" :to="`/documents/${s.document_id}${s.passage_id ? `#${s.passage_id}` : ''}`" class="src-title">[{{ s.n }}] {{ s.title || 'Reference document' }} <span class="faint small">Project reference<template v-if="s.line">, line {{ s.line }}</template></span></NuxtLink>
-            <span v-else-if="s.kind === 'reference'" class="src-title">[{{ s.n }}] {{ s.title || 'Reference document' }} <span class="faint small">Project reference</span></span>
+            <NuxtLink v-if="s.kind === 'reference' && s.document_id" :to="`/documents/${s.document_id}${s.passage_id ? `#${s.passage_id}` : ''}`" class="src-title">[{{ s.n }}] {{ s.title || 'Notes document' }} <span class="faint small">Project reference<template v-if="s.line">, line {{ s.line }}</template></span></NuxtLink>
+            <span v-else-if="s.kind === 'reference'" class="src-title">[{{ s.n }}] {{ s.title || 'Notes document' }} <span class="faint small">Project reference</span></span>
             <a v-else-if="sourceHref(s.url)" :href="sourceHref(s.url)" target="_blank" rel="noopener noreferrer nofollow" class="src-title">[{{ s.n }}] {{ s.title || host(s.url) }} <span class="faint small">{{ host(s.url) }}</span></a>
             <span v-else class="src-title">[{{ s.n }}] {{ s.title || 'Unsafe link removed' }}</span>
             <UiBadge :tone="STATUS[s.status].tone">{{ s.kind === 'reference' && s.status === 'verified' ? 'Quote found in the document' : STATUS[s.status].label }}</UiBadge>

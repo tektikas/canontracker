@@ -61,7 +61,7 @@ const login = await admin('/api/auth/login', { method: 'POST', body: { email: EM
 assert.equal(login.status, 200, `the site admin ${EMAIL} could not sign in (${login.status})`)
 assert.equal((await admin('/api/me')).data.user.site_admin, true, 'the probe’s admin must be listed in NUXT_SITE_ADMINS')
 const studio = (await admin('/api/studios', { method: 'POST', body: { name: `Operator text ${run}` } })).data
-const project = await admin('/api/projects', { method: 'POST', body: { name: `Operator text ${run}`, studio_id: studio.id, medium: 'game' } })
+const project = await admin('/api/projects', { method: 'POST', body: { auto_extract: true, name: `Operator text ${run}`, studio_id: studio.id, medium: 'game' } })
 assert.equal(project.status, 200, `project: ${project.status} ${JSON.stringify(project.data)}`)
 const put = (key, value) => admin('/api/admin/settings', { method: 'PUT', body: { key, value } })
 if (phase === 'unpriced') {

@@ -28,7 +28,11 @@ export default defineEventHandler((event) => {
   const byPassage = new Map<string, { id: string, statement: string, quote: string, version: number, quote_count: number, outdated: boolean }[]>()
   let unchanged = 0
   for (const f of facts) {
-    for (const ev of f.evidence.filter(e => e.document_key === from.filename && e.document_version <= from.version && e.passage_id)) {
+    // c181: a re-pinned citation has a row per version it held (current in `evidence`, replaced ones in `evidence_history`): for this
+    // pair of versions the row that was current at the older one counts, so a quote is listed once.
+    const rows = [...f.evidence, ...f.evidence_history].filter(e => e.document_key === from.filename && e.document_version <= from.version && e.passage_id)
+    const byId = new Map(rows.map(e => [e.id, e]))
+    for (const ev of rows.filter(e => !(e.repinned_to && byId.has(e.repinned_to)))) {
       const at = ev.document_id === from.id ? ev.passage_id! : quoteOccurrences(a, ev.quote).passage?.id
       if (!at) continue
       const n = quoteOccurrences(b, ev.quote).count

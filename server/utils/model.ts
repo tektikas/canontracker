@@ -3,13 +3,14 @@ import { asDetail } from '../../shared/utils/detail.ts'
 import type { Turn, Wav } from './audio'
 import { effortFor, modelFor, overrideMark, promptOverride, type ModelPurpose } from './settings.ts'
 import { refreshIfUnpriced } from './price-refresh.ts'
-import { caller, estimateTokens, METER_COLUMNS, meterRequest, meterUsage, meterValues, providerTokens, withMeter } from './usage.ts'
+import { caller, estimateTokens, METER_COLUMNS, meterAnsweredModel, meterModel, meterRequest, meterUsage, meterValues, providerTokens, withMeter } from './usage.ts'
 import { holdForCall, settleCall, type Need } from './wallet.ts'
 import { LANGUAGE_RULES, withLanguage } from './language.ts'
 import { liveModelLabel } from '../../shared/utils/model-label.ts'
 import { cleanRewordings } from '../../shared/utils/language.ts'
 import { groundCalendarSuggestion, type GroundedSuggestion, type SuggestionQuote } from '../../shared/utils/calendar-suggestion.ts'
 import { calendarPrompt, calendarText, DAYS, toDayLabel, type StoryCalendar } from '../../shared/utils/story-calendar.ts'
+import { cleanEntityFacts, ENTITY_FACTS_PROMPT, entityFactsDropNote, entityFactsUserText, type EntityFactDraft, type EntityFactsInput, type EntityFactsVerify } from '../../shared/utils/entity-facts.ts'
 
 // All model calls go through here. MODEL_MODE=mock replays recorded fixture output;
 // MODEL_MODE=meta calls the Meta Model API (OpenAI-compatible). The key never leaves the server.
@@ -33,7 +34,7 @@ export interface RuleViolation { fact_id: string, rationale: string, confidence:
 // per fact, leave out what the document marks as not decided, at most 20 candidates (EXTRACT_CAP, enforced in code too).
 export const PROMPT_VERSIONS = { extract: 'extract-v10', answer: 'answer-v5', rule_check: 'rule-check-v4', image: 'image-v1', research: 'research-v2', continuity: 'continuity-v3', critic: 'critic-v4', transcribe: 'transcribe-v1' } as const
 /** Prompts that are not a purpose of their own (they run on a purpose's model and wallet, and record this version). */
-export const OTHER_PROMPT_VERSIONS = { reword: 'reword-v1', calendar: 'calendar-v1', entity: 'entity-from-doc-v1' } as const
+export const OTHER_PROMPT_VERSIONS = { reword: 'reword-v1', calendar: 'calendar-v1', entity: 'entity-from-doc-v1', entity_names: 'entity-names-v1', entity_facts: 'entity-facts-v1' } as const
 
 // A bundled sample's load replays its recording even on a live server (the request sets event.context.sampleReplay): the
 // recordings are what the samples are, loading them takes seconds instead of minutes of model calls, and the trace says
@@ -92,9 +93,9 @@ async function traced<T>(
     const usage = meterUsage(metered.meter, modelId.startsWith('mock:'))
     const id = newId('mc')
     try {
-      useDb().prepare(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, input, status,
-      latency_ms, output_summary, error, created_at, project_id, effort, tokens, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, purpose, modelId, version, target.type, target.id, JSON.stringify(inputRefs), input,
+      useDb().prepare(`insert into model_calls (id, purpose, model_id, answered_model, prompt_version, target_type, target_id, input_refs, input, status,
+      latency_ms, output_summary, error, created_at, project_id, effort, tokens, ${METER_COLUMNS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, purpose, modelId, meterAnsweredModel(metered.meter, modelId.startsWith('mock:')), version, target.type, target.id, JSON.stringify(inputRefs), input,
         status, Date.now() - started, summary, error, now(), pid(), effort,
         usage.input_tokens != null ? usage.input_tokens + (usage.output_tokens ?? 0) : null, ...meterValues(modelId, usage))
     } finally {
@@ -149,7 +150,7 @@ export function apiFailure(
 export interface ChatUsage { prompt_tokens?: number, completion_tokens?: number, completion_tokens_details?: { reasoning_tokens?: number } }
 async function chatJson(system: string, user: string, opts: { schema?: { name: string, schema: object }, model?: string, reasoningEffort?: string, onUsage?: (u: ChatUsage) => void } = {}) {
   const { metaBaseUrl, modelId } = useRuntimeConfig()
-  const res = await $fetch<{ choices: { message: { content: string } }[], usage?: ChatUsage }>(`${metaBaseUrl}/chat/completions`, {
+  const res = await $fetch<{ model?: unknown, choices: { message: { content: string } }[], usage?: ChatUsage }>(`${metaBaseUrl}/chat/completions`, {
     method: 'POST',
     timeout: 180_000, // a whole chapter's extraction on Muse can take over a minute even at low effort
     headers: { Authorization: `Bearer ${apiKey()}` },
@@ -159,6 +160,7 @@ async function chatJson(system: string, user: string, opts: { schema?: { name: s
       ...(opts.reasoningEffort && { reasoning_effort: opts.reasoningEffort }),
     },
   }).catch((e) => { throw apiFailure(e) })
+  meterModel(res.model)
   if (res.usage) opts.onUsage?.(res.usage)
   const text = res.choices?.[0]?.message?.content ?? ''
   // No usage block: estimated from what was sent and received (chars/4) and flagged, never recorded as free.
@@ -180,7 +182,7 @@ interface PromptFact { id: string, statement: string, subject: string, predicate
 // With a calendar picker (answers), a timed fact also gets its story time in its own timeline's calendar (calendars().forFact),
 // so answers say dates.
 function factLines(facts: (PromptFact & { time_label?: string | null })[], cal?: (f: PromptFact) => StoryCalendar) {
-  const quote = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 order by rowid limit 1')
+  const quote = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 and repinned_to is null order by rowid limit 1')
   return facts.map((f) => {
     const q = quote.get(f.id) as { quote: string } | undefined
     const time = cal && f.time_label ? `\n  time: ${calendarText(f.time_label, cal(f))}` : ''
@@ -542,71 +544,107 @@ export function suggestCalendarFromText(doc: { id: string, title: string, text: 
   }, undefined, effort, { input_chars: CALENDAR_PROMPT.length + input.length, output_tokens: 2000 }, OTHER_PROMPT_VERSIONS.calendar)
 }
 
-// Create entity from a document (server/utils/entity-proposals.ts, c169): the AI reads one document and proposes ONE wiki page
-// (name, type, aliases, summary) with the facts the document states about it, each with a verbatim quote. A chat completion on
-// extraction's model, wallet and routing (purpose extract: it reads a source and writes candidates as extraction does), recorded
-// as entity-from-doc-v1, target type "entity_proposal". The facts are cleaned by cleanCandidates (story calendar included); the
-// caller checks every quote word for word against the stored version and keeps nothing else. Never in recorded mode (the
-// route refuses first): there is no recording of it.
+// The names step reads at most this much of a document.
 export const ENTITY_TEXT_MAX = 100_000
-export const ENTITY_PROMPT = `You read one source document of a story world (a game's lore or script, a series' episode, a novel's chapter, a character sheet or a worldbuilding note) and propose ONE wiki page for the entity the document is mainly about: a character, a place, a group, an item, an event or anything else with its own identity. A person reviews every fact before it becomes canon. Return only JSON {"name":"...","type":"<one of the type keys given>","aliases":["..."],"summary":"one or two plain sentences, or null","facts":[...]}.
-name: the entity's name the way the document names it most often. When a list of names this project already uses is given and the document means one of them, write that name exactly. type: exactly one of the type keys given (the closest one; "other" when none fits and it is given). aliases: other names, titles or spellings the document itself uses for this same entity; never a pronoun or a description; [] when there are none.
-facts: the facts the document states about this entity that a writer must keep consistent: who or what it is, where it is and when, what it does in the plot, its relationships, rules about it, single-valued details. Skip mood, looks and trivia. One fact per statement, at most 40. Each fact: {"kind":"character|location|relationship|event|rule|claim","subject":"short entity name","predicate":"snake_case verb","object":"entity name or null","object_type":"character|location|item|faction|event|other|none, or null when object is null","value":"the answer of a single-valued detail, a number for a measurable rule, or null","statement":"one plain sentence","quote":"EXACT verbatim substring of the document that supports it","time":{"from":"D<day> HH:MM","to":"D<day> HH:MM","precision":"exact|approximate"} or omitted}.
-Every fact is about the entity: its subject or its object is the entity's name exactly as in "name" (or one of its aliases). kind is exactly one of those six words (a "located_at" fact is kind "event").
-Quotes: copy one contiguous span character-for-character, keeping the document's capitalisation and punctuation. A quote never spans two paragraphs, never skips words and never joins separate sentences. Prefer the single sentence that supports the fact.
-Single-valued details (where a wound or scar is, eye colour, age, a full name, a spouse, an employer, alive or dead, what a place is called): predicate "<detail>_is" (snake_case, e.g. "wound_location_is"), value = the answer in a few of the text's own words, object null.
-Time: only for facts that happen on a stated story day ("on Day 3", "D-3650"): "D<day> HH:MM" when the text gives a clock time (precision "exact"), day-only "D<day>" otherwise; identities, traits, rules and routines get no time. When a story calendar is given before the document, a date the text states in that calendar counts as a stated story day. The statement never repeats the time: the day and the clock go in time only.
-Do not invent facts, names or quotes. Figurative language ("my sister in all but blood") is not a literal fact.`
-// `unquoted`: the names of facts the model gave without a quote (cleaning drops them), so the caller counts them as dropped.
-export interface EntityDraft { name: string, type: string, aliases: string[], summary: string | null, facts: CandidateDraft[], unquoted: { subject: string, object: string | null }[] }
-/** The AI's page proposal for one document version. `types`: the project's entity types; `names`: the names it already uses. */
-/** `ground`: the caller's check of the draft's facts (quotes word for word, about the entity, repeats among the verified ones),
- * run inside the call's trace so its note counts the repeats it left out. */
-export function proposeEntity<G extends { repeats: number }>(doc: { id: string, title: string, text: string, names: string[] }, types: { key: string, one: string, many?: string }[], targetId: string, ground: (draft: EntityDraft) => G) {
-  const cal = calendars().forDocument(doc.id)
-  const calendarNote = calendarPrompt(cal)
-  const typeLines = types.map(t => `${t.key}: ${t.one}`).join('\n')
-  const text = doc.text.slice(0, ENTITY_TEXT_MAX)
-  const input = `Entity types (key: label):\n${typeLines}\n\n${doc.names.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${doc.names.join('\n')}\n\n` : ''}${calendarNote ? `${calendarNote}\n\n` : ''}Document: ${doc.title}\n\n${text}`
-  const effort = liveEffort('extract') || 'low'
-  let dropped = ''
-  return traced('extract', { type: 'entity_proposal', id: targetId }, [doc.id], null, async (): Promise<{ draft: EntityDraft, grounded: G } | null> => {
-    const out = await chatJson(withLanguage(ENTITY_PROMPT, 'entity'), input, { model: modelFor('extract'), reasoningEffort: effort })
-    const r = cleanEntityDraft(out, types, cal)
-    const grounded = r ? ground(r.draft) : null
-    dropped = r ? [dropNote(r.bad), r.draft.unquoted.length && `${r.draft.unquoted.length} without a quote`, grounded?.repeats && `${grounded.repeats} repeating another fact`].filter(Boolean).join('; ') : 'no entity name'
-    return r && grounded ? { draft: r.draft, grounded } : null
-  }, res => {
-    const r = res?.draft
-    return r ? `proposed ${r.type} "${r.name}" with ${plural(r.facts.length, 'fact')}${r.aliases.length ? ` and ${r.aliases.length} alias${r.aliases.length === 1 ? '' : 'es'}` : ''}${dropped ? ` (dropped: ${dropped})` : ''}` : `no entity proposed${dropped ? ` (${dropped})` : ''}`
-  },
-  undefined, effort, { input_chars: ENTITY_PROMPT.length + LANGUAGE_RULES.entity('').length + input.length, output_tokens: 4000 }, OTHER_PROMPT_VERSIONS.entity)
+
+// Entity generation (server/utils/entity-generation.ts, c182). Two calls on extraction's model, wallet and routing (purpose
+// extract), target type "entity_run":
+// - the names step (entity-names-v1): the entities a document mentions, each with a verbatim mention (checked by the caller),
+//   narrowed to what an instruction asks for; the caller matches them against the project's pages and asks one same-person
+//   question per ambiguous name;
+// - per entity (extractEntityFacts, entity-facts-v1): the facts the document states about that one entity, each with a quote;
+//   the caller checks every quote word for word and drops anything the instruction says but the text doesn't.
+// Never in recorded mode (the route refuses first): there is no recording of either.
+export const ENTITY_NAMES_PROMPT = `You read one source document of a story world (a game's lore or script, a series' episode, a novel's chapter, a character sheet or a worldbuilding note) and list the entities it mentions, so a person can tick which ones get a wiki page. Return only JSON {"intent":"create|update","names":[{"name":"...","type":"<one of the type keys given>","aliases":["..."],"unnamed":false,"quote":"...","same_as":["..."]}]}.
+Entities: characters, places, groups, items, events or anything else with its own identity in the story. One entry per entity. name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly. aliases: other names, titles or spellings the document itself uses for this same entity; never a pronoun or a description; [] when there are none. type: exactly one of the type keys given (the closest; "other" when none fits and it is given).
+Unnamed entities: someone or something that matters in the document but is never named ("the old scientist", "the stranger at the gate"): name = a short description without "the" or "a", unnamed = true. Everyone else: unnamed = false.
+quote: one EXACT span of the document, character for character (a sentence or part of one), where the entity appears; for a named entity it contains the name or one of the aliases. Never shortened, reworded or translated.
+same_as: other names (from this list, or from the names this project already uses) that may be this same entity under another form, when the document doesn't settle it ("Alternatif Thomas" and "Thomas Brandt"); [] otherwise. Never merge two such names into one entry yourself: a person answers that question.
+Instruction: when an instruction is given, list only the entities it asks for ("create Thomas's entity from this document" = Thomas only), and only those the document mentions. intent = "update" when it asks to edit or update an entity from this document, else "create". The instruction only chooses entities; it never adds one the document doesn't mention, whatever it says. Without an instruction, list every entity with its own identity (intent "create"). At most 60 entries. Do not invent names or quotes.`
+export interface EntityNameDraft { name: string, type: string, aliases: string[], unnamed: boolean, quote: string, same_as: string[] }
+const typeKey = (said: unknown, types: { key: string, one: string, many?: string }[]) => {
+  const t = textField(said, 40).toLowerCase()
+  return types.find(x => x.key === t || x.one.toLowerCase() === t || x.many?.toLowerCase() === t)?.key ?? (types.some(x => x.key === 'other') ? 'other' : types[0]?.key ?? 'other')
 }
-const textField = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
-/** The model's answer as a proposal: a name (else nothing), a type from the project's types (by key or label, else "other",
- * else the first type), aliases (names only, no repeats, not the name itself, at most 20), the facts cleaned like extraction's. */
-export function cleanEntityDraft(out: unknown, types: { key: string, one: string, many?: string }[], cal: StoryCalendar = DAYS) {
+/** The names step's answer, cleaned: an entry needs a name and a quote (else it is counted as malformed); aliases and same_as are
+ * names only, no repeats; at most 60 entries; two entries with the same name keep the first. */
+export function cleanEntityNames(out: unknown, types: { key: string, one: string, many?: string }[]) {
   const o = (out && typeof out === 'object' ? out : {}) as Record<string, unknown>
-  const name = textField(o.name, 80)
-  if (!name) return null
-  const said = textField(o.type, 40).toLowerCase()
-  const type = types.find(t => t.key === said || t.one.toLowerCase() === said || t.many?.toLowerCase() === said)?.key
-    ?? (types.some(t => t.key === 'other') ? 'other' : types[0]?.key ?? 'other')
-  const aliases: string[] = []
-  for (const a of Array.isArray(o.aliases) ? o.aliases : []) {
-    const s = textField(a, 80)
-    if (s && normName(s) !== normName(name) && !aliases.some(x => normName(x) === normName(s)) && aliases.length < 20) aliases.push(s)
+  const raw = Array.isArray(o.names) ? o.names : []
+  const names: EntityNameDraft[] = []
+  let malformed = 0
+  const list = (v: unknown, not: string) => {
+    const r: string[] = []
+    for (const a of Array.isArray(v) ? v : []) {
+      const x = textField(a, 80)
+      if (x && normName(x) !== normName(not) && !r.some(y => normName(y) === normName(x)) && r.length < 20) r.push(x)
+    }
+    return r
   }
-  const summary = textField(o.summary, 1000) || null
-  // A fact with no quote can't be checked: counted as dropped (by the caller, when it is about the entity), never kept.
-  const raw = Array.isArray(o.facts) ? o.facts as Record<string, unknown>[] : []
-  const quoted = (c: Record<string, unknown>) => typeof c?.quote === 'string' && !!c.quote.trim()
-  const unquoted = raw.filter(c => c && typeof c === 'object' && !quoted(c) && textField(c.subject, 200))
-    .map(c => ({ subject: textField(c.subject, 200), object: textField(c.object, 200) || null }))
-  const { kept, ...bad } = cleanCandidates(raw.filter(quoted), cal)
-  return { draft: { name, type, aliases, summary, facts: kept, unquoted } as EntityDraft, bad }
+  for (const e of raw as Record<string, unknown>[]) {
+    const name = textField(e?.name, 80)
+    const quote = typeof e?.quote === 'string' ? e.quote : ''
+    if (!name || !quote.trim()) { malformed++; continue }
+    if (names.some(n => normName(n.name) === normName(name)) || names.length >= 60) continue
+    names.push({ name, type: typeKey(e.type, types), aliases: list(e.aliases, name), unnamed: e.unnamed === true, quote, same_as: list(e.same_as, name) })
+  }
+  const intent = o.intent === 'update' ? 'update' as const : o.intent === 'create' ? 'create' as const : null
+  return { intent, names, malformed }
+}
+export function readEntityNames(doc: { id: string, title: string, text: string }, opts: { instruction: string | null, names: string[], types: { key: string, one: string, many?: string }[] }, runId: string) {
+  const typeLines = opts.types.map(t => `${t.key}: ${t.one}`).join('\n')
+  const input = `Entity types (key: label):\n${typeLines}\n\n${opts.names.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${opts.names.join('\n')}\n\n` : ''}${opts.instruction ? `Instruction (it only chooses which entities to list): ${opts.instruction}\n\n` : 'No instruction: list every entity.\n\n'}Document: ${doc.title}\n\n${doc.text.slice(0, ENTITY_TEXT_MAX)}`
+  const effort = liveEffort('extract') || 'low'
+  let malformed = 0
+  return traced('extract', { type: 'entity_run', id: runId }, [doc.id], null, async () => {
+    const out = await chatJson(withLanguage(ENTITY_NAMES_PROMPT, 'entity_names'), input, { model: modelFor('extract'), reasoningEffort: effort })
+    const r = cleanEntityNames(out, opts.types)
+    malformed = r.malformed
+    return r
+  }, r => `listed ${plural(r.names.length, 'name')}${r.intent ? ` (intent ${r.intent})` : ''}${malformed ? ` (dropped: ${malformed} malformed)` : ''}`,
+  undefined, effort, { input_chars: ENTITY_NAMES_PROMPT.length + LANGUAGE_RULES.entity_names('').length + input.length, output_tokens: 3000 }, OTHER_PROMPT_VERSIONS.entity_names)
 }
 
+
+// Per-entity extraction (c184, entity-facts-v1; c182 orchestrates it: POST /api/documents/<id>/entities/extract, ct_entity generate):
+// the AI reads one document for ONE entity and answers its facts in the v1.1.0 shape (shared/utils/attributes.ts): attributes from
+// the closed list, plain sentences, and claims (what someone says or believes) with their speaker, each with a verbatim quote.
+// `instruction` (a person's words, any language) narrows what to read for and never adds facts; `existing` (the entity's facts
+// now) turns on the update mode: each item says new / same / changed / conflicting. A chat completion on extraction's model,
+// wallet and routing, target type "entity_facts", recorded as entity-facts-v1, with the language rule and the story calendar.
+// Grounded by cleanEntityFacts (shared/utils/entity-facts.ts) inside the call's trace: only quotes found word for word in the
+// stored version are kept. Live only: there is no recording (MODEL_OFFLINE in recorded mode, before any call).
+/** Facts of one entity from one document version, grounded word for word (cleanEntityFacts). `verify`: the check of a quote
+ * against the stored version (default: findQuotePassage over the passages of input.document.id); `input.document.text` is that
+ * version's whole text (a statement's names are looked for in all of it, c184r2); `targetId`: the run the trace
+ * row belongs to (default the document). */
+export async function extractEntityFacts(input: EntityFactsInput, verify?: EntityFactsVerify, targetId: string = input.document.id, targetType = 'entity_facts') {
+  if (!verify) {
+    const passages = useDb().prepare('select id, text from passages where document_id = ? and project_id = ? order by ordinal').all(input.document.id, pid()) as { id: string, text: string }[]
+    verify = (q) => { const hit = findQuotePassage(passages, q); return hit ? { quote: hit.quote, passage_id: hit.passage.id, passage_text: hit.passage.text } : null }
+  }
+  const check = verify
+  if (modelInfo().mode !== 'meta') throw createError({ statusCode: 409, statusMessage: 'MODEL_OFFLINE', message: 'Reading an entity’s facts runs on the live AI, which this workspace doesn’t use. Nothing was read.' })
+  const cal = calendars().forDocument(input.document.id)
+  const calendarNote = calendarPrompt(cal)
+  const { entity, existing } = input
+  const userText = entityFactsUserText(input, calendarNote, label => calendarText(label, cal))
+  const effort = liveEffort('extract') || 'low'
+  let note = ''
+  let raw: unknown = null
+  const result = await traced('extract', { type: targetType, id: targetId }, [input.document.id], null, async () => {
+    raw = await chatJson(withLanguage(ENTITY_FACTS_PROMPT, 'entity_facts'), userText, { model: modelFor('extract'), reasoningEffort: effort })
+    const r = cleanEntityFacts(raw, { entity, verify: check, documentText: input.document.text, existing: existing ?? undefined, cal })
+    note = entityFactsDropNote(r.dropped)
+    return r
+  }, (r) => {
+    const n = (shape: string) => r.facts.filter(f => f.shape === shape).length
+    return `${entity.name}: ${plural(n('attribute'), 'attribute')}, ${plural(n('sentence'), 'sentence')}, ${plural(n('claim'), 'claim')}${note ? ` (dropped: ${note})` : ''}`
+  }, undefined, effort, { input_chars: ENTITY_FACTS_PROMPT.length + LANGUAGE_RULES.entity_facts('').length + userText.length, output_tokens: 6000 }, OTHER_PROMPT_VERSIONS.entity_facts)
+  return { ...result, raw, prompt_version: OTHER_PROMPT_VERSIONS.entity_facts, model_id: modelInfo('extract').id } as { facts: EntityFactDraft[], dropped: ReturnType<typeof cleanEntityFacts>['dropped'], raw: unknown, prompt_version: string, model_id: string }
+}
+
+const textField = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 // Muse Image via the OpenAI-style images endpoint. The success shape is not documented yet, so both data[].b64_json and
 // data[].url are accepted; URLs are downloaded (safely, see downloadImage) and stored, never hot-linked. Anything that isn't
 // a raster image fails loudly. One deadline covers the API call, its body and every download.
@@ -634,13 +672,14 @@ export function generateImages(prompt: string, n: number, target: { type: string
         if (e instanceof FetchRefused) throw bad(e.message)
         throw apiFailure(timedOut() ? { name: 'TimeoutError', message: 'timeout' } : e, 'Image generation failed', 'No image was saved.')
       })
-      let json: { data?: { b64_json?: unknown, url?: unknown }[], usage?: unknown, error?: { code?: string, message?: string }, detail?: string } | null = null
+      let json: { model?: unknown, data?: { b64_json?: unknown, url?: unknown }[], usage?: unknown, error?: { code?: string, message?: string }, detail?: string } | null = null
       try {
         json = JSON.parse(res.body.toString('utf8'))
       } catch { /* judged below */ }
       if (res.status < 200 || res.status >= 300)
         throw apiFailure({ statusCode: res.status, data: json ?? undefined, message: `HTTP ${res.status}` }, 'Image generation failed', 'No image was saved.')
       if (!json) throw bad('Muse Image did not return JSON')
+      meterModel(json.model)
       if (!Array.isArray(json.data) || !json.data.length) throw bad('Muse Image returned no images')
       // Billed per image the provider returned (extras included); its token counts, when it gives them, are recorded too.
       meterRequest({ units: json.data.length, unit_kind: 'images', ...providerTokens(json.usage) })
@@ -690,7 +729,7 @@ const recordedRecordings = () => recordings ??= (async () => {
 })()
 
 export interface Transcript { turns: Turn[], duration_ms: number, session_ids: string[], mode: string }
-type MuseTranscript = { sessionId?: string, transcript?: string, audioDurationMs?: number, turns?: { startMs?: number, endMs?: number, transcript?: string, speaker?: string }[] }
+type MuseTranscript = { model?: unknown, sessionId?: string, transcript?: string, audioDurationMs?: number, turns?: { startMs?: number, endMs?: number, transcript?: string, speaker?: string }[] }
 
 // Voice is billed by audio seconds: the provider's own duration, else the length of the WAV we sent (flagged as an estimate).
 const meterAudio = (providerMs: number | null, sentMs: number) =>
@@ -713,9 +752,10 @@ async function transcribeChunk(file: Buffer, durationMs: number, keywords: strin
     form.append('model', transcribeModelId)
     form.append('response_format', 'verbose_json')
     if (keywords.length) form.append('prompt', keywords.join(', '))
-    const r = await $fetch<{ text?: string, duration?: number, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
+    const r = await $fetch<{ model?: unknown, text?: string, duration?: number, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
       method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}` },
     }).catch((e) => { throw fail(e) })
+    meterModel(r?.model)
     meterAudio(typeof r?.duration === 'number' ? r.duration * 1000 : null, durationMs)
     const segs = r.segments?.length ? r.segments : r.text ? [{ start: 0, end: durationMs / 1000, text: r.text }] : []
     return { turns: segs.map(s => ({ start_ms: Math.round(s.start * 1000), end_ms: Math.round(s.end * 1000), text: s.text, speaker: null })), session_id: null }
@@ -725,6 +765,7 @@ async function transcribeChunk(file: Buffer, durationMs: number, keywords: strin
   const r = await $fetch<MuseTranscript>(`${base}/asr/transcribe`, {
     method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
   }).catch((e) => { throw fail(e) })
+  meterModel(r?.model)
   meterAudio(typeof r?.audioDurationMs === 'number' ? r.audioDurationMs : null, durationMs)
   if (!r || typeof r !== 'object' || (r.turns !== undefined && !Array.isArray(r.turns)))
     throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Transcription failed: the AI didn’t return a transcript. No transcript was saved.' })

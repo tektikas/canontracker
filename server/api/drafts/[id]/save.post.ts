@@ -5,9 +5,14 @@
 export default defineEventHandler(async (event) => {
   const d = getDraft(getRouterParam(event, 'id')!)
   const db = useDb()
-  const body = await readBody<{ overwrite_base?: string, background?: boolean, role?: unknown } | null>(event).catch(() => null)
-  // role: for a new document (server/utils/document-role.ts); an edit keeps its document's role (an agent asking for another is 409).
-  const role = cleanRole(body?.role)
+  const body = await readBody<{ overwrite_base?: string, background?: boolean, type?: unknown, work_state?: unknown, role?: unknown } | null>(event).catch(() => null)
+  // type (+ work_state for works): for a new document (card c180, server/utils/document-role.ts); none = works for a scene or
+  // recording kind, else world; role (c168, legacy) reference = notes. An edit keeps its document's type. An agent (MCP ct_draft
+  // save, ct_document write) never names one: 409 TYPE_CHANGE_ON_WEB, and its new documents are notes.
+  const agent = !!event.context.mcpAccess
+  if (agent && (body?.type != null || body?.work_state != null || body?.role != null)) throw typeChangeRefusal()
+  const type = cleanType(body?.type)
+  const typeOpts = { type, workState: cleanWorkState(body?.work_state, type), role: type ? undefined : cleanRole(body?.role), agent }
   const title = d.title.trim()
   if (!title) throw createError({ statusCode: 400, statusMessage: 'TITLE_REQUIRED', message: 'Give the document a title.' })
   if (!d.content.trim()) throw createError({ statusCode: 400, statusMessage: 'EMPTY_DOCUMENT', message: 'Write something before saving.' })
@@ -27,7 +32,7 @@ export default defineEventHandler(async (event) => {
     const base = d.base_document_id ? db.prepare('select version from documents where id = ?').get(d.base_document_id) as { version: number } | undefined : undefined
     throw createError({ statusCode: 409, statusMessage: 'DRAFT_STALE', message: base ? `v${latest.version} was saved after you started editing v${base.version}.` : `v${latest.version} may have been saved after you started editing.`, data: { base_version: base?.version ?? null, latest_version: latest.version, latest_id: latest.id, base_id: base ? d.base_document_id : null } })
   }
-  const result = await importDocument(filename, d.content, { title, kind: d.kind }, undefined, undefined, undefined, undefined, body?.background === true, undefined, { role, strictRole: !!event.context.mcpAccess })
+  const result = await importDocument(filename, d.content, { title, kind: d.kind }, undefined, undefined, undefined, undefined, body?.background === true, undefined, typeOpts)
   if (result.status === 'duplicate') {
     // Saving unchanged text is not an error: the story already has it.
     if (latest && result.document_id === latest.id) {
