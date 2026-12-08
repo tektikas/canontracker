@@ -524,9 +524,10 @@ export function candidateIdentity(projectId: string) {
 // transcript, like judgePendingCandidates re-points one for a new version), so the take's script comparison still sees what the line
 // says and can flag it against canon; no second candidate is made. Canon and decided candidates are never touched.
 // `onCritic`: called when the critic starts reading the new candidates (a background run shows that step).
+// `queuedAt`: a background job's queue time; a switch to a canon source made with auto_extract off since then stores nothing (c203).
 // `onStored`: called inside the transaction that stores the candidates, with the ids still pending and what was skipped, so a caller
 // can record them atomically with the candidates (a review re-run's per-document counts survive a restart during the critic).
-export async function extractInto(doc: { id: string, filename: string, title: string, content: string }, passages: { id: string, text: string }[], storeAfter?: Promise<unknown>, onCritic?: () => void, onStored?: (r: { created_ids: string[], skipped_by_status: Record<string, number> }) => void) {
+export async function extractInto(doc: { id: string, filename: string, title: string, content: string }, passages: { id: string, text: string }[], storeAfter?: Promise<unknown>, onCritic?: () => void, onStored?: (r: { created_ids: string[], skipped_by_status: Record<string, number> }) => void, queuedAt?: string) {
   const db = useDb()
   const projectId = pid()
   // A reference source is never read by AI review (server/utils/document-role.ts): refused before the model call, and again
@@ -547,6 +548,8 @@ export async function extractInto(doc: { id: string, filename: string, title: st
   const skipped: Record<string, number> = {}
   tx(() => {
     if (roleOfDocument(doc.id) === 'reference') throw referenceRefusal(doc.title, doc.id)
+    // A background job (`queuedAt`) that a switch with auto_extract off overtook stores nothing (c203; extractions.ts).
+    if (queuedAt && offSwitchSince(doc.id, queuedAt)) throw notReadRefusal()
     // The identity set is read here, under the transaction's write lock: what was decided, added or deleted while the AI read
     // (another request, an operator's purge) is what the new candidates are compared with.
     const identity = candidateIdentity(projectId)

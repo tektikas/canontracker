@@ -18,6 +18,8 @@ import { WALLET_CODES } from './wallet.ts'
 // - A refusal before any AI work (the wallet: out of credit, trial waiting for the e-mail, guest cap, "AI is busy", an unpriced
 //   model) doesn't use the suggestion up: "waiting", and it is asked once after the next extraction in the project that the AI
 //   did run (retryCalendarSuggestion, from extractInto). A wallet refusal is in no table (the wallet records nothing it refused).
+// - Never from a document whose latest switch to a canon source was made with auto_extract off (c203, offSwitchAt): it stays
+//   waiting, with no call.
 // - Stored as projects.calendar_suggestion (JSON) + calendar_suggested_at, audited project.calendar_suggested (actor system).
 
 // Refusals that leave the suggestion waiting for the next extraction the AI runs (wallet.ts WALLET_CODES).
@@ -52,6 +54,9 @@ export async function suggestCalendar(projectId: string) {
     if (!doc) { settle('failed'); return }
     // Its document was set to reference since the claim: AI review doesn't read it, so no suggestion comes from it.
     if (roleOfDocument(doc.id) === 'reference') { settle('none'); return }
+    // Its document's latest switch to a canon source was made with auto_extract off (c203): that switch meant no read, so the AI
+    // doesn't read it for a suggestion either. It stays waiting (a retry after a later extraction asks this again).
+    if (offSwitchAt(doc.id)) { settle('waiting'); return }
     const passages = db.prepare('select id, text from passages where document_id = ? and project_id = ? order by ordinal').all(doc.id, projectId) as { id: string, text: string }[]
     const r = await suggestCalendarFromText({ id: doc.id, title: doc.title, text: doc.content }, (quote) => {
       // Word for word, and on word edges: a quote cut inside a word or a number ("2 March 2031" of "12 March 2031") is none.
@@ -63,6 +68,8 @@ export async function suggestCalendar(projectId: string) {
     }, p.language)
     tx(() => {
       // No suggestion, or its document was set to reference while the AI was reading (checked in this transaction): none.
+      // Such a switch landed while the AI was reading: nothing stored, still waiting.
+      if (offSwitchAt(doc.id)) { settle('waiting'); return }
       if (!r.suggestion || roleOfDocument(doc.id) === 'reference') { settle('none'); return }
       // A person who set the calendar while the AI was reading wins: the guarded update stores nothing then.
       const stored = db.prepare(`update projects set calendar_suggest = 'suggested', calendar_suggestion = ?, calendar_suggested_at = ? where id = ? and calendar_suggest = 'asking'`)

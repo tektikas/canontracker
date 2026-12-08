@@ -196,7 +196,8 @@ async function drive(runId: string, projectId: string) {
     setDoc(key, { status: 'reading', document_id: doc.id, version: doc.version, error: null })
     const r = await extractForRerun({ id: doc.id, filename: doc.filename, title: doc.title, content: doc.content, name: doc.name, version: doc.version, folder: folderPath(doc.folder_id) }, runId, stored(key))
     if (!alive()) return
-    if (r.ok || r.code === 'DOCUMENT_IS_REFERENCE') {
+    // A reference source, or a switch to a canon source with auto_extract off since it was queued (c203): nothing to read.
+    if (r.ok || r.code === 'DOCUMENT_IS_REFERENCE' || r.code === NOT_READ) {
       finish(key)
     } else if (r.code === 'OUT_OF_CREDIT' && r.action === 'wait' && (busyTries.set(key, (busyTries.get(key) ?? 0) + 1).get(key)! <= BUSY_RETRIES)) {
       // "AI is busy": there is a balance, but calls in flight (this run's other documents, or another job) have reserved it.

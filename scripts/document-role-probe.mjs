@@ -17,7 +17,8 @@
 // 409 ALREADY_IN_REVIEW; an MCP split import naming a role is refused TYPE_CHANGE_ON_WEB, one without stores every part as Notes.
 // Meta mode also: a switch back during the critic step reads the document again after it; Research's search_reference tool
 // returns the reference passage and its quote is verified (meta-fake's function call); a calendar suggestion whose reply lands
-// after its document became reference stores nothing.
+// after its document became reference stores nothing. c203: a switch to Works/World made with auto_extract off is never read by
+// a re-read armed before it, a job queued before it (waiting for a slot, or being read) or a waiting calendar suggestion.
 // The candidate with two citations gets its second (verified, word for word in another document) written straight into the
 // database, as a recording's transcript adds one (extractInto), because recorded mode can't produce a second citation itself.
 import assert from 'node:assert/strict'
@@ -74,11 +75,11 @@ async function mcp(a, name) {
     return { isError: !!r.isError, data: JSON.parse(r.content[0].text) }
   }
 }
-// Waits until no extraction of these document ids is queued, reading or with the critic.
+// Waits until no extraction of these document ids is queued, reading or with the critic (done, failed, or not_run: c203).
 async function settled(a, ids, ms = 60_000) {
   for (const t = Date.now(); Date.now() - t < ms; await sleep(250)) {
     const rows = ok(await a('/api/extractions'), 'extractions').filter(r => ids.includes(r.document_id))
-    if (rows.length >= ids.length && rows.every(r => ['done', 'failed'].includes(r.status))) return rows
+    if (rows.length >= ids.length && rows.every(r => ['done', 'failed', 'not_run'].includes(r.status))) return rows
   }
   throw new Error(`extraction of ${ids.join(', ')} did not finish`)
 }
@@ -459,8 +460,111 @@ async function metaPhase() {
   check('the suggestion that lands after the switch is not stored', [cal.calendar_suggest, cal.calendar_suggestion], ['none', null])
   const calReq = await (await fetch(`${fake}/_requests`)).json()
   check('the calendar was asked (extraction, then the suggestion), queue drained', [calReq.requests.length, calReq.queued], [2, []])
+  await offSwitchCases(studio, a, db, queue, reply, noOpinions, candidate)
   db.close()
   await fetch(`${fake}/_queue`, { method: 'DELETE' })
+}
+
+// c203 (attempt 2): a switch to Works/World made while the project's auto_extract is off never makes the AI read the document.
+// Three automatic paths read it anyway before the fix, each a case here (each failed on 8047df5):
+//   1. a re-read armed by an earlier switch (made with auto_extract on) during the critic step, firing after the off switch;
+//   2. a job queued before the off switch: one waiting for an extraction slot (2a), one the AI is reading (2b, the storing check);
+//   3. a calendar suggestion left waiting, asked again after another extraction finished.
+async function offSwitchCases(studio, a, db, queue, reply, noOpinions, candidate) {
+  const requests = async () => (await fetch(`${fake}/_requests`)).json()
+  const fresh = async () => { await fetch(`${fake}/_queue`, { method: 'DELETE' }); await requests() }
+  // A project that extracts uploads; story days set first (a person's choice) so no calendar suggestion call is counted.
+  const project = async (name, days = true) => {
+    const pr = ok(await a('/api/projects', { method: 'POST', body: { auto_extract: true, name, studio_id: studio.id, medium: 'game' } }), name)
+    if (days) ok(await a(`/api/projects/${pr.id}/calendar`, { method: 'PUT', body: { calendar: { kind: 'days' } } }), `${name}: story days`)
+    return pr
+  }
+  const autoExtract = async (pr, on) => check(`auto_extract ${on ? 'on' : 'off'}`, ok(await a(`/api/projects/${pr.id}`, { method: 'PATCH', body: { auto_extract: on } }), 'auto_extract').auto_extract, on)
+  const switchTo = async (id, type) => ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [id], type } }), `to ${type}`).changed[0]
+  const upload = async (name, text, fields = { background: '1' }) => ok(await a('/api/documents', { method: 'POST', form: form([[name, text]], fields) }), name).results[0]
+  const rowOf = async id => ok(await a('/api/extractions'), 'extractions').find(r => r.document_id === id)
+  const waitFor = async (id, status, ms = 10_000) => {
+    let st
+    for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) if ((st = (await rowOf(id))?.status) === status) break
+    return st
+  }
+  const factsFrom = id => db.prepare('select count(*) n from evidence e join facts f on f.id = e.fact_id where e.document_id = ? and f.status = \'pending\'').get(id).n
+
+  // 1. The re-read armed during the critic step (extractAfterCurrent) queues nothing once a later switch was made with auto_extract off.
+  await fresh()
+  const p1 = await project('Off: re-read armed (role probe)')
+  const candD = { ...candidate, subject: 'Tam', predicate: 'lights', object: 'lamp', statement: 'Tam lights the lamp.', quote: 'Tam lights the lamp' }
+  await queue([reply({ document_kind: 'story', candidates: [candD] }), noOpinions({ delay_ms: 5000 })])
+  const d1 = await upload('armed.md', '# Lamp\n\nAt dusk Tam lights the lamp.\n')
+  check('off 1: the job is in its critic step', await waitFor(d1.document_id, 'critic'), 'critic')
+  check('off 1: to Notes closes what it stored', (await switchTo(d1.document_id, 'notes')).closed, 1)
+  const armed = await switchTo(d1.document_id, 'world')
+  check('off 1: back to World with auto_extract on arms the re-read', [armed.outcome, armed.read], ['queued_after_current', true])
+  await autoExtract(p1, false)
+  await switchTo(d1.document_id, 'notes')
+  const off1 = await switchTo(d1.document_id, 'world')
+  check('off 1: Notes, then World with auto_extract off: not read', [off1.outcome, off1.read], ['switched', false])
+  await settled(a, [d1.document_id], 15_000)
+  await sleep(1500)
+  const r1 = await requests()
+  check('off 1: when the critic ends, the armed re-read queues nothing (only the extraction and its critic called the AI)', [r1.requests.length, r1.queued], [2, []])
+  check('off 1: its row is the finished job, nothing queued after it', (await rowOf(d1.document_id)).status, 'done')
+  check('off 1: no pending candidate from it', factsFrom(d1.document_id), 0)
+
+  // 2a. A job waiting for an extraction slot when the off switch lands is not run: no model call, row not_run with no error.
+  await fresh()
+  const p2 = await project('Off: queued job (role probe)')
+  await queue([1, 2, 3].map(() => reply({ document_kind: 'story', candidates: [] }, { delay_ms: 4000 })))
+  const blockers = []
+  for (const i of [1, 2, 3]) blockers.push((await upload(`blocker-${i}.md`, `# Blocker ${i}\n\nAt noon blocker ${i} waits.\n`)).document_id)
+  await sleep(500)
+  const d2 = await upload('waiting.md', '# Door\n\nAt night Ivo bars the door.\n')
+  check('off 2a: the job waits for a slot', (await rowOf(d2.document_id)).status, 'queued')
+  await autoExtract(p2, false)
+  await switchTo(d2.document_id, 'notes')
+  check('off 2a: Notes, then World with auto_extract off: not read', (await switchTo(d2.document_id, 'world')).read, false)
+  await settled(a, [...blockers, d2.document_id], 20_000)
+  const row2 = await rowOf(d2.document_id)
+  check('off 2a: the queued job is not run, not failed', [row2.status, row2.error], ['not_run', null])
+  const r2 = await requests()
+  check('off 2a: no model call for it (the three blockers only)', [r2.requests.length, r2.queued], [3, []])
+  check('off 2a: no candidate from it, no job.failed', [factsFrom(d2.document_id), db.prepare('select count(*) n from audit_events where event_type = \'job.failed\' and target_id = ?').get(d2.document_id).n], [0, 0])
+
+  // 2b. A job the AI is reading when the off switch lands stores nothing (the storing transaction's check).
+  await fresh()
+  await autoExtract(p2, true)
+  const candF = { ...candidate, subject: 'Ivo', predicate: 'mends', object: 'lock', statement: 'Ivo mends the lock.', quote: 'Ivo mends the lock' }
+  await queue([reply({ document_kind: 'story', candidates: [candF] }, { delay_ms: 3000 })])
+  const d3 = await upload('reading.md', '# Lock\n\nAt dawn Ivo mends the lock.\n')
+  check('off 2b: the AI is reading it', await waitFor(d3.document_id, 'reading'), 'reading')
+  await autoExtract(p2, false)
+  await switchTo(d3.document_id, 'notes')
+  check('off 2b: Notes, then World with auto_extract off while the AI reads: not read', (await switchTo(d3.document_id, 'world')).read, false)
+  await settled(a, [d3.document_id], 15_000)
+  const row3 = await rowOf(d3.document_id)
+  check('off 2b: the overtaken job stores nothing and reads as not run', [row3.status, row3.error, factsFrom(d3.document_id)], ['not_run', null, 0])
+  const r3 = await requests()
+  check('off 2b: the one model call was the read it overtook (no critic)', [r3.requests.length, r3.queued], [1, []])
+
+  // 3. A calendar suggestion left waiting is not asked from a document whose latest switch was made with auto_extract off.
+  await fresh()
+  const p3 = await project('Off: calendar (role probe)', false)
+  await autoExtract(p3, false)
+  const g = await upload('dated-notes.md', '# Dated\n\nOn 12 March 2031 the harbour froze.\n', { background: '1', type: 'notes' })
+  check('off 3: Notes, then World with auto_extract off: not read', (await switchTo(g.document_id, 'world')).read, false)
+  // The state a wallet refusal leaves a claimed suggestion in ('waiting', its document named), which a probe can't cause here
+  // (the wallet is off on this server): written as the app writes it.
+  const rw = new DatabaseSync(dbPath, { timeout: 5000 })
+  rw.prepare('update projects set calendar_suggest = \'waiting\', calendar_suggest_doc = ? where id = ?').run(g.document_id, p3.id)
+  rw.close()
+  await autoExtract(p3, true)
+  await queue([reply({ document_kind: 'story', candidates: [] })])
+  const h = await upload('other.md', '# Other\n\nAt dusk the gulls leave.\n')
+  await settled(a, [h.document_id], 15_000)
+  await sleep(1500)
+  const r4 = await requests()
+  check('off 3: the other document\'s extraction is the only model call (no calendar call)', [r4.requests.length, r4.queued], [1, []])
+  check('off 3: the suggestion stays waiting', db.prepare('select calendar_suggest from projects where id = ?').get(p3.id).calendar_suggest, 'waiting')
 }
 
 // Restart, part A (live mode): three blockers fill the extraction slots (their replies held two minutes), then the target is

@@ -4,7 +4,7 @@
 // Library reloads its rows, Review its queue) and then the stats (the Review count) refresh.
 // The state is module-level and filled only in the browser (on mount), so the server always renders it empty.
 export interface Extraction {
-  document_id: string, filename: string, title: string, version: number, status: 'queued' | 'reading' | 'critic' | 'done' | 'failed'
+  document_id: string, filename: string, title: string, version: number, status: 'queued' | 'reading' | 'critic' | 'done' | 'failed' | 'not_run'
   queued_at: string, started_at: string | null, ended_at: string | null, created: number | null, unverified: number | null, skipped: number | null
   error: string | null, error_code?: string | null, error_action?: 'verify' | null, elapsed_ms: number | null
 }
@@ -66,6 +66,8 @@ function label(e: Extraction) {
     return `The AI is reading · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   }
   if (e.status === 'done') return e.created ? `Done · ${counted(e.created, 'fact')} to review` : 'Done · nothing new to review'
+  // A job a later type change overtook (c203: set to Works/World while AI doesn't read it automatically): nothing was read.
+  if (e.status === 'not_run') return 'Not read'
   return 'Didn’t finish'
 }
 

@@ -174,6 +174,7 @@ export default [
           'Works ↔ World, or a new state: the AI’s reading doesn’t change. Waiting candidates stay in Review and canon doesn’t change.',
           'To **Research** or **Notes**: the AI stops reading them, and candidates from those documents still waiting in Review are closed, with a reason that names you and the date. They stay in history, and **Reopen** in [Review](/help/review) brings one back. A candidate another source also backs stays, and canon citing the document stays canon.',
           'Back to **Works** or **World**: the AI reads the latest version again in the background, as a re-extract does, and its row shows the progress. This uses AI on your plan. Candidates the change closed come back; facts already in canon and candidates someone rejected are not proposed again.',
+          'In a project where the AI doesn’t read new documents by itself, nothing is read when you move documents back: the dialog says “AI won’t read it now”, and you use **Create entity** or **Re-extract** when you’re ready.',
           'To list one type, or only the Works in one state, click it under **Types and folders**, or use **All types** in the toolbar. On a phone, press **Filter** first: the search stays on top, and the other filters open under it.',
           'You can still add a fact from words you select in a Research or Notes document. Only the AI’s automatic review skips it.',
         ],

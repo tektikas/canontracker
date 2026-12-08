@@ -25,6 +25,13 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.2',
+    date: '2026-12-08',
+    items: [
+      { title: 'You decide when AI reads', text: 'Where AI doesn’t read new documents by itself, changing a type to Works or World doesn’t start a read either.' },
+    ],
+  },
+  {
     version: '1.1.1',
     date: '2026-12-08',
     items: [

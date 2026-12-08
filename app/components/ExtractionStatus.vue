@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // A document version's background extraction (app/composables/extractions.ts): "Waiting", "The AI is reading · 0:35",
 // "AI critic checking", "Done · 12 facts to review" or "Didn’t finish" with the reason and Try again (editors).
-// Nothing when the version had no background run; a finished run is shown for an hour, a failed one until it is retried.
+// Nothing when the version had no background run; a finished run (or one a type change left "Not read") is shown for an hour, a
+// failed one until it is retried.
 const props = defineProps<{ id: string }>()
 const { byId, label, retry } = useExtractions()
 const editor = computed(() => canEdit(useMe().value))
 const e = computed(() => {
   const x = byId.value.get(props.id)
-  return x?.status === 'done' && x.ended_at && Date.now() - Date.parse(x.ended_at) > 3_600_000 ? undefined : x
+  return (x?.status === 'done' || x?.status === 'not_run') && x.ended_at && Date.now() - Date.parse(x.ended_at) > 3_600_000 ? undefined : x
 })
 const busy = ref(false)
 const error = ref('')

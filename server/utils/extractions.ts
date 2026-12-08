@@ -1,7 +1,8 @@
 import { WALLET_CODES, walletState } from './wallet.ts'
 // Background extraction: the web uploader (and "Try again") stores the document version at once and answers; the model's
 // extraction and the AI critic then run here, in this server process, while the page polls GET /api/extractions.
-// One row per document version in `extractions`: queued → reading → critic → done | failed.
+// One row per document version in `extractions`: queued → reading → critic → done | failed, or not_run (c203: a switch to a
+// canon source made with the project's auto_extract off after the job was queued; nothing read or stored, no error).
 //
 // Access context: pid(), access() and audit() read the request's event through Nitro's asyncContext (AsyncLocalStorage).
 // queueExtraction starts the job (`void run()`) inside the request handler, so the job's whole async chain keeps that
@@ -15,7 +16,7 @@ const slot = () => (running < MAX_RUNNING ? (running++, Promise.resolve()) : new
 const release = () => { const next = waiting.shift(); if (next) next(); else running-- } // a freed slot passes straight on
 
 export const EXTRACTION_ACTIVE = ['queued', 'reading', 'critic'] as const
-export type ExtractionStatus = typeof EXTRACTION_ACTIVE[number] | 'done' | 'failed'
+export type ExtractionStatus = typeof EXTRACTION_ACTIVE[number] | 'done' | 'failed' | 'not_run'
 export const NO_MODEL_OUTPUT = 'Nothing was proposed: AI extraction isn’t available in this workspace. Select words in the text to add a fact.'
 export const INTERRUPTED = 'Interrupted by a restart. Try again.'
 
@@ -58,7 +59,12 @@ export function extractAfterCurrent(doc: QueuedDoc, reextract = true) {
   followUps.add(doc.id)
   const next = () => {
     followUps.delete(doc.id)
-    try { queueExtraction(doc, reextract) } catch (e) { console.error('Could not queue the extraction after the running one', doc.id, e) }
+    try {
+      // A switch since it was armed decides (c203): no longer a canon source, or its latest switch to one was made with the
+      // project's auto_extract off (that switch meant no read). Then nothing is queued.
+      if (roleOfDocument(doc.id) === 'reference' || offSwitchAt(doc.id)) return
+      queueExtraction(doc, reextract)
+    } catch (e) { console.error('Could not queue the extraction after the running one', doc.id, e) }
   }
   void current.then(next, next)
   return true
@@ -85,12 +91,16 @@ async function run(doc: QueuedDoc, projectId: string, reextract: boolean, rerunI
   await slot()
   try {
     if (access().project.id !== projectId) throw new Error('Lost the project this extraction was queued for.')
+    // A switch to a canon source made with auto_extract off since this job was queued (c203) means no read: not run, no model
+    // call. Checked again in the transaction that stores candidates (extractInto), for a switch landing while the AI reads.
+    const queuedAt = (useDb().prepare('select queued_at from extractions where document_id = ? and project_id = ?').get(doc.id, projectId) as { queued_at: string } | undefined)?.queued_at
+    if (queuedAt && offSwitchSince(doc.id, queuedAt)) throw notReadRefusal()
     set(doc.id, { status: 'reading', started_at: now() })
     const model = modelInfo()
     // Recorded mode replays output recorded for the sample files' own text only: say so instead of reporting "0 candidates".
     if (model.mode === 'mock' && !(await hasRecordedExtraction(doc.content))) throw new Error(NO_MODEL_OUTPUT)
     const passages = useDb().prepare('select id, text from passages where document_id = ? order by ordinal').all(doc.id) as { id: string, text: string }[]
-    const r = await extractInto(doc, passages, undefined, () => set(doc.id, { status: 'critic' }), onStored)
+    const r = await extractInto(doc, passages, undefined, () => set(doc.id, { status: 'critic' }), onStored, queuedAt)
     set(doc.id, { status: 'done', ended_at: now(), created: r.created, unverified: r.unverified, skipped: r.skipped })
     if (reextract) audit('document.reextracted', 'document', doc.id, {
       filename: doc.name, folder: doc.folder, title: doc.title, version: doc.version, model_id: model.id,
@@ -100,6 +110,11 @@ async function run(doc: QueuedDoc, projectId: string, reextract: boolean, rerunI
   } catch (e) {
     const error = plainOf(e) // stored in the row and the audit trail everyone in the project reads: the member wording
     const code = (e as { statusMessage?: string }).statusMessage ?? null
+    if (code === NOT_READ) {
+      // Not a failure: the person's switch said no read. The row reads as not run, with no error and no job.failed.
+      try { set(doc.id, { status: 'not_run', ended_at: now(), error: null, error_code: null }) } catch (inner) { console.error('Background extraction could not record that it did not run', doc.id, inner) }
+      return { ok: false, error: plainOf(e), code, action: null }
+    }
     try {
       set(doc.id, { status: 'failed', ended_at: now(), error, error_code: (WALLET_CODES as readonly string[]).includes(code ?? '') ? code! : null })
       audit('job.failed', 'document', doc.id, { step: reextract ? 're-extraction' : 'extraction', error, background: true, ...(rerunId && { rerun_id: rerunId }) })

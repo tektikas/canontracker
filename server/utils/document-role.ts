@@ -16,6 +16,9 @@
 //   decided_by = the person, audited candidate.role_closed; reopenable (POST /api/facts/<id>/reopen). Canon citing it stays canon.
 // - to canon: the latest version is extracted again in the background (the extraction slots, like a re-extract): a candidate
 //   equal to canon is merged, one a role switch closed is made fresh, a person's rejection stands (extractInto).
+//   Only while the project's auto_extract is on (c203): with it off the switch reads nothing (outcome `switched`, `read: false`),
+//   its document.role_set says `reextract: 'off'`, and such a switch is never half-done, whatever the setting is later. The
+//   person reads it when they choose (Re-extract, Create entity).
 import type { DocumentRole } from '../../shared/utils/document-role'
 import { DOCUMENT_TYPES, WORK_STATES, defaultDocumentType, isDocumentType, isWorkState, roleOfType, workStateFor, TYPE_LABELS, type LibraryType, type WorkState } from '../../shared/utils/document-type'
 import { EXTRACTION_ACTIVE, extractAfterCurrent, extractionInFlight, markExtractionQueued, startQueuedExtraction } from './extractions'
@@ -41,6 +44,25 @@ export function roleOfDocument(documentId: string): DocumentRole {
   const r = useDb().prepare('select role from documents where id = ? and project_id = ?').get(documentId, pid()) as { role: string | null } | undefined
   return r?.role === 'reference' ? 'reference' : 'canon'
 }
+
+/** The latest switch of this version's document, when it was to a canon source made with the project's auto_extract off (c203:
+ * `reextract: 'off'` in its document.role_set): that switch's time; else null. Such a switch never makes the AI read the document,
+ * so every automatic read of it asks this first: a re-read armed before it (extractAfterCurrent), a job queued before it (run(),
+ * extractInto's storing transaction), a waiting calendar suggestion (calendar-suggest.ts). Read from what the switch recorded,
+ * never from the setting now. */
+export function offSwitchAt(documentId: string): string | null {
+  const last = useDb().prepare(`select a.created_at, a.detail from audit_events a join documents v on v.id = a.target_id
+    where a.project_id = ? and a.event_type = 'document.role_set' and v.project_id = a.project_id
+      and v.filename = (select filename from documents where id = ? and project_id = ?) order by a.rowid desc limit 1`).get(pid(), documentId, pid()) as { created_at: string, detail: string } | undefined
+  if (!last) return null
+  const detail = JSON.parse(last.detail) as { to?: string, reextract?: unknown }
+  return detail.to === 'canon' && detail.reextract === 'off' ? last.created_at : null
+}
+/** A job queued before such a switch is not run (extractions.ts): no model call, or nothing stored; its row reads `not_run`. */
+export const NOT_READ = 'NOT_READ'
+export const notReadRefusal = () => createError({ statusCode: 409, statusMessage: NOT_READ, message: 'Not read: the document’s type changed and AI doesn’t read it now.', data: { code: NOT_READ } })
+/** Whether a switch with auto_extract off came at or after a job of this version was queued. */
+export const offSwitchSince = (documentId: string, queuedAt: string) => { const at = offSwitchAt(documentId); return !!at && at >= queuedAt }
 
 /** AI review doesn't read a reference source (Research or Notes). */
 export function referenceRefusal(title: string, documentId?: string) {
@@ -74,12 +96,16 @@ const roleOf = (d: DocumentRow): DocumentRole => roleOfType(typeOfRow(d).type)
 // - no extraction of it was queued since the switch (a switch made before role change and queueing shared one transaction), or
 // - the job that was reading when the switch landed didn't finish after it, or
 // - the extraction queued by the switch failed (interrupted by a restart, never started, refused) with nothing of it pending.
+// A switch made while the project's auto_extract was off (`reextract: 'off'` in its document.role_set, c203) meant no read, so it
+// is never half-done: decided from what the switch recorded, never from the setting as it is now.
 function unfinishedSwitch(d: DocumentRow) {
   if (roleOf(d) !== 'canon' || extractionInFlight(d.id)) return false
   const db = useDb()
   const last = db.prepare(`select a.target_id, a.created_at, a.detail from audit_events a join documents v on v.id = a.target_id
     where a.project_id = ? and a.event_type = 'document.role_set' and v.project_id = a.project_id and v.filename = ? order by a.rowid desc limit 1`).get(pid(), d.filename) as { target_id: string, created_at: string, detail: string } | undefined
-  if (!last || JSON.parse(last.detail).to !== 'canon' || last.target_id !== d.id) return false
+  if (!last || last.target_id !== d.id) return false
+  const detail = JSON.parse(last.detail) as { to?: string, reextract?: unknown }
+  if (detail.to !== 'canon' || detail.reextract === 'off') return false
   const x = db.prepare('select status, queued_at, ended_at from extractions where document_id = ? and project_id = ?').get(d.id, pid()) as { status: string, queued_at: string, ended_at: string | null } | undefined
   if (!x) return true
   if (x.queued_at < last.created_at) return !(x.status === 'done' && (x.ended_at ?? '') >= last.created_at)
@@ -147,9 +173,11 @@ export function typePreview(docs: DocumentRow[], target: Target) {
   const changing = plan.filter(p => !same(p.cur, p.to))
   const toRef = changing.filter(p => roleOfType(p.cur.type) === 'canon' && roleOfType(p.to.type) === 'reference').map(p => p.d.filename)
   const toCanon = changing.filter(p => roleOfType(p.cur.type) === 'reference' && roleOfType(p.to.type) === 'canon')
+  // The project's auto_extract (c203): off = a switch to a canon source reads nothing, and nothing half-done is picked up.
+  const reads = autoExtractOn(pid())
   // Half-done (c168): a canon source whose switch back never got read is read now, whatever else changes on it.
-  const resuming = plan.filter(p => roleOfType(p.to.type) === 'canon' && roleOfType(p.cur.type) === 'canon' && unfinishedSwitch(p.d)).length
-  const resumingSame = plan.filter(p => same(p.cur, p.to) && roleOfType(p.to.type) === 'canon' && unfinishedSwitch(p.d)).length
+  const resuming = reads ? plan.filter(p => roleOfType(p.to.type) === 'canon' && roleOfType(p.cur.type) === 'canon' && unfinishedSwitch(p.d)).length : 0
+  const resumingSame = reads ? plan.filter(p => same(p.cur, p.to) && roleOfType(p.to.type) === 'canon' && unfinishedSwitch(p.d)).length : 0
   const closing = toRef.length ? closable(toRef).length : 0
   const types = Object.fromEntries(DOCUMENT_TYPES.map(t => [t, changing.filter(p => p.to.type === t).length])) as Record<LibraryType, number>
   return {
@@ -158,8 +186,8 @@ export function typePreview(docs: DocumentRow[], target: Target) {
     types, role_changing: toRef.length + toCanon.length,
     // to reference (research / notes): pending candidates closed / staying (a verified citation in another canon source), canon citing them (stays canon)
     closing, keeping: toRef.length ? citing(toRef, 'pending') - closing : 0, canon_citing: toRef.length ? citing(toRef, 'canon') : 0,
-    // to canon (works / world): documents the AI reads again
-    reading: toCanon.length + resuming,
+    // to canon (works / world): documents the AI reads again; with auto_extract off, documents that become canon sources unread
+    reading: reads ? toCanon.length + resuming : 0, not_read: reads ? 0 : toCanon.length,
   }
 }
 
@@ -169,6 +197,7 @@ interface TypeResult {
   from: DocumentRole, to: DocumentRole // the role before and after (c168's shape; the same when only the type or state changed)
   type_from: LibraryType, type_to: LibraryType, state_from: WorkState | null, state_to: WorkState | null
   outcome: Outcome, closed: number, extraction?: { status: string, queued_at: string }, reason?: string
+  read?: boolean // the AI reads (or is reading) the latest version because of this switch; false with auto_extract off (c203)
 }
 
 /** The switch. Per document key one transaction holds the type, state and role change, the candidates a move to reference closes,
@@ -185,7 +214,7 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
   for (const d of docs) {
     const cur = typeOfRow(d)
     const want = target(d)
-    if (same(cur, want) && !(roleOfType(want.type) === 'canon' && unfinishedSwitch(d))) continue
+    if (same(cur, want) && !(roleOfType(want.type) === 'canon' && autoExtractOn(pid()) && unfinishedSwitch(d))) continue
     try {
       const r = tx(() => {
         // Read again inside the transaction: the latest version, its type and role as they are now.
@@ -196,7 +225,9 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         const role = roleOfType(to.type)
         const typeChanges = !same(now0, to)
         const roleChanges = roleFrom !== role
-        const resume = !roleChanges && role === 'canon' && unfinishedSwitch(latest)
+        // The project's auto_extract as it is at this switch (c203): off = nothing is read, and the switch says so in its audit.
+        const reads = autoExtractOn(pid())
+        const resume = reads && !roleChanges && role === 'canon' && unfinishedSwitch(latest)
         if (!typeChanges && !resume) return null
         let closed = 0
         let kept = 0
@@ -219,15 +250,16 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
           const where = { switch_id: switchId, filename: latest.name, title: latest.title, folder: folderPath(latest.folder_id), version: latest.version }
           audit('document.type_set', 'document', latest.id, {
             ...where, type_from: now0.type, type_to: to.type, state_from: now0.work_state, state_to: to.work_state, role_from: roleFrom, role_to: role, ...(opts.via && { via: opts.via }),
+            ...(roleChanges && role === 'canon' && !reads && { reextract: 'off' }),
           })
           if (roleChanges) {
             audit('document.role_set', 'document', latest.id, {
               ...where, from: roleFrom, to: role,
-              ...(role === 'reference' ? { closed, kept_pending: kept, canon_citing: citing([d.filename], 'canon') } : { reextract: true }),
+              ...(role === 'reference' ? { closed, kept_pending: kept, canon_citing: citing([d.filename], 'canon') } : { reextract: reads ? true : 'off' }),
             })
           }
         }
-        if (role === 'canon' && (roleChanges || resume)) {
+        if (reads && role === 'canon' && (roleChanges || resume)) {
           // Back to a canon source: the latest version is read again. A job of it still running here either hasn't stored yet
           // (queued, reading: it stores now that the document is a canon source again) or stored before the switch to reference
           // closed its candidates (critic: read again once it ends). Otherwise the queued row is written in this transaction.
@@ -246,7 +278,7 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
       closedTotal += r.closed
       out.push({
         id: r.latest.id, title: r.latest.title, from: r.roleFrom, to: r.role, type_from: r.now0.type, type_to: r.to.type, state_from: r.now0.work_state, state_to: r.to.work_state,
-        closed: r.closed, extraction: r.extraction,
+        closed: r.closed, extraction: r.extraction, read: !!r.plan,
         outcome: !r.plan ? 'switched' : r.resume ? 'resumed' : r.plan === 'after' ? 'queued_after_current' : r.plan === 'running' ? 'already_running' : 'queued',
       })
     } catch (e) {

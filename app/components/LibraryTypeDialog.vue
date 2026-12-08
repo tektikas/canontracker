@@ -2,7 +2,7 @@
 // Change type (card c190): the one place a person changes a document's library type and, for Works, its state
 // (POST /api/library/type, human-only, editor+). Opened from the Library (row menu, bulk bar) and the document page header:
 // `open(docs, preset?)`. The picker starts on what the documents already are (or `preset`), and every pick asks the route for a
-// PREVIEW (`preview: true`: changing, unchanged, resuming, closing, keeping, canon_citing, reading) which the dialog words as
+// PREVIEW (`preview: true`: changing, unchanged, resuming, closing, keeping, canon_citing, reading, not_read) which the dialog words as
 // plain sentences before anything changes. Confirm sends the same body and hands the route's answer to the parent (`changed`),
 // which owns the toasts, the extraction tracking and the refresh.
 interface Doc { id: string, title: string, type: LibraryType, work_state: WorkState | null }
@@ -55,7 +55,8 @@ const toRef = computed(() => type.value === 'research' || type.value === 'notes'
 const them = computed(() => ((preview.value?.changing ?? 0) === 1 ? 'it' : 'them'))
 
 // What happens, in the route's own counts. Moving between Works and World (or changing only a state) leaves the AI's reading
-// alone; moving to Research or Notes closes waiting candidates (reopenable); moving back reads the document again.
+// alone; moving to Research or Notes closes waiting candidates (reopenable); moving back reads the document again, unless the
+// project doesn't read new sources by itself (auto_extract off, c203: `not_read`), and then the dialog promises no read.
 const lines = computed(() => {
   const p = preview.value
   if (!p) return []
@@ -71,6 +72,8 @@ const lines = computed(() => {
   } else if (p.reading) {
     out.push(`The AI reads ${p.reading === 1 ? 'it' : `${p.reading} of them`} again and sends what it finds to Review. This uses AI on your plan. Facts already in canon aren’t proposed again, and candidates someone rejected stay rejected.`)
     if (p.resuming) out.push(`${counted(p.resuming, 'document')} ${p.resuming === 1 ? 'was' : 'were'} never read after an earlier change; that is picked up too.`)
+  } else if (p.not_read) {
+    out.push(`AI won’t read ${p.not_read === 1 ? 'it' : 'them'} now. Use Create entity or Re-extract when you’re ready.`)
   } else {
     out.push(`Waiting candidates ${one.value ? 'from it ' : ''}stay in Review and canon doesn’t change.`)
   }

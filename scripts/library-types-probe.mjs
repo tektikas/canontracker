@@ -15,7 +15,8 @@
 // changes); the c168 role route as its alias. Facts (/api/facts, /api/entities/<id>, MCP ct_get_fact / ct_get_entity) carry
 // source { document_id, title, type, work_state } per evidence row from the cited document's latest version. Last, a database
 // sweep: every document row of every project the probe made has one valid type per document, the state only on Works, and the
-// role its type implies.
+// role its type implies. Card c203: with the project's auto_extract off a switch to Works/World reads nothing (preview not_read,
+// outcome switched with read: false, audit reextract 'off') and is never half-done, also after the setting is turned on.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -400,6 +401,62 @@ check('MCP ct_get_timeline after v3 without the quote: cites v2, source.source i
   [tlV3Event?.source?.document_id, tlV3Event?.source?.source?.document_id], [s07v2.document_id, s07v3.document_id])
 const mcpEnt = await btCall('ct_get_entity', { entity: canonOne.subject })
 check('MCP ct_get_entity: canon facts carry the source', mcpEnt.isError ? 'no page' : mcpEnt.data.canon.facts.find(f => f.id === canonOne.id)?.evidence[0]?.source?.type, mcpEnt.isError ? 'no page' : 'works')
+
+// ---------------------------------------------------------------- 5b. A switch to Works/World with auto_extract off (card c203)
+// Off: the type and role change, nothing is read (no extraction row, no model call, no candidate), the preview says reading 0 /
+// not_read 1, the audit says reextract 'off', and such a switch is never half-done: not after another round trip, not after the
+// setting is turned on. A new switch with it on reads.
+{
+  const pOff = await project('Switch, auto_extract off (types probe)', false)
+  const offDoc = (await up([['S01.md', sample('S01.md')]], { type: 'notes' }, 'notes upload, auto_extract off'))[0]
+  const callsOf = () => { const d = db(); try { return d.prepare('select count(*) n from model_calls where project_id = ?').get(pOff.id).n } finally { d.close() } }
+  const nothingRead = async (label) => {
+    await sleep(500)
+    check(`${label}: no extraction row`, ok(await a('/api/extractions'), 'extractions').filter(r => r.document_id === offDoc.document_id).length, 0)
+    check(`${label}: no model call`, callsOf(), 0)
+    check(`${label}: no candidate`, ok(await a('/api/facts?status=pending'), 'pending').length, 0)
+  }
+  const toType = (type, preview = false) => a('/api/library/type', { method: 'POST', body: { document_ids: [offDoc.document_id], type, ...(preview && { preview: true }) } })
+  const roleSets = async () => ok(await a('/api/audit'), 'audit').filter(e => e.event_type === 'document.role_set' && e.detail.filename === 'S01.md')
+  await nothingRead('a Notes upload with auto_extract off')
+  const offPreview = ok(await toType('world', true), 'off preview')
+  check('off: the preview reads nothing and says what isn\'t read', [offPreview.changing, offPreview.role_changing, offPreview.reading, offPreview.not_read, offPreview.resuming], [1, 1, 0, 1, 0])
+  const offSwitch = ok(await toType('world'), 'off switch')
+  check('off: Notes → World switched, read: false, no extraction', offSwitch.changed.map(c => [c.from, c.to, c.type_to, c.outcome, c.read, c.extraction ?? null]), [['reference', 'canon', 'world', 'switched', false, null]])
+  check('off: the type and role changed', [typeOf(offDoc.document_id), rowsOf(offDoc.document_id)[0].role], [['world', null], 'canon'])
+  await nothingRead('off: after the switch to World')
+  const firstSet = (await roleSets()).find(e => e.detail.switch_id === offSwitch.switch_id)
+  check('off: document.role_set says reextract off', [firstSet?.detail.from, firstSet?.detail.to, firstSet?.detail.reextract], ['reference', 'canon', 'off'])
+  check('off: document.type_set says it too', ok(await a('/api/audit'), 'audit').find(e => e.event_type === 'document.type_set' && e.detail.switch_id === offSwitch.switch_id)?.detail.reextract, 'off')
+  // Never half-done: the same type again changes nothing and reads nothing.
+  check('off: a preview of World again has nothing to change or resume', (({ changing, resuming, reading, not_read }) => ({ changing, resuming, reading, not_read }))(ok(await toType('world', true), 'again preview')), { changing: 0, resuming: 0, reading: 0, not_read: 0 })
+  check('off: World again changes nothing', ok(await toType('world'), 'world again').changed, [])
+  // Back to Notes, then World again: still nothing read.
+  check('off: back to Notes switched', ok(await toType('notes'), 'to notes').changed.map(c => [c.to, c.outcome]), [['reference', 'switched']])
+  const second = ok(await toType('world'), 'world again after notes')
+  check('off: World again switched, read: false', second.changed.map(c => [c.to, c.outcome, c.read, c.extraction ?? null]), [['canon', 'switched', false, null]])
+  await nothingRead('off: after Notes → World again')
+  check('off: every switch to canon recorded reextract off', (await roleSets()).filter(e => e.detail.to === 'canon').map(e => e.detail.reextract), ['off', 'off'])
+  // Turn auto_extract on: those switches are still not half-done (decided from what they recorded, not from the setting now).
+  check('auto_extract turned on', ok(await a(`/api/projects/${pOff.id}`, { method: 'PATCH', body: { auto_extract: true } }), 'auto_extract on').auto_extract, true)
+  const onSame = ok(await toType('world', true), 'on, same preview')
+  check('on: a fresh preview of World counts no resuming', [onSame.changing, onSame.resuming, onSame.reading, onSame.not_read], [0, 0, 0, 0])
+  const onWorks = ok(await toType('works', true), 'on, works preview')
+  check('on: a preview of World → Works counts no resuming and reads nothing', [onWorks.changing, onWorks.role_changing, onWorks.resuming, onWorks.reading, onWorks.not_read], [1, 0, 0, 0, 0])
+  const works = ok(await toType('works'), 'on, to works')
+  check('on: World → Works switched without a read', works.changed.map(c => [c.type_to, c.outcome, c.read, c.extraction ?? null]), [['works', 'switched', false, null]])
+  await nothingRead('on: after World → Works (an off switch is never resumed)')
+  // A new switch with it on reads.
+  ok(await toType('notes'), 'on, to notes')
+  const onPreview = ok(await toType('world', true), 'on, world preview')
+  check('on: the preview reads it', [onPreview.reading, onPreview.not_read], [1, 0])
+  const onSwitch = ok(await toType('world'), 'on, to world')
+  check('on: Notes → World queued, read: true', onSwitch.changed.map(c => [c.to, c.outcome, c.read, c.extraction?.status]), [['canon', 'queued', true, 'queued']])
+  const [onRun] = await settled(a, [offDoc.document_id])
+  check('on: the extraction finishes', onRun.status, 'done')
+  check('on: the AI read it (model call, candidates)', [callsOf() > 0, ok(await a('/api/facts?status=pending'), 'pending').length > 0], [true, true])
+  check('on: document.role_set says reextract true', (await roleSets()).find(e => e.detail.switch_id === onSwitch.switch_id)?.detail.reextract, true)
+}
 
 // ---------------------------------------------------------------- 6. The sweep: one valid type per document, everywhere the probe went
 {
