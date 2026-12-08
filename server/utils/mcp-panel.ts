@@ -162,6 +162,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
           id: f.id, statement: f.statement, kind: f.kind, subject: f.subject, predicate: f.predicate, object: f.object, value: f.value, ...timeFields(f.time_label, cals.of(f.timeline_id)), origin: f.origin,
           timeline: f.timeline_id, ...(f.timeline_set && { timeline_set_on_fact: true }),
           ...(f.support_lost && { support_lost: true }), evidence: f.evidence.map(evidence),
+          ...(f.also_on?.length && { kept_on: f.kept_on, also_on: f.also_on }), // c206: stored once, shown on these pages as a link
           ...(f.agent_name && { proposed_by_agent: f.agent_name, proposed_for: f.proposed_by_name }),
           ...(f.decided_by_name && { decided_by: f.decided_by_name, ...(f.decided_via && { via_agent: f.decided_via }), rationale: f.rationale }),
           ...(status === 'pending' && { renamed_on_accept: f.identity, ai_critic: f.critic }),

@@ -22,6 +22,9 @@
 // 9. "Update Lena: Lena is forty years old." → "The text doesn’t say “forty”, …" (as written).
 // 10. (c200) "Update Lena: …" when the AI finds nothing new while Review holds facts about Lena → "No new facts about Lena Vogt in this
 //    document; N are already waiting in Review." (N = the Entities list's waiting count), never "found no facts about it".
+// 11. (c206) One sentence the AI found for Mara and for Saltgate → one candidate, kept on Mara: "Mara · existing page · 1 sent to
+//    Review", "Saltgate · existing page · 1 linked from Mara"; Review shows it once with "Also on: Saltgate."; Saltgate's page
+//    lists it with "Linked from Mara".
 // Model replies are the probe's own content in meta-fake's recorded envelope (controlled replies, not live model verification).
 // Usage: node scripts/entity-dialog-probe.mjs <url> <fake url> <db> [<screenshot dir>]
 // Server: NUXT_MODEL_MODE=live, NUXT_META_BASE_URL=<fake url>/v1. Browser: Playwright (playwright-core) and Chromium; set
@@ -149,7 +152,7 @@ async function flow(screen) {
   const doc = ok(await owner('/api/documents', { method: 'POST', form }), 'import').results[0]
 
   const context = await browser.newContext({ viewport: screen.viewport, isMobile: screen.isMobile, hasTouch: screen.hasTouch, baseURL: base })
-  const shot = async (name, target) => { if (shotDir) await (target ?? page).screenshot({ path: join(shotDir, `${SHOT}-${name}-${tag}.png`) }) }
+  const shot = async (name, target, prefix = SHOT) => { if (shotDir) await (target ?? page).screenshot({ path: join(shotDir, `${prefix}-${name}-${tag}.png`) }) }
   const login = await context.request.post('/api/auth/login', { data: { email, password: PASSWORD } })
   assert.ok(login.ok(), `login ${login.status()}`)
   const page = await context.newPage()
@@ -360,6 +363,40 @@ async function flow(screen) {
     ], [true, 'Lena Vogt · existing page · nothing new sent', `No new facts about Lena Vogt in this document; ${lenaWaiting} ${lenaWaiting === 1 ? 'is' : 'are'} already waiting in Review.`, false])
     await noInnerScroll('Lena result with nothing new')
     await shot('result-lena-nothing-new')
+
+    // 11. (c206) One sentence found for Mara and for Saltgate is stored once, on Mara (the character it names); Saltgate's row
+    //     says it links it, Review says where else it shows, Saltgate's page says where it is kept.
+    const SOLD = 'Mara sells lanterns at Saltgate.'
+    const MARKET = { attributes: [], sentences: [{ subject: 'Mara', statement: SOLD, quote: 'Mara sells lanterns in the market at Saltgate.', about: [] },
+      { subject: 'Saltgate', statement: SOLD, quote: 'Mara sells lanterns in the market at Saltgate.', about: [] }], claims: [] }
+    await queue([reply(NAMES), reply(MARKET), reply(MARKET)])
+    await openDialog('')
+    await rows.first().waitFor({ timeout: 15000 })
+    for (const n of ['Mara', 'Saltgate']) await rowOf(n).locator('input[type="checkbox"]').check()
+    await dialog.locator('[data-test="find-facts"]').click()
+    await dialog.locator('[data-test="summary"]').waitFor({ timeout: 20000 })
+    const heads = (await dialog.locator('[data-test="result"] h3').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
+    check(`${tag}: stored once: one candidate sent; Mara sends it, Saltgate links it`, [
+      (await dialog.locator('[data-test="summary"]').textContent()).trim(), heads, (await dialog.locator('[data-test="linked"]').allTextContents()).map(t => t.trim()),
+      /No new facts about Saltgate/.test(await dialog.textContent()),
+    ], ['1 candidate sent to Review.', ['Mara · existing page · 1 sent to Review', 'Saltgate · existing page · 1 linked from Mara'], ['1 linked from Mara'], false])
+    check(`${tag}: …one fact in the database`, one(`select count(*) n from facts where project_id = ? and statement = ?`, project.id, SOLD).n, 1)
+    await noInnerScroll('a linked result')
+    await shot('result-linked', undefined, 'c206')
+    await dialog.locator('[data-test="review-these"]').click()
+    await page.locator('section.candidate').waitFor({ timeout: 15000 })
+    await page.waitForLoadState('networkidle')
+    check(`${tag}: Review shows the fact once, with "Also on: Saltgate."`, [await page.locator('section.candidate').count(),
+      (await page.locator('[data-test="also-on"]').textContent()).replace(/\s+/g, ' ').trim()],
+    [1, 'Also on: Saltgate. One fact, stored once: your decision counts on every page.'])
+    await shot('review-also-on', undefined, 'c206')
+    const saltgate = ok(await owner('/api/entities'), 'entities').find(e => e.name === 'Saltgate')
+    await page.goto(`/entities/${saltgate.id}`)
+    await page.waitForLoadState('networkidle')
+    const linkedFrom = page.locator('[data-test="linked-from"]')
+    check(`${tag}: Saltgate's page lists it once, "Linked from Mara"`, [await linkedFrom.count(), (await linkedFrom.first().textContent()).replace(/\s+/g, ' ').trim()], [1, 'Linked from Mara'])
+    await linkedFrom.first().scrollIntoViewIfNeeded()
+    await shot('entity-linked-from', undefined, 'c206')
   } finally { await context.close() }
 }
 

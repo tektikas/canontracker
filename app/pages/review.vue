@@ -754,6 +754,8 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
       <p v-else-if="current.entity_proposal" class="small faint model">From ‘Create entity’ on <NuxtLink :to="`/documents/${current.entity_proposal.document_id}`">{{ current.entity_proposal.document_title ?? 'a document' }}</NuxtLink><template v-if="current.agent_name"> by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</template><template v-else-if="current.created_by_name">, sent by {{ current.created_by_name }}</template> (the AI’s reading of the source; not canon until you accept it)</p>
       <p v-else-if="current.agent_name" class="small faint model">Proposed by agent <strong>{{ current.agent_name }}</strong> for {{ current.proposed_by_name }}</p>
       <p v-else class="small faint model">Proposed by AI</p>
+      <!-- Stored once (c206): Create entity found this sentence for other pages too; they show this one fact as a link. -->
+      <p v-if="current.also_on?.length" class="small faint model" data-test="also-on">Also on: <template v-for="(pg, k) in current.also_on" :key="pg.id"><template v-if="k">, </template><NuxtLink :to="`/entities/${pg.id}`">{{ pg.name.replace(/\s*\(unnamed\)\s*$/i, '') }}</NuxtLink></template>. One fact, stored once: your decision counts on every page.</p>
 
       <section v-if="current.critic" class="critic" :class="current.critic.current ? CRITIC_TONE[current.critic.verdict] : 'old'" aria-label="AI note" data-test="critic">
         <div class="critic-head">

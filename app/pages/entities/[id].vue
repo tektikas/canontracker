@@ -57,6 +57,9 @@ type PageFact = NonNullable<typeof e.value>['facts'][number]
 const pendingFacts = computed(() => e.value?.pending_facts ?? [])
 const language = computed(() => me.value?.current?.project.language ?? null)
 const groupOf = (f: PageFact) => factGroupOf(f, e.value?.names ?? [], language.value)
+// Stored once (c206): a fact Create entity found for this page too, kept on another page; this page shows it as a link.
+const linkedFrom = (f: { also_on?: { id: string }[], kept_on?: { id: string, name: string } | null }) =>
+  (f.also_on?.some(x => x.id === e.value?.id) ? { id: f.kept_on?.id ?? '', name: (f.kept_on?.name ?? '').replace(/\s*\(unnamed\)\s*$/i, '') } : null)
 // Reading order of a fact: its first verified citation's document (book order, as the story timeline reads it), then its line.
 type Cite = PageFact['evidence'][number]
 const docOf = (ev: Cite) => ({ key: ev.document_key, folder: ev.document_folder ?? null, title: ev.document_title, filename: ev.document_key })
@@ -445,6 +448,7 @@ const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.va
                 <div v-for="f in g.facts" :key="f.id" class="fact-item" :data-status="f.status">
                   <p v-if="f.origin !== 'sample'" class="state-tag"><UiBadge tone="good" dot class="accepted" title="Accepted into canon by someone on your team: the text says this.">Accepted</UiBadge></p>
                   <FactSummary :fact="f" sources hide-kind dedupe-quote />
+                  <p v-if="linkedFrom(f)" class="small faint linked-from" data-test="linked-from">Linked from <NuxtLink v-if="linkedFrom(f)!.id" :to="`/entities/${linkedFrom(f)!.id}`">{{ linkedFrom(f)!.name }}</NuxtLink><template v-else>another page</template></p>
                 </div>
               </div>
               <ShowMore :rest="g.rest" :step="20" @more="shown[g.id] = (shown[g.id] ?? FIRST) + 20" />
@@ -463,6 +467,7 @@ const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.va
                   <div v-for="f in g.facts" :key="f.id" class="fact-item waiting" :data-status="f.status">
                     <p class="state-tag"><UiBadge tone="pencil" dot title="A candidate the AI or a teammate proposed. Not canon until someone on your team accepts it in Review.">Waiting for review</UiBadge></p>
                     <FactSummary :fact="f" sources hide-kind dedupe-quote />
+                    <p v-if="linkedFrom(f)" class="small faint linked-from" data-test="linked-from">Linked from <NuxtLink v-if="linkedFrom(f)!.id" :to="`/entities/${linkedFrom(f)!.id}`">{{ linkedFrom(f)!.name }}</NuxtLink><template v-else>another page</template></p>
                   </div>
                 </div>
                 <ShowMore :rest="g.rest" :step="20" @more="shown[g.id] = (shown[g.id] ?? FIRST) + 20" />
@@ -671,6 +676,7 @@ const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.va
 .portrait-error.left { text-align: left; max-width: none; margin-top: var(--s-2); }
 /* Settled vs waiting (c191f): accepted facts carry Accepted; the candidates waiting sit in one block after them. */
 .state-tag { margin: 0 0 6px; }
+.linked-from { margin: 4px 0 0; }
 .waiting-block { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 2px dashed color-mix(in srgb, var(--pencil) 45%, var(--line)); scroll-margin-top: var(--s-6); }
 .waiting-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-4); }
 .waiting-head h3 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--ink); }

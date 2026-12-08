@@ -23,6 +23,8 @@ interface Result {
   name: string, names?: string[], entity: { id: string, name: string, created: boolean } | null, status: 'waiting' | 'done' | 'failed'
   // An array of the candidates made; older readers of the run may see a count.
   facts: ResultFact[] | number, created_ids: string[], same: number, merged: number, skipped?: Record<string, number>
+  // c206: what this entity's reading found that another page keeps (stored once); its page shows them as links.
+  linked?: { id: string, from: { id: string, name: string } | null }[]
   dropped: Record<string, number>, error: string | null, error_code: string | null
 }
 interface Run {
@@ -158,7 +160,16 @@ const headOf = (r: Result) => (r.entity?.name ?? titleOf(r.name)).replace(UNNAME
 const unnamedResult = (r: Result) => UNNAMED.test(r.entity?.name ?? '') || !!run.value?.names.find(n => n.name === r.name)?.unnamed
 const otherNames = (r: Result) => (r.names ?? []).map(titleOf).filter(n => normName(n) !== normName(headOf(r)))
 const pageWord = (r: Result) => (r.status === 'failed' ? 'not read' : !r.entity ? 'no page made' : r.entity.created ? 'new page' : 'existing page')
-const sentWord = (r: Result) => (r.status === 'failed' ? '' : madeOf(r) ? `${madeOf(r)} sent to Review` : 'nothing new sent')
+const sentWord = (r: Result) => (r.status === 'failed' ? '' : madeOf(r) ? `${madeOf(r)} sent to Review` : linkedOf(r) ? '' : 'nothing new sent')
+// Stored once (c206): "2 linked from Thomas": facts this reading found that another page of the run (or of Review) keeps.
+const linkedOf = (r: Result) => r.linked?.length ?? 0
+const plainNames = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`)
+const linkedWord = (r: Result) => {
+  if (r.status === 'failed' || !linkedOf(r)) return ''
+  const from = [...new Set((r.linked ?? []).map(l => l.from?.name.replace(UNNAMED, '') ?? ''))]
+  return `${linkedOf(r)} linked from ${from.includes('') || !from.length ? (from.length > 1 ? 'other pages' : 'another page') : plainNames(from)}`
+}
+const linkedAll = computed(() => (run.value?.results ?? []).reduce((n, r) => n + linkedOf(r), 0))
 // The top line: what happened, from the run's own data.
 const summary = computed(() => {
   const r = run.value
@@ -168,6 +179,7 @@ const summary = computed(() => {
   if (!r.results.length) return { tone: 'warn', text: 'No entity in this document matches the instruction, so nothing was read.' }
   if (notSaidText.value) return { tone: 'warn', text: notSaidText.value }
   if (r.instruction && unsupported.value) return { tone: 'warn', text: 'Nothing in this document supports what the instruction asks, so nothing new was sent. The box only chooses what to read; it never adds facts.' }
+  if (linkedAll.value) return { tone: 'info', text: `Nothing new was sent: ${counted(linkedAll.value, 'fact')} the AI found ${linkedAll.value === 1 ? 'is' : 'are'} already waiting in Review on another page, now linked here too.` }
   const already = r.results.some(x => x.same || x.merged)
   return { tone: 'info', text: already ? 'Nothing new was sent: the project already has what the AI found.' : 'Nothing new was sent.' }
 })
@@ -196,7 +208,7 @@ function reasons(r: Result) {
   }
   // Nothing new and no reason above: said with the entity's name, plus what already waits in Review about it (c200: "The AI found
   // no facts about it" while Review held two of them).
-  if (r.status === 'done' && !madeOf(r) && !out.length) {
+  if (r.status === 'done' && !madeOf(r) && !linkedOf(r) && !out.length) {
     const waiting = (r.entity && entityList.value?.find(e => e.id === r.entity!.id)?.pending) || 0
     out.push(`No new facts about ${headOf(r)} in this document${waiting ? `; ${waiting} ${waiting === 1 ? 'is' : 'are'} already waiting in Review` : ''}.`)
   }
@@ -266,7 +278,7 @@ const submit = () => (phase.value === 'ask' ? find() : phase.value === 'names' ?
         <section v-for="r in results" :key="r.name" class="result" data-test="result">
           <h3 class="result-head">
             <NuxtLink v-if="r.entity" :to="`/entities/${r.entity.id}`" @click="shown = false">{{ headOf(r) }}</NuxtLink><template v-else>{{ headOf(r) }}</template>
-            <span class="faint small"><template v-if="unnamedResult(r)"> · no name given</template> · {{ pageWord(r) }}<template v-if="otherNames(r).length"> · also {{ otherNames(r).join(', ') }}</template><template v-if="sentWord(r)"> · <span :class="{ ink: madeOf(r) }">{{ sentWord(r) }}</span></template></span>
+            <span class="faint small"><template v-if="unnamedResult(r)"> · no name given</template> · {{ pageWord(r) }}<template v-if="otherNames(r).length"> · also {{ otherNames(r).join(', ') }}</template><template v-if="sentWord(r)"> · <span :class="{ ink: madeOf(r) }">{{ sentWord(r) }}</span></template><template v-if="linkedWord(r)"> · <span data-test="linked">{{ linkedWord(r) }}</span></template></span>
           </h3>
           <p v-if="r.status === 'failed'" class="small bad-text">{{ r.error ?? 'The AI could not read this one.' }}</p>
           <p v-else-if="reasons(r).length" class="reasons small" data-test="reasons">{{ reasons(r).join(' ') }}</p>

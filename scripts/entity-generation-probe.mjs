@@ -14,6 +14,8 @@
 // L19–L22 reproduce attempt-5 failures on 6afab57: capitalised Spanish/Turkish verbs are not names; a neighbouring sentence
 // cannot supply the entity. Other names are recognised by sentence position, project identities (including stubs), or a
 // capitalised mid-sentence mention elsewhere in the document. L13–L18 remain unchanged.
+// S1-S7 (c206): a sentence found for several entities is stored once (kept-page rules, links on both pages, counts once,
+// a twin of a pending candidate, a rerun, one decision for every page, Edit & accept, merge and unmerge).
 // Queued replies use c184's actual attributes/sentences/claims wire format, in meta-fake's recorded provider envelope.
 // These are controlled provider replies, not live model verification. ENTITY_RAW_DIR writes each step's JSON.
 // Usage: node scripts/entity-generation-probe.mjs <url> <fake url> <isolated server cwd>/.data/storybible.db
@@ -849,6 +851,128 @@ await block('M4 the words and numbers only the instruction says are stored on th
   check('…"Oslo" is listed as missing instead', oslo.missing, ['Oslo'])
   await words('a longer extra is another word (lower-case "oslo" / "Oslofjord")', fjord.document_id, 'Update Lena: Lena lives by the oslo.', [nm('Lena Vogt', 'Lena Vogt lives by the Oslofjord.')], ['oslo'])
   await words('a spelled number, as written', light.document_id, 'Update Lena: Lena is forty years old.', [LENA], ['forty', 'years', 'old'])
+})
+
+// ---------- S. c206: a sentence found for several entities is stored once and linked to the other pages ----------
+// Placeholder text. One run reads four entities; every entity gets the same reply (the requests run 3 at a time, so their order
+// isn't fixed) and keeps only the items about itself. Twins: Lena's lamp line under Gull Rock and Lena (kept on Lena: the main
+// character it names), Tobin's claim under Gull Rock and Tobin (kept on Tobin: he says it), the jetty line under Gull Rock and the
+// jetty (no character, kept on Gull Rock: first ticked).
+const onceOwner = session()
+ok(await onceOwner('/api/auth/signup', { method: 'POST', body: { name: 'Once Writer', email: `once-${run}@entity-generation-probe.test`, password: PASSWORD } }), 'once signup')
+const onceStudio = ok(await onceOwner('/api/studios', { method: 'POST', body: { name: 'Once' } }), 'once studio')
+await block('S1-S7 stored once: twins in a run, a twin of a pending candidate, a rerun, decisions, Edit & accept, merge and unmerge', async () => {
+  const proj = await newProject(onceOwner, onceStudio.id, 'Once')
+  const LAMP_Q = 'Lena keeps the lamp at Gull Rock, and Mira watches her from the pier.'
+  const STORM_Q = 'The storm took the jetty at Gull Rock, Tobin said, and nobody will build it again.'
+  const GONE_Q = 'The jetty at Gull Rock is gone.'
+  const doc = await upload(onceOwner, 'gull-rock.md', `# Gull Rock\n\n${LAMP_Q}\n\n${STORM_Q}\n\n${GONE_Q}\n\nLena rows home at dusk.\n`)
+  const LAMP = 'Lena keeps the lamp at Gull Rock.'
+  const STORM = 'The storm took the jetty at Gull Rock.'
+  const GONE = 'The jetty at Gull Rock is gone.'
+  const NAMES4 = { intent: 'create', names: [nm('Gull Rock', GONE_Q, { type: 'location' }), nm('Lena', LAMP_Q), nm('Tobin', STORM_Q), nm('jetty', GONE_Q, { type: 'item' })] }
+  const ALL4 = { attributes: [], sentences: [
+    sentence('Gull Rock', LAMP, LAMP_Q), sentence('Lena', LAMP, LAMP_Q),
+    sentence('Gull Rock', GONE, GONE_Q), sentence('jetty', GONE, GONE_Q),
+  ], claims: [{ speaker: 'Tobin', about: 'Gull Rock', statement: STORM, quote: STORM_Q }] }
+  const opages = () => sql('select id, name from entities where project_id = ? and origin <> \'stub\' order by rowid', proj.id)
+  const ofacts = () => sql('select * from facts where project_id = ? order by rowid', proj.id)
+  const links = () => sql('select fact_id, entity_id, role, linked_from from fact_entities where project_id = ? order by fact_id, entity_id, role', proj.id)
+  const oaudits = type => sql('select rowid, target_id, detail from audit_events where project_id = ? and event_type = ? order by rowid', proj.id, type).map(x => ({ ...x, detail: JSON.parse(x.detail) }))
+  await queue([reply(NAMES4)])
+  const r0 = ok(await read(onceOwner, doc.document_id), 'names')
+  await sent('the names step', 1)
+  await queue([reply(ALL4), reply(ALL4), reply(ALL4), reply(ALL4)])
+  const r1 = ok(await ext(onceOwner, doc.document_id, { run: r0.id, names: ['Gull Rock', 'Lena', 'Tobin', 'jetty'] }), 'extract four')
+  raw('S1-stored-once', r1)
+  await sent('one request per entity', 4)
+  const res = n => r1.results.find(x => x.name === n)
+  const id = n => opages().find(p => p.name === n).id
+  const fact = statement => ofacts().find(x => x.statement === statement)
+  // S1: each sentence once; the keeper's rule.
+  check('S1 five copies, three facts: each sentence stored once', [ofacts().length, ofacts().map(x => x.statement).sort()], [3, [GONE, LAMP, STORM].sort()])
+  check('S1 who keeps it: Lena (the character it names), Tobin (he says it), Gull Rock (no character: first ticked)',
+    [res('Gull Rock').facts.map(x => x.statement), res('Lena').facts.map(x => x.statement), res('Tobin').facts.map(x => x.statement), res('jetty').facts.map(x => x.statement)],
+    [[GONE], [LAMP], [STORM], []])
+  check('S1 linked per entity: Gull Rock 2 (from Lena, from Tobin), the jetty 1 (from Gull Rock), Lena and Tobin none',
+    ['Gull Rock', 'Lena', 'Tobin', 'jetty'].map(n => (res(n).linked ?? []).map(l => [l.statement, l.from?.name ?? null, l.status])),
+    [[[LAMP, 'Lena', 'pending'], [STORM, 'Tobin', 'pending']], [], [], [[GONE, 'Gull Rock', 'pending']]])
+  check('S1 a linked copy counts nowhere else (not same, not created)', ['Gull Rock', 'jetty'].map(n => [res(n).created_ids.length, res(n).same]), [[1, 0], [0, 0]])
+  check('S1 the jetty\'s page is kept (a ticked name): its only fact is a link', [res('jetty').entity?.created, opages().map(p => p.name)], [true, ['Gull Rock', 'Lena', 'Tobin', 'jetty']])
+  // S2: the links, on both pages, marked with the page that keeps the fact.
+  const twinRows = links().filter(l => l.linked_from)
+  check('S2 fact_entities: one twin link per other page, linked_from = the keeping page',
+    twinRows.map(l => [ofacts().find(x => x.id === l.fact_id).statement, opages().find(p => p.id === l.entity_id).name, l.role, opages().find(p => p.id === l.linked_from).name]).sort(),
+    [[GONE, 'jetty', 'participant', 'Gull Rock'], [LAMP, 'Gull Rock', 'participant', 'Lena'], [STORM, 'Gull Rock', 'participant', 'Tobin']].sort())
+  check('S2 every expected link present', missingLinks(db, proj.id), [])
+  const page = async n => ok(await onceOwner(`/api/entities/${id(n)}`), n)
+  const gull = await page('Gull Rock')
+  check('S2 Gull Rock\'s page: its own fact and the two it links, each once, each saying where it is kept',
+    gull.pending_facts.map(x => [x.statement, x.kept_on?.name ?? null, x.also_on.map(p => p.name)]).sort(),
+    [[GONE, 'Gull Rock', ['jetty']], [LAMP, 'Lena', ['Gull Rock']], [STORM, 'Tobin', ['Gull Rock']]].sort())
+  check('S2 Lena\'s and the jetty\'s pages list the fact too', [(await page('Lena')).pending_facts.map(x => x.statement), (await page('jetty')).pending_facts.map(x => x.statement)], [[LAMP], [GONE]])
+  // S3: counted once per page; Review's filters; MCP reads.
+  const list = ok(await onceOwner('/api/entities'), 'entity list')
+  const four = ['Gull Rock', 'Lena', 'Tobin', 'jetty']
+  const pageCounts = []
+  for (const n of four) pageCounts.push(new Set((await page(n)).pending_facts.map(x => x.id)).size)
+  check('S3 counts: one per fact (Gull Rock 3, Lena 1, Tobin 1, jetty 1), the list equal to each page\'s own',
+    [four.map(n => list.find(e => e.id === id(n)).pending), pageCounts], [[3, 1, 1, 1], [3, 1, 1, 1]])
+  const byRun = (await onceOwner(`/api/facts?status=pending&entity_run=${r0.id}`)).data
+  check('S3 Review ?entity_run=: the three facts once, the twins saying where else they are', byRun.map(x => [x.statement, x.also_on.map(p => p.name)]).sort(),
+    [[GONE, ['jetty']], [LAMP, ['Gull Rock']], [STORM, ['Gull Rock']]].sort())
+  check('S3 Review ?entity=<Gull Rock>: its three, once each', (await onceOwner(`/api/facts?status=pending&entity=${id('Gull Rock')}`)).data.map(x => x.statement).sort(), [GONE, LAMP, STORM].sort())
+  check('S3 candidate.created only for kept facts; entity.run_done carries the linked counts',
+    [oaudits('candidate.created').filter(x => x.detail.entity_run_id === r0.id).length, oaudits('entity.run_done').filter(x => x.target_id === r0.id).map(x => [x.detail.created, x.detail.linked, x.detail.entities.map(e => [e.name, e.facts, e.linked])])[0]],
+    [3, [3, 3, [['Gull Rock', 1, 2], ['Lena', 1, 0], ['Tobin', 1, 0], ['jetty', 0, 1]]]])
+  const otoken = ok(await onceOwner('/api/agent-tokens', { method: 'POST', body: { name: 'Once agent', level: 'propose' } }), 'once token')
+  const oc = new Client({ name: 'entity-generation-probe-once', version: '1.0.0' })
+  await oc.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${otoken.secret}` } } }))
+  const call = async (name, args) => JSON.parse((await oc.callTool({ name, arguments: args }, undefined, { timeout: 30_000 })).content[0].text)
+  try {
+    const st = await call('ct_entity', { action: 'generate_status', run: r0.id })
+    check('S3 MCP generate_status: linked per entity', st.results.map(x => [x.name, (x.linked ?? []).length]), [['Gull Rock', 2], ['Lena', 0], ['Tobin', 0], ['jetty', 1]])
+    const rl = await call('ct_review', { action: 'list' })
+    check('S3 MCP ct_review list: each fact once, the twin says kept_on / also_on', rl.facts.filter(x => [GONE, LAMP, STORM].includes(x.statement)).map(x => [x.statement, x.kept_on?.name, x.also_on?.map(p => p.name)]).sort(),
+      [[GONE, 'Gull Rock', ['jetty']], [LAMP, 'Lena', ['Gull Rock']], [STORM, 'Tobin', ['Gull Rock']]].sort())
+  } catch (e) { await oc.close(); throw e }
+  // S4: a later run's twin of a pending candidate on another page is a link, never a copy.
+  await queue([reply({ intent: 'create', names: [nm('Mira', LAMP_Q)] })])
+  const m0 = ok(await read(onceOwner, doc.document_id), 'names (Mira)')
+  await queue([reply({ attributes: [], sentences: [sentence('Mira', 'Lena keeps the lamp at Gull Rock, and Mira watches her.', LAMP_Q)], claims: [] })])
+  const m1 = ok(await ext(onceOwner, doc.document_id, { run: m0.id, names: ['Mira'] }), 'extract Mira')
+  await sent('names and Mira', 2)
+  raw('S4-pending-twin', m1)
+  check('S4 Mira\'s line is a twin of Lena\'s pending candidate: linked from Lena, nothing made', [m1.results[0].created_ids, m1.results[0].linked.map(l => [l.id, l.from?.name])], [[], [[fact(LAMP).id, 'Lena']]])
+  check('S4 still three facts; Mira\'s page shows the one', [ofacts().length, (await page('Mira')).pending_facts.map(x => [x.statement, x.kept_on?.name])], [3, [[LAMP, 'Lena']]])
+  // S5: a rerun makes no twin and no new link.
+  const before = links()
+  await queue([reply(NAMES4)])
+  const again0 = ok(await read(onceOwner, doc.document_id), 'names again')
+  await queue([reply(ALL4), reply(ALL4), reply(ALL4), reply(ALL4)])
+  const again = ok(await ext(onceOwner, doc.document_id, { run: again0.id, names: ['Gull Rock', 'Lena', 'Tobin', 'jetty'] }), 'rerun')
+  raw('S5-rerun', again)
+  check('S5 a rerun: nothing made, nothing linked, the links unchanged', [again.results.flatMap(x => x.created_ids), again.results.flatMap(x => x.linked ?? []), ofacts().length, links()], [[], [], 3, before])
+  // S6: one decision decides it on every page.
+  ok(await onceOwner(`/api/facts/${fact(LAMP).id}/review`, { method: 'POST', body: { decision: 'accept' } }), 'accept the lamp line')
+  ok(await onceOwner(`/api/facts/${fact(STORM).id}/review`, { method: 'POST', body: { decision: 'reject', rationale: 'Not the storm.' } }), 'reject the storm claim')
+  const gull2 = await page('Gull Rock')
+  check('S6 accepting on Lena\'s side is canon on Gull Rock\'s and Mira\'s pages; rejecting Tobin\'s claim leaves Gull Rock\'s queue',
+    [gull2.facts.map(x => x.statement), gull2.pending_facts.map(x => x.statement), (await page('Mira')).facts.map(x => x.statement), (await page('Tobin')).pending_facts.length],
+    [[LAMP], [GONE], [LAMP], 0])
+  check('S6 counts follow: Gull Rock 1 canon · 1 waiting', (l => [l.facts, l.pending])(ok(await onceOwner('/api/entities'), 'list').find(e => e.id === id('Gull Rock'))), [1, 1])
+  try {
+    const gf = await call('ct_get_fact', { fact_id: fact(LAMP).id })
+    check('S6 MCP ct_get_fact on the accepted fact: kept on Lena, also on Gull Rock and Mira', [gf.kept_on?.name, gf.also_on?.map(p => p.name).sort()], ['Lena', ['Gull Rock', 'Mira']])
+  } finally { await oc.close() }
+  // S7: Edit & accept keeps the twin links; merge then unmerge gives the rows back exactly.
+  const gone = fact(GONE)
+  ok(await onceOwner(`/api/facts/${gone.id}/review`, { method: 'POST', body: { decision: 'correct_and_accept', corrected: { statement: 'The jetty at Gull Rock is gone for good.', subject: gone.subject, predicate: gone.predicate, object: gone.object, value: gone.value } } }), 'edit & accept')
+  check('S7 Edit & accept: the jetty still links the fact', links().filter(l => l.fact_id === gone.id && l.linked_from).map(l => [opages().find(p => p.id === l.entity_id).name, opages().find(p => p.id === l.linked_from).name]), [['jetty', 'Gull Rock']])
+  const rows = links()
+  const merged = ok(await onceOwner(`/api/entities/${id('Mira')}/merge`, { method: 'POST', body: { into: id('Lena') } }), 'merge Mira into Lena')
+  ok(await onceOwner(`/api/entities/${id('Lena')}/unmerge`, { method: 'POST', body: { merge_audit_id: merged.audit_id } }), 'unmerge')
+  check('S7 merge then unmerge: fact_entities rows identical, linked_from included', links(), rows)
 })
 
 // ---------- J. The AI wallet: a refusal stores nothing ----------

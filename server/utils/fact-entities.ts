@@ -20,6 +20,38 @@ export function linkFact(factId: string, entityId: string, role: LinkRole) {
   ins().run(factId, entityId, role, pid())
 }
 
+/** A link Create entity made instead of a second copy of the same sentence (c206, shared/utils/store-once.ts): this page shows the
+ * fact the page `fromId` keeps. Marked on the row (linked_from) even when the page already had a link in that role. */
+export function linkTwin(factId: string, entityId: string, role: LinkRole, fromId: string | null) {
+  linkFact(factId, entityId, role)
+  useDb().prepare('update fact_entities set linked_from = coalesce(linked_from, ?) where fact_id = ? and entity_id = ? and role = ? and project_id = ?')
+    .run(fromId ?? entityId, factId, entityId, role, pid())
+}
+
+/** The pages a fact is on only as a link to the copy another page keeps (linked_from set), and that page: "Also on" / "Linked
+ * from". A keeping page that is gone (merged, deleted) reads as the page the fact is about (its subject or speaker link). */
+export function twinLinksOf(factIds: string[]) {
+  const out = new Map<string, { kept_on: { id: string, name: string } | null, also_on: { id: string, name: string }[] }>()
+  if (!factIds.length) return out
+  const d = useDb()
+  const rows = d.prepare(`select fe.fact_id, fe.entity_id, e.name, fe.linked_from, k.name kept_name from fact_entities fe join entities e on e.id = fe.entity_id
+    left join entities k on k.id = fe.linked_from where fe.project_id = ? and fe.linked_from is not null and fe.entity_id <> fe.linked_from
+    and fe.fact_id in (select value from json_each(?)) order by fe.rowid`).all(pid(), JSON.stringify(factIds)) as { fact_id: string, entity_id: string, name: string, linked_from: string, kept_name: string | null }[]
+  for (const r of rows) {
+    const cur = out.get(r.fact_id) ?? { kept_on: null, also_on: [] }
+    if (!cur.kept_on && r.kept_name) cur.kept_on = { id: r.linked_from, name: r.kept_name }
+    if (!cur.also_on.some(x => x.id === r.entity_id)) cur.also_on.push({ id: r.entity_id, name: r.name })
+    out.set(r.fact_id, cur)
+  }
+  for (const [factId, cur] of out) {
+    if (cur.kept_on) continue
+    const home = d.prepare(`select e.id, e.name from fact_entities fe join entities e on e.id = fe.entity_id where fe.fact_id = ? and fe.project_id = ? and fe.linked_from is null
+      and fe.role in ('subject', 'speaker') and e.origin <> 'stub' order by case fe.role when 'speaker' then 0 else 1 end, fe.rowid limit 1`).get(factId, pid()) as { id: string, name: string } | undefined
+    cur.kept_on = home && !cur.also_on.some(x => x.id === home.id) ? home : null
+  }
+  return out
+}
+
 /** The name links of these facts (a stub page for a subject, speaker, participant or name-typed object no page has). Idempotent. */
 export function linkFactsByName(ids: string[]) {
   return ids.length ? linkFactsIn(useDb(), pid(), ids) : { facts: 0, links: 0, stubs: 0 }
@@ -38,7 +70,7 @@ export function copyFactLinks(fromId: string, toId: string) {
 
 type Names = { subject: string, object: string | null, value?: string | null, speaker?: string | null }
 /** After a name of the fact changed (Edit & accept, a merge applied on accept): links the old name made and the new one doesn't
- * are dropped, then the fact is linked by its names now. A stub left with no fact is removed (it held nothing but that name). */
+ * are dropped (never a store-once link, linked_from), then the fact is linked by its names now. A stub left with no fact is removed (it held nothing but that name). */
 export function relinkFact(factId: string, before: Names, after: Names) {
   const d = useDb()
   const kept = keptNameOf()
@@ -46,8 +78,9 @@ export function relinkFact(factId: string, before: Names, after: Names) {
   if (before.value !== after.value) changed.push('object')
   if (!changed.length) return
   const roles = [...new Set(changed)]
-  const dropped = d.prepare(`select entity_id from fact_entities where fact_id = ? and project_id = ? and role in (select value from json_each(?))`).all(factId, pid(), JSON.stringify(roles)) as { entity_id: string }[]
-  d.prepare(`delete from fact_entities where fact_id = ? and project_id = ? and role in (select value from json_each(?))`).run(factId, pid(), JSON.stringify(roles))
+  // A link Create entity made instead of a second copy (linked_from, c206) stays: that page's own reading found this sentence.
+  const dropped = d.prepare(`select entity_id from fact_entities where fact_id = ? and project_id = ? and linked_from is null and role in (select value from json_each(?))`).all(factId, pid(), JSON.stringify(roles)) as { entity_id: string }[]
+  d.prepare(`delete from fact_entities where fact_id = ? and project_id = ? and linked_from is null and role in (select value from json_each(?))`).run(factId, pid(), JSON.stringify(roles))
   linkFactsByName([factId])
   dropEmptyStubs(dropped.map(r => r.entity_id))
 }

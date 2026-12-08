@@ -57,6 +57,8 @@ function present(f: FullFact, cals: Calendars) {
     ...(f.speaker ? { speaker: f.speaker } : {}), // a claim's speaker (c184); left out elsewhere so other answers read as before
     ...timeFields(f.time_label, cals.forFact(f)), version: f.version, origin: f.origin, // 'sample' = preloaded with a sample project, no person decided it
     support_lost: f.support_lost,
+    // c206: Create entity stored this sentence once; also_on = the other pages it shows on as a link, kept_on = the page that keeps it.
+    ...(f.also_on.length ? { kept_on: f.kept_on, also_on: f.also_on } : {}),
     evidence: f.evidence.filter(e => e.verified).map(cite),
     // The citations a newer version of the source replaced: each still opens the revision it was made on (document_id, document_version).
     ...(f.evidence_history.length && { evidence_history: f.evidence_history.filter(e => e.verified).map(cite) }),

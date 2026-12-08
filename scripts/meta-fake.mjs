@@ -24,7 +24,8 @@
 // "status"?} (the probe's own page, never a claim about the real site); an unknown page is a 404. GET /_pages says how often each
 // address was fetched; DELETE /_pages forgets pages and counts. Page fetches are not in /_requests.
 // GET /_requests returns
-// (and clears) what the app sent: method, path, whether it sent a Bearer key (never the key) and the JSON body.
+// (and clears) what the app sent: method, path, whether it sent a Bearer key (never the key), the JSON body and the body's raw
+// text exactly as received (`raw`: c204 compares request bytes with it).
 // GET /models (the model list, server/utils/model-catalog.ts) is answered outside the queue and is not in /_requests: the app
 // asks for it at boot, when a site admin opens Site settings and before an unpriced call, so it must never take another probe's
 // queued reply or change its request counts. It answers Meta's plain recorded list (models-list) until POST /_models
@@ -118,7 +119,7 @@ createServer(async (req, res) => {
     return send(res, fixtures[models.fixture].status, modelList(fixtures[models.fixture].body))
   }
 
-  received.push({ method: req.method, path, bearer: /^Bearer \S+$/.test(req.headers.authorization ?? ''), body })
+  received.push({ method: req.method, path, bearer: /^Bearer \S+$/.test(req.headers.authorization ?? ''), body, raw })
   return replay(res, req.method, path)
 }).listen(port, 'localhost', () => console.log(`meta-fake on http://localhost:${port} with ${Object.keys(fixtures).length} fixtures`))
 

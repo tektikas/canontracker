@@ -22,7 +22,11 @@
 //    transaction for the run: the version must still be the latest; each fact is stored as a PENDING candidate (origin
 //    entity-run:<id>, verified evidence) unless the project has it already: by identity (canon = merged, pending = same, a
 //    person's rejection stands), by the AI's checked "same", by the same relation in the same sentence read from either side, or
-//    by sentence coverage (a reworded repeat). An existing fact is never written (links, statement, evidence). A new page is
+//    by sentence coverage (a reworded repeat). An existing fact is never written (statement, evidence; its links only as below).
+//    Stored once (c206, shared/utils/store-once.ts): a sentence the run read for several entities is ONE candidate, on the page
+//    it is about (subject, a spoken claim's speaker), else the first main character it names, else the first ticked; the other
+//    pages get a link to it (fact_entities.linked_from), and a twin of a pending candidate on another page links to that one
+//    (result `linked` per entity). A new page is
 //    written in the same transaction, with a fact of its own or an explicit names-mode tick (web or MCP); a failed
 //    entity leaves no page. Each candidate is linked with linkFact and classed against the entity's canon and pending facts:
 //    changed (another answer for the same single-valued detail), conflicting (a rule hit, or the AI's verified "conflicting"),
@@ -34,7 +38,8 @@
 import type { EntityNameDraft } from './model'
 import type { EntityFactDraft, ExistingFact } from '../../shared/utils/entity-facts'
 import { nameInQuote, statementNames } from '../../shared/utils/entity-facts'
-import { linkFact, adoptStub, stubFor } from './fact-entities'
+import { linkFact, linkTwin, adoptStub, stubFor } from './fact-entities'
+import { isTwin, mentionCount, storeOncePlan } from '../../shared/utils/store-once'
 import { linkIndex, linkFactRows, type LinkRole as FactEntityRole } from './fact-links-core'
 import { factShape } from '../../shared/utils/attributes'
 
@@ -80,9 +85,12 @@ interface OfferedName {
 }
 interface DroppedName { name: string, reason: 'not_in_text' | 'out_of_scope' | 'malformed', quote?: string }
 interface ResultFact { id: string, statement: string, quote: string, line: number | null, class: 'new' | 'changed' | 'conflicting', against: { id: string, statement: string, value: string | null } | null, rule?: string, rationale?: string }
+// A fact this entity's reading found that another page keeps (c206, stored once): this page shows it as a link. `from` = that page.
+interface ResultLink { id: string, statement: string, quote: string, line: number | null, from: { id: string, name: string } | null }
 interface EntityResult {
   name: string, names: string[], entity: { id: string, name: string, created: boolean } | null, status: 'waiting' | 'done' | 'failed'
   facts: ResultFact[], created_ids: string[], same: number, merged: number, skipped: Record<string, number>
+  linked?: ResultLink[] // c206; absent on runs from before it
   dropped: { quote_not_found: number, off_topic: number, not_in_text: number, unquoted: number, malformed: number, repeats: number }
   model_call_id: string | null, error: string | null, error_code: string | null
 }
@@ -281,7 +289,7 @@ export function entityRunView(r: RunRow) {
   const doc = db.prepare('select id, filename, title, version from documents where id = ? and project_id = ?').get(r.document_id, pid()) as { id: string, filename: string, title: string, version: number } | undefined
   const latest = doc ? latestDocument(doc.filename) : undefined
   const results = JSON.parse(r.results) as EntityResult[]
-  const ids = results.flatMap(x => x.created_ids)
+  const ids = results.flatMap(x => [...x.created_ids, ...(x.linked ?? []).map(l => l.id)])
   const status = new Map((ids.length ? db.prepare(`select id, status from facts where project_id = ? and id in (select value from json_each(?))`).all(pid(), JSON.stringify(ids)) as { id: string, status: string }[] : []).map(f => [f.id, f.status]))
   const tally = (list: string[]) => list.reduce((t, id) => { const s = status.get(id) ?? 'removed'; t[s] = (t[s] ?? 0) + 1; return t }, {} as Record<string, number>)
   const userName = (id: string | null) => (id ? (db.prepare('select name from users where id = ?').get(id) as { name: string } | undefined)?.name ?? null : null)
@@ -300,7 +308,9 @@ export function entityRunView(r: RunRow) {
     // The words and numbers the instruction says that the document never does, as typed (c192f): nothing holding one is added.
     unsupported_words: r.unsupported_words ? JSON.parse(r.unsupported_words) as string[] : [],
     ticked: r.ticked ? JSON.parse(r.ticked) as string[] : null, answers: r.answers ? JSON.parse(r.answers) as Record<string, string> : null,
-    results: results.map(x => ({ ...x, facts: x.facts.map(f => ({ ...f, status: status.get(f.id) ?? 'removed' })), review: tally(x.created_ids) })),
+    // linked (c206): the facts this entity's reading found that another page keeps; shown on this page as a link, decided once.
+    results: results.map(x => ({ ...x, facts: x.facts.map(f => ({ ...f, status: status.get(f.id) ?? 'removed' })), review: tally(x.created_ids),
+      linked: (x.linked ?? []).map(l => ({ ...l, status: status.get(l.id) ?? 'removed' })) })),
     model: r.model_id, prompt_versions: JSON.parse(r.prompt_versions) as Record<string, string>, error: r.error, error_code: r.error_code,
   }
 }
@@ -538,7 +548,7 @@ function prepareEntities(run: RunRow, ticked: string[], answers: Record<string, 
       const wanted = [...g.root.aliases, ...g.members.filter(m => m !== g.root).flatMap(m => [m.title, ...m.aliases])]
       return { root: g.root, members: g.members, target: { id: stubFor(g.root.title)?.id ?? newId('ent'), name: g.root.title, analysis: g.root.title, kind, aliases: freeAliases(undefined, wanted, g.root.title, pages), isNew: true } }
     })
-    const results: EntityResult[] = out.map(g => ({ name: g.root.name, names: g.members.map(m => m.name), entity: g.target.isNew ? null : { id: g.target.id, name: g.target.name, created: false }, status: 'waiting', facts: [], created_ids: [], same: 0, merged: 0, skipped: {},
+    const results: EntityResult[] = out.map(g => ({ name: g.root.name, names: g.members.map(m => m.name), entity: g.target.isNew ? null : { id: g.target.id, name: g.target.name, created: false }, status: 'waiting', facts: [], created_ids: [], same: 0, merged: 0, skipped: {}, linked: [],
       dropped: { quote_not_found: 0, off_topic: 0, not_in_text: 0, unquoted: 0, malformed: 0, repeats: 0 }, model_call_id: null, error: null, error_code: null }))
     db.prepare(`update entity_runs set status = 'extracting', ticked = ?, answers = ?, results = ?, completed_by = ?, completed_token_id = ?, updated_at = ? where id = ?`)
       .run(JSON.stringify(ticked), JSON.stringify(answers), JSON.stringify(results), user.id, agent?.token_id ?? null, now(), run.id)
@@ -791,86 +801,172 @@ function storeAll(run: RunRow, p: Prepared, reads: (Reading | null)[]) {
       },
       remember(keys: string[], fact: Seen) { for (const k of keys) seen.set(k, fact) },
     }
-    const passages = passagesOf(doc.id)
-    const citeRows = new Map<string, { passage_id: string, quote: string }[]>()
-    const cites = (id: string) => citeRows.get(id) ?? citeRows.set(id, db.prepare('select passage_id, quote from evidence where fact_id = ? and project_id = ?').all(id, pid()) as { passage_id: string, quote: string }[]).get(id)!
-    const links: { fact: string, entity: string, role: FactEntityRole }[] = []
+    const links: { fact: string, entity: string, role: FactEntityRole, from?: string | null }[] = []
     const made: { id: string, entity: string, cls: ReturnType<typeof classify>, modelId: string | null }[] = []
-    for (const [i, g] of p.groups.entries()) {
-      const read = reads[i]
-      const r = p.results[i]!
-      if (!read) continue
+    // c206: one sentence the run read for several entities is stored once (shared/utils/store-once.ts: which copies are the same
+    // sentence and which entity keeps it). The keeping copies go through the checks below first, in the run's order; then every
+    // other copy goes through the same checks and, where it would have been made, becomes a link (fact_entities, linked_from) to
+    // the fact its keeping copy became: the new candidate, or the pending candidate it already was. The same twin test against
+    // the project's pending candidates on another page links instead of making a twin; canon keeps its own path (merged).
+    type Page = { id: string, name: string }
+    interface Ctx {
+      i: number, page: EntityRow, target: string, current: Fact[], currentIds: Set<string>, ownNames: string[], ownWords: Set<string>, names: Set<string>
+      isEntity: (n: string | null | undefined) => boolean, sentenceFacts: (passageId: string) => Fact[], factsOfPage: (id: string) => Fact[]
+      facts: ResultFact[], created: string[], skipped: Record<string, number>, linked: ResultLink[], same: number, merged: number, lost: number
+    }
+    const ctxs: Ctx[] = []
+    const contextOf = (i: number): Ctx => {
+      const g = p.groups[i]!, read = reads[i]!
       const page = read.page
-      const target = g.target.analysis
       const current = existingFactsOf(page)
       const ownNames = [...g.members.flatMap(m => [m.name, m.title, ...m.aliases]), ...namesOf(page)]
-      const ownWords = new Set(ownNames.flatMap(words))
       const names = new Set(ownNames.flatMap(n => [fold(n), bare(n)]))
-      const isEntity = (n: string | null | undefined) => !!n && (names.has(fold(n)) || names.has(bare(n)))
       // In-play facts of this sentence whose statement names the entity (a fact another entity's step wrote about it:
       // "Harrow Point contains the signal station run by Thomas Brandt"). Facts that only share the sentence never count.
       const bySentence = new Map<string, Fact[]>()
-      const sentenceFacts = (passageId: string) => bySentence.get(passageId) ?? bySentence.set(passageId, (db.prepare(`select distinct f.* from facts f join evidence e on e.fact_id = f.id where f.project_id = ? and e.passage_id = ? and f.status in ('canon', 'pending')`).all(pid(), passageId) as unknown as Fact[]).filter(e => namesIn(e.statement, ownNames))).get(passageId)!
       const otherFacts = new Map<string, Fact[]>()
-      const factsOfPage = (id: string) => otherFacts.get(id) ?? otherFacts.set(id, pages.some(e => e.id === id) ? existingFactsOf(getEntity(id)) : []).get(id)!
-      const facts: ResultFact[] = [], created: string[] = [], skipped: Record<string, number> = {}
-      let same = 0, merged = 0, lost = 0
-      const count = (status: string) => { if (status === 'canon') merged++; else if (status === 'pending') same++; else skipped[status] = (skipped[status] ?? 0) + 1 }
-      for (const f of read.kept) {
-        const otherPage = pageOf(f.isSubject ? f.object : f.subject)
-        const resolve = (n: string | null) => n ? (isEntity(n) ? target : pageOf(n)?.analysis ?? n) : null
-        const c = { ...f, subject: resolve(f.subject)!, object: resolve(f.object), speaker: resolve(f.speaker), participants: f.participants.map(n => resolve(n)!) }
-        const role: FactEntityRole = f.isSubject ? 'subject' : isEntity(f.speaker) ? 'speaker' : 'participant'
-        const hit = findQuotePassage(passages, f.quote, f.passage_id)
-        if (!hit) { lost++; continue }
-        const { keys, tFrom, tTo, day } = identity.keysOf({ ...c, time: c.time ?? undefined })
-        const already = identity.already(keys)
-        if (already) { count(already.status); continue }
-        // The AI's "same" cannot hide another answer. Sentences/claims carry their answer in the statement (c184 gives them
-        // empty value/object columns); reworded equivalents continue through the relation/coverage checks below.
-        const sameAs = f.compares?.relation === 'same' ? db.prepare(`select * from facts where id = ? and project_id = ? and status in ('canon', 'pending')`).get(f.compares.fact_id, pid()) as unknown as Fact | undefined : undefined
-        if (sameAs && fold(sameAs.predicate) === fold(c.predicate) && fold(sameAs.value) === fold(c.value) && fold(sameAs.object) === fold(c.object)
-          && (factShape(c) === 'attribute' || fold(sameAs.statement) === fold(c.statement))
-          && !created.includes(sameAs.id) && cites(sameAs.id).some(x => x.passage_id === hit.passage.id)) { count(sameAs.status); continue }
-        const other = f.isSubject ? f.object : f.subject
-        const q = fold(hit.quote)
-        const pool = [...new Map([...current, ...(otherPage && otherPage.id !== page.id ? factsOfPage(otherPage.id) : []), ...sentenceFacts(hit.passage.id)].map(e => [e.id, e])).values()]
-          .filter(e => !created.includes(e.id))
-        // Facts citing this sentence with an overlapping quote.
-        const near = pool.filter(e => (e.kind === 'claim' && !!e.speaker) === (c.kind === 'claim' && !!c.speaker)
-          && (!(c.kind === 'claim' && c.speaker) || fold(e.speaker) === fold(c.speaker))
-          && cites(e.id).some(x => x.passage_id === hit.passage.id && (fold(x.quote).includes(q) || q.includes(fold(x.quote)))))
-        // The same two sides and the same relation, read from either side ("Thomas owns the ferry" / "The ferry belongs to Thomas").
-        const rel = relationOf(c)
-        const twin = rel ? near.find(e => relationOf(e) === rel) : undefined
-        if (twin) { count(twin.status); continue }
-        const cover = coveredBy(c, near, new Set([...ownWords, ...(otherPage ? words(`${other ?? ''} ${otherPage.analysis}`) : [])]))
-        if (cover) { count(cover.some(e => e.status === 'canon') ? 'canon' : 'pending'); continue }
-        const factId = newId('fact')
-        identity.remember(keys, { id: factId, status: 'pending' })
-        const precision = c.time ? (c.time.precision ?? 'exact') : null
-        const objectType = !f.isSubject && c.object === target ? page.kind : f.isSubject && otherPage ? otherPage.kind : (c.object_type ?? null)
-        db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence, origin, model_id,
-          created_at, project_id, subject_type, object_type, created_by, proposed_by_token, proposed_by_user, speaker, participants) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(factId, c.kind, c.subject, c.predicate, c.object ?? null, c.value ?? null, c.statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, c.confidence ?? null,
-            `entity-run:${run.id}`, read.modelId, now(), pid(), f.isSubject ? page.kind : (otherPage?.kind ?? c.subject_type ?? null), c.object ? objectType : null, user.id, agent?.token_id ?? null, agent ? user.id : null, c.speaker, JSON.stringify(c.participants))
-        db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
-          .run(newId('ev'), factId, doc.id, hit.passage.id, hit.quote, pid())
-        links.push({ fact: factId, entity: page.id, role })
-        // The other side, when it is a page of its own (or another entity of this run).
-        if (otherPage && otherPage.id !== page.id) links.push({ fact: factId, entity: otherPage.id, role: f.isSubject ? 'object' : 'subject' })
-        for (const n of [f.speaker, ...f.participants]) {
-          const participant = pageOf(n)
-          if (participant) links.push({ fact: factId, entity: participant.id, role: n === f.speaker ? 'speaker' : 'participant' })
-        }
-        const row = db.prepare('select * from facts where id = ?').get(factId) as unknown as Fact
-        const cls = classify(row, current, f.compares)
-        made.push({ id: factId, entity: page.id, cls, modelId: read.modelId })
-        created.push(factId)
-        facts.push({ id: factId, statement: c.statement, quote: hit.quote, line: hit.passage.start_line, ...cls })
+      return ctxs[i] = {
+        i, page, target: g.target.analysis, current, currentIds: new Set(current.map(f => f.id)), ownNames, ownWords: new Set(ownNames.flatMap(words)), names,
+        isEntity: n => !!n && (names.has(fold(n)) || names.has(bare(n))),
+        sentenceFacts: passageId => bySentence.get(passageId) ?? bySentence.set(passageId, (db.prepare(`select distinct f.* from facts f join evidence e on e.fact_id = f.id where f.project_id = ? and e.passage_id = ? and f.status in ('canon', 'pending')`).all(pid(), passageId) as unknown as Fact[]).filter(e => namesIn(e.statement, ownNames))).get(passageId)!,
+        factsOfPage: id => otherFacts.get(id) ?? otherFacts.set(id, pages.some(e => e.id === id) ? existingFactsOf(getEntity(id)) : []).get(id)!,
+        facts: [], created: [], skipped: {}, linked: [], same: 0, merged: 0, lost: 0,
       }
-      Object.assign(r, { status: 'done', facts, created_ids: created, same, merged, skipped })
-      r.dropped.quote_not_found += lost
+    }
+    const count = (x: Ctx, status: string) => { if (status === 'canon') x.merged++; else if (status === 'pending') x.same++; else x.skipped[status] = (x.skipped[status] ?? 0) + 1 }
+    // The page each candidate of this run was made for, and the page an older pending candidate sits on (its subject or speaker
+    // link first, a real page before a stub).
+    const madeOn = new Map<string, Page & { ctx: number }>()
+    const homeOf = (factId: string): Page | null => madeOn.get(factId) ?? (db.prepare(`select e.id, e.name from fact_entities fe join entities e on e.id = fe.entity_id where fe.fact_id = ? and fe.project_id = ? and fe.linked_from is null
+      order by case when e.origin = 'stub' then 1 else 0 end, case fe.role when 'speaker' then 0 when 'subject' then 1 else 2 end, fe.rowid limit 1`).get(factId, pid()) as Page | undefined) ?? null
+    // A fact this run made for another entity is not on this page yet, even when this page's context (built after it was
+    // inserted) lists it because its statement names the page: that copy becomes a link.
+    const onPage = (x: Ctx, factId: string) => (x.currentIds.has(factId) && (madeOn.get(factId)?.ctx ?? x.i) === x.i) || x.created.includes(factId) || x.linked.some(l => l.id === factId)
+      || !!db.prepare('select 1 from fact_entities where fact_id = ? and entity_id = ? and project_id = ?').get(factId, x.page.id, pid())
+    type Outcome = { kind: 'created' | 'linked', id: string } | { kind: 'existing', id: string, status: string } | { kind: 'lost' }
+    /** This page shows the fact another page keeps: a link (object when the page is the fact's object, else participant). */
+    const linkHere = (x: Ctx, factId: string, from: Page | null, copy: { statement: string, quote: string, line: number | null }): Outcome => {
+      if (onPage(x, factId)) { x.same++; return { kind: 'existing', id: factId, status: 'pending' } }
+      const kept = db.prepare('select object from facts where id = ?').get(factId) as { object: string | null } | undefined
+      const role: FactEntityRole = kept?.object && (x.isEntity(kept.object) || normName(kept.object) === normName(x.target)) ? 'object' : 'participant'
+      links.push({ fact: factId, entity: x.page.id, role, from: from?.id ?? null })
+      x.linked.push({ id: factId, statement: copy.statement, quote: copy.quote, line: copy.line, from })
+      return { kind: 'linked', id: factId }
+    }
+    /** A fact the checks found: made by another entity of this run = a link to it; else counted as before (same, merged, skipped). */
+    const settle = (x: Ctx, found: { id: string, status: string }, copy: Parameters<typeof linkHere>[3]): Outcome => {
+      const run = madeOn.get(found.id)
+      if (run && run.ctx !== x.i) return linkHere(x, found.id, run, copy)
+      count(x, found.status)
+      return { kind: 'existing', id: found.id, status: found.status }
+    }
+    // What a copy that isn't kept does with its keeping copy's outcome: link to the candidate it is (new, or pending already, or
+    // the fact it was linked to); a person's rejection of it stands for this copy too; canon (or a lost quote) = its own checks.
+    type LinkTo = { fact: string, from: Page | null } | { skip: string } | null
+    const linkToOf = (k: Outcome | undefined): LinkTo => {
+      if (!k || k.kind === 'lost') return null
+      if (k.kind !== 'existing') return { fact: k.id, from: homeOf(k.id) }
+      if (k.status === 'pending') return { fact: k.id, from: homeOf(k.id) }
+      return k.status === 'canon' ? null : { skip: k.status }
+    }
+    const passages = passagesOf(doc.id)
+    const citeRows = new Map<string, { passage_id: string, quote: string }[]>()
+    const cites = (id: string) => citeRows.get(id) ?? citeRows.set(id, db.prepare('select passage_id, quote from evidence where fact_id = ? and project_id = ?').all(id, pid()) as { passage_id: string, quote: string }[]).get(id)!
+    const pendingHere = db.prepare(`select f.id, f.statement, f.kind, f.speaker, e.quote from facts f join evidence e on e.fact_id = f.id
+      where f.project_id = ? and f.status = 'pending' and e.passage_id = ? and e.repinned_to is null order by f.rowid`)
+    type Copy = { i: number, f: Reading['kept'][number], hit: { passage: { id: string, text: string, start_line: number | null }, quote: string } | undefined }
+    const consider = (x: Ctx, { f, hit }: Copy, linkTo: LinkTo): Outcome => {
+      const g = p.groups[x.i]!
+      const read = reads[x.i]!
+      const page = x.page
+      const otherPage = pageOf(f.isSubject ? f.object : f.subject)
+      const resolve = (n: string | null) => n ? (x.isEntity(n) ? x.target : pageOf(n)?.analysis ?? n) : null
+      const c = { ...f, subject: resolve(f.subject)!, object: resolve(f.object), speaker: resolve(f.speaker), participants: f.participants.map(n => resolve(n)!) }
+      const role: FactEntityRole = f.isSubject ? 'subject' : x.isEntity(f.speaker) ? 'speaker' : 'participant'
+      if (!hit) { x.lost++; return { kind: 'lost' } }
+      const copy = { statement: c.statement, quote: hit.quote, line: hit.passage.start_line }
+      const { keys, tFrom, tTo, day } = identity.keysOf({ ...c, time: c.time ?? undefined })
+      const already = identity.already(keys)
+      if (already) return settle(x, already, copy)
+      // The AI's "same" cannot hide another answer. Sentences/claims carry their answer in the statement (c184 gives them
+      // empty value/object columns); reworded equivalents continue through the relation/coverage checks below.
+      const sameAs = f.compares?.relation === 'same' ? db.prepare(`select * from facts where id = ? and project_id = ? and status in ('canon', 'pending')`).get(f.compares.fact_id, pid()) as unknown as Fact | undefined : undefined
+      if (sameAs && fold(sameAs.predicate) === fold(c.predicate) && fold(sameAs.value) === fold(c.value) && fold(sameAs.object) === fold(c.object)
+        && (factShape(c) === 'attribute' || fold(sameAs.statement) === fold(c.statement))
+        && !x.created.includes(sameAs.id) && cites(sameAs.id).some(ev => ev.passage_id === hit.passage.id)) return settle(x, sameAs, copy)
+      const other = f.isSubject ? f.object : f.subject
+      const q = fold(hit.quote)
+      const pool = [...new Map([...x.current, ...(otherPage && otherPage.id !== page.id ? x.factsOfPage(otherPage.id) : []), ...x.sentenceFacts(hit.passage.id)].map(e => [e.id, e])).values()]
+        .filter(e => !x.created.includes(e.id))
+      // Facts citing this sentence with an overlapping quote.
+      const near = pool.filter(e => (e.kind === 'claim' && !!e.speaker) === (c.kind === 'claim' && !!c.speaker)
+        && (!(c.kind === 'claim' && c.speaker) || fold(e.speaker) === fold(c.speaker))
+        && cites(e.id).some(ev => ev.passage_id === hit.passage.id && (fold(ev.quote).includes(q) || q.includes(fold(ev.quote)))))
+      // The same two sides and the same relation, read from either side ("Thomas owns the ferry" / "The ferry belongs to Thomas").
+      const rel = relationOf(c)
+      const twin = rel ? near.find(e => relationOf(e) === rel) : undefined
+      if (twin) return settle(x, twin, copy)
+      const cover = coveredBy(c, near, new Set([...x.ownWords, ...(otherPage ? words(`${other ?? ''} ${otherPage.analysis}`) : [])]))
+      if (cover) {
+        // Covered only by candidates other entities of this run made: a link to the first; else counted as before.
+        const before = cover.filter(e => !madeOn.has(e.id) || madeOn.get(e.id)!.ctx === x.i)
+        if (!before.length) return settle(x, { id: cover[0]!.id, status: 'pending' }, copy)
+        count(x, before.some(e => e.status === 'canon') ? 'canon' : 'pending')
+        return { kind: 'existing', id: before[0]!.id, status: before.some(e => e.status === 'canon') ? 'canon' : 'pending' }
+      }
+      // c206: the same sentence another entity keeps (this run's keeping copy, or a pending candidate on another page).
+      if (linkTo && 'skip' in linkTo) { count(x, linkTo.skip); return { kind: 'existing', id: '', status: linkTo.skip } }
+      if (linkTo) return linkHere(x, linkTo.fact, linkTo.from, copy)
+      const spoken = c.kind === 'claim' && !!c.speaker
+      const pending = (pendingHere.all(pid(), hit.passage.id) as { id: string, statement: string, kind: string, speaker: string | null, quote: string }[])
+        .find(e => !onPage(x, e.id) && isTwin({ passage: hit.passage.id, quote: hit.quote, statement: c.statement, spoken }, { passage: hit.passage.id, quote: e.quote, statement: e.statement, spoken: e.kind === 'claim' && !!e.speaker }))
+      if (pending) return linkHere(x, pending.id, homeOf(pending.id), copy)
+      const factId = newId('fact')
+      identity.remember(keys, { id: factId, status: 'pending' })
+      const precision = c.time ? (c.time.precision ?? 'exact') : null
+      const objectType = !f.isSubject && c.object === x.target ? page.kind : f.isSubject && otherPage ? otherPage.kind : (c.object_type ?? null)
+      db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence, origin, model_id,
+        created_at, project_id, subject_type, object_type, created_by, proposed_by_token, proposed_by_user, speaker, participants) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(factId, c.kind, c.subject, c.predicate, c.object ?? null, c.value ?? null, c.statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, c.confidence ?? null,
+          `entity-run:${run.id}`, read.modelId, now(), pid(), f.isSubject ? page.kind : (otherPage?.kind ?? c.subject_type ?? null), c.object ? objectType : null, user.id, agent?.token_id ?? null, agent ? user.id : null, c.speaker, JSON.stringify(c.participants))
+      db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
+        .run(newId('ev'), factId, doc.id, hit.passage.id, hit.quote, pid())
+      links.push({ fact: factId, entity: page.id, role })
+      // The other side, when it is a page of its own (or another entity of this run).
+      if (otherPage && otherPage.id !== page.id) links.push({ fact: factId, entity: otherPage.id, role: f.isSubject ? 'object' : 'subject' })
+      for (const n of [f.speaker, ...f.participants]) {
+        const participant = pageOf(n)
+        if (participant) links.push({ fact: factId, entity: participant.id, role: n === f.speaker ? 'speaker' : 'participant' })
+      }
+      const row = db.prepare('select * from facts where id = ?').get(factId) as unknown as Fact
+      const cls = classify(row, x.current, f.compares)
+      made.push({ id: factId, entity: page.id, cls, modelId: read.modelId })
+      madeOn.set(factId, { id: page.id, name: g.target.name, ctx: x.i })
+      x.created.push(factId)
+      x.facts.push({ id: factId, statement: c.statement, quote: hit.quote, line: hit.passage.start_line, ...cls })
+      return { kind: 'created', id: factId }
+    }
+    // The run's facts, each with its passage, and the plan: which copies are one sentence and which entity keeps it.
+    const copies: Copy[] = p.groups.flatMap((_, i) => (reads[i]?.kept ?? []).map(f => ({ i, f, hit: findQuotePassage(passages, f.quote, f.passage_id) })))
+    const groupNames = p.groups.map(g => [...g.members.flatMap(x => [x.name, x.title, ...x.aliases]), g.target.name, ...g.target.aliases])
+    const kept = keptNameOf()
+    const entityOf = (n: string | null | undefined) => (n ? p.groups.findIndex((g, k) => !!reads[k] && (groupNames[k]!.some(x => fold(x) === fold(n) || bare(x) === bare(n)) || normName(kept(n)) === normName(g.target.analysis))) : -1)
+    const plan = storeOncePlan(copies.map((x, k) => {
+      const spoken = x.f.kind === 'claim' && !!x.f.speaker
+      const about = entityOf(spoken ? x.f.speaker : x.f.subject)
+      return { entity: x.i, about: about >= 0 ? about : null, passage: x.hit?.passage.id ?? `lost:${k}`, quote: x.hit?.quote ?? x.f.quote, statement: x.f.statement, spoken }
+    }), p.groups.map((g, k) => ({ names: groupNames[k]!, character: g.target.kind === 'character', mentions: mentionCount(doc.content, groupNames[k]!) })))
+    const outcomes: (Outcome | undefined)[] = []
+    for (const [i] of p.groups.entries()) {
+      if (!reads[i]) continue
+      const x = contextOf(i)
+      copies.forEach((copy, k) => { if (copy.i === i && plan.keeper[k] === k) outcomes[k] = consider(x, copy, null) })
+    }
+    copies.forEach((copy, k) => { if (plan.keeper[k] !== k) outcomes[k] = consider(ctxs[copy.i]!, copy, linkToOf(outcomes[plan.keeper[k]!])) })
+    for (const x of ctxs) {
+      if (!x) continue
+      Object.assign(p.results[x.i]!, { status: 'done', facts: x.facts, created_ids: x.created, same: x.same, merged: x.merged, skipped: x.skipped, linked: x.linked })
+      p.results[x.i]!.dropped.quote_not_found += x.lost
     }
     // A planned page is written only with a fact of its own, or when a person ticked its name (a name-only stub).
     const linked = new Set(links.map(l => l.entity))
@@ -887,7 +983,7 @@ function storeAll(run: RunRow, p: Prepared, reads: (Reading | null)[]) {
       r.entity = { id: t.id, name: t.name, created: true }
     }
     const exists = new Set(listEntities().map(e => e.id))
-    for (const l of links) if (exists.has(l.entity)) linkFact(l.fact, l.entity, l.role)
+    for (const l of links) if (exists.has(l.entity)) l.from === undefined ? linkFact(l.fact, l.entity, l.role) : linkTwin(l.fact, l.entity, l.role, l.from && exists.has(l.from) ? l.from : null)
     // Use c184's shared role rules on new candidates only. Do not run its project-wide relinking side effect here: generation
     // must leave every existing fact's links intact, including canon and rejected suggestions.
     const ids = made.map(m => m.id)
@@ -897,8 +993,9 @@ function storeAll(run: RunRow, p: Prepared, reads: (Reading | null)[]) {
     db.prepare(`update entity_runs set status = 'done', results = ?, updated_at = ? where id = ? and status = 'extracting'`).run(JSON.stringify(p.results), now(), run.id)
     const sum = (k: 'same' | 'merged') => p.results.reduce((n, r) => n + r[k], 0)
     audit('entity.run_done', 'entity_run', run.id, {
-      document_id: doc.id, instruction: run.instruction, entities: p.results.map(r => ({ entity_id: r.entity?.id ?? null, name: r.entity?.name ?? r.name, created: r.entity?.created ?? false, facts: r.created_ids.length, status: r.status })),
-      created: p.results.reduce((n, r) => n + r.created_ids.length, 0), same: sum('same'), merged: sum('merged'),
+      document_id: doc.id, instruction: run.instruction,
+      entities: p.results.map(r => ({ entity_id: r.entity?.id ?? null, name: r.entity?.name ?? r.name, created: r.entity?.created ?? false, facts: r.created_ids.length, linked: r.linked?.length ?? 0, ...(r.linked?.length && { linked_fact_ids: r.linked.map(l => l.id) }), status: r.status })),
+      created: p.results.reduce((n, r) => n + r.created_ids.length, 0), linked: p.results.reduce((n, r) => n + (r.linked?.length ?? 0), 0), same: sum('same'), merged: sum('merged'),
     })
   })
 }

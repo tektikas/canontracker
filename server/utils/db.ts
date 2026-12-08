@@ -620,7 +620,10 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   // entity_runs.unsupported_words (c192f): JSON array of the words and numbers an instruction says that the document never
   // does ("40" in "Update Lena: Lena is 40 years old."), as typed, so the dialog says the text doesn't say them and the box
   // never adds facts; null on runs from before it and on runs without an instruction (entity-generation.ts readNames).
-  ['entity_runs', 'unsupported_words', 'text']] as const
+  ['entity_runs', 'unsupported_words', 'text'],
+  // fact_entities.linked_from (c206): on a link Create entity made instead of a second copy of the same sentence (shared/utils/
+  // store-once.ts), the page that keeps the fact; null on every other link. Read as "Linked from <page>" / "Also on: <page>".
+  ['fact_entities', 'linked_from', 'text']] as const
 
 // The connection is shared only once it is fully set up: if the upgrade fails, it is closed and the next request tries again.
 // A refused database (guardSchema) is never opened for writing, and stays refused.
@@ -1140,6 +1143,8 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
   const stale = canonIds.length ? new Map(staleCanonCitations(canonIds).map(c => [c.evidence_id, c])) : new Map<string, StaleCitation>()
   // timeline_id: where the fact lives (server/utils/timelines.ts: its override ?? its document's ?? main); timeline_set: a person set it on the fact.
   const timelines = facts.length ? timelineView() : undefined
+  // c206: the pages a fact shows on only as a link (Create entity stored the sentence once), and the page that keeps it.
+  const twins = twinLinksOf(facts.map(f => f.id))
   return facts.map((f) => {
     const all = (ev.all(f.id) as unknown as (EvidenceRow & { folder_id: string | null, source_json: string })[]).map(({ folder_id, source_json, ...e }) => {
       const c = stale.get(e.id)
@@ -1155,7 +1160,8 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
     // Rejected by the system for a newer version of its source (importer.ts): why, and that version (to link to it).
     // support_lost (c181): canon only; a quote is gone from the latest version of its source (or now repeated) and nobody kept it.
     // Derived from the citations, never stored, so a later version that restores the sentence clears it.
-    return { ...f, timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, support_lost: recheck === 'outdated', evidence, evidence_history, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null }
+    const twin = twins.get(f.id)
+    return { ...f, kept_on: twin?.kept_on ?? null, also_on: twin?.also_on ?? [], timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, support_lost: recheck === 'outdated', evidence, evidence_history, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null }
   })
 }
 // The cited document's standing (card c180): its type and Works state, read from its LATEST version (derived on every read, never
