@@ -17,33 +17,39 @@
 //      It serves the run's recorded replies (the names step's, and each entity's by its "Entity:" line) to a throwaway account's
 //      project holding only the target document, runs Create entity there (names step with the variant's names; then the kept
 //      names' facts), and writes <run dir>/grounded.json: what the app offered and stored. Grounding is therefore the app's own
-//      (quote found in the target, the cleaner, the orchestration's checks, the in-run dedup). For A it also checks that every
-//      request the app sends is byte-identical to the recorded one (byte_identity).
+//      (quote found in the target, the cleaner, the orchestration's checks, the in-run dedup). When the run's variant equals
+//      the app's (or A), it also checks whether every request the app sends is byte-identical to the recorded one (byte_identity).
 //   3. Turn the export's own stored run into the same shape (no model):
 //        node scripts/baseline-context-ab.mjs prod --out <new dir> --docs … --export … --document …
 //   Then score: node scripts/baseline-context-score.mjs <key.json> <run dirs…> (key: scripts/baseline-context-key.mjs).
 //
 // c205 levers (scripts/lib/levers.mjs), each ONE change against A, run and grounded the same way:
 //   G   the names step lists only the entities the story carries;  V   a claim keeps the belief verb the text gives it;
+//   G2  (c207) G's user line with a softer sentence: keeps role people, the places the story uses and a main character's own
+//       things; still cuts passing objects, shifts and crowds, passing real-world mentions and parts of a listed entity;
+//   G3  (c208) G2 + off-stage role mentions (a role/job person who matters to what happens counts even once or off-stage) and
+//       a naming sentence (use the text's own words, language and spelling; never translate or paraphrase a name, role or title);
+//   G4  (c208 step 3) G2 + off-stage role mentions (G3's updated sentence) and the naming sentence limited to named people and
+//       roles (never translate; unnamed non-role entities keep the app's wording rule);
 //   GV  G + V (GSV = S0 applied to GV's grounded run);  S1  one facts call per document, each fact tagged with its entities
 //       (2 calls: names, then `facts-all`; `ground` splits that answer by each fact's main entity, so the app grounds it per
 //       entity, and records the other tagged entities as links).
 //   4. S0, no model call: node scripts/baseline-context-ab.mjs s0 <grounded run dir> --out <new dir> [--mode exact|near] [--near 0.5]
 //      [--keeper named_first|subject] (subject = S0b: kept under the entity that opens the statement with its bare name)
 //      Twins across entities in the grounded run kept once (lib/levers.mjs dedupeAcross), links instead; run.json copied.
-//   `ground` checks every request the app sends against A's own bytes for the same document and entity (app_is_A), and for a
-//   lever run that the recorded request differs from A's only in the lever's text (only_lever).
+//   `ground` checks which variant the app's own requests equal (app_variant; never calls a v2 app "A"), and for a
+//   lever run that the recorded request differs from A (frozen v1) only in the lever's text (only_lever).
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { appFold, entityInput, ENTITY_FACTS_PROMPT, ENTITY_NAMES_PROMPT, estTokens, factsBody, loadInputs, namesBody, setupOf, sha256, variantInput, VARIANTS } from './lib/context-ab.mjs'
+import { appFold, entityInput, ENTITY_FACTS_PROMPT, ENTITY_NAMES_PROMPT, ENTITY_NAMES_PROMPT_V1, estTokens, factsBody, loadInputs, namesBody, setupOf, sha256, variantInput, VARIANTS } from './lib/context-ab.mjs'
 import { factShape } from '../shared/utils/attributes.ts'
 import { session } from './lib/context-ab-app.mjs'
-import { dedupeAcross, LEVER_VARIANTS, LEVERS, leverFactsBody, leverNamesBody, s1Body, s1Split } from './lib/levers.mjs'
+import { applyEdits, dedupeAcross, LEVER_VARIANTS, LEVERS, leverFactsBody, leverNamesBody, NAMES_SYSTEM_EDITS, NO_INSTRUCTION_A, NO_INSTRUCTION_G, s1Body, s1Split, V_SYSTEM_EDITS } from './lib/levers.mjs'
 
 const ALL_VARIANTS = [...VARIANTS, ...LEVER_VARIANTS]
-const usage = 'node scripts/baseline-context-ab.mjs <A|B|C|G|V|GV|S1|prod> --out <dir> --docs <documents.json> --export <export.json> --document <filename> [options]\n'
+const usage = 'node scripts/baseline-context-ab.mjs <A|B|C|G|G2|G3|G4|V|GV|S1|prod> --out <dir> --docs <documents.json> --export <export.json> --document <filename> [options]\n'
   + '       node scripts/baseline-context-ab.mjs ground <run dir> --app <url> --replay-port <port> --docs … --export … --document …\n'
   + '       node scripts/baseline-context-ab.mjs s0 <grounded run dir> --out <dir> [--mode exact|near] [--near 0.5] --docs … --export … --document …'
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -193,10 +199,13 @@ async function ground(dir) {
   const request = file => readFileSync(join(runDir, 'requests', `${file}.json`), 'utf8')
   const callOf = file => meta.calls.find(c => c.file === file)
   // The kept names' facts replies by their "Entity:" line (the facts message's first line, the same for every variant).
-  // A's own requests for this document (what the app must send, whatever the variant) and, for S1, its one answer split by entity.
+  // A (frozen v1) and every single-doc lever's names/facts bytes for this document, so ground identifies which variant the app's
+  // own requests equal (app_variant) and checks that a lever run differs from A only in the lever (only_lever).
   const doc = { title: target.title, text: target.content }
   const aNames = JSON.stringify(namesBody(runSetup, doc, ''))
+  const namesVariants = [['A', aNames], ...['G', 'G2', 'G3', 'G4'].map(v => [v, JSON.stringify(leverNamesBody(v, runSetup, doc))])]
   const aFacts = n => JSON.stringify(factsBody(runSetup, doc, entityInput(n, runSetup), ''))
+  const vFacts = n => JSON.stringify(leverFactsBody('V', runSetup, doc, entityInput(n, runSetup)))
   const s1 = meta.variant === 'S1'
   const split = s1 && reply('facts-all') && callOf('facts-all')?.status === 200 ? s1Split(reply('facts-all'), ticked.map(n => entityInput(n, runSetup))) : null
   const byEntity = new Map(ticked.map((n, i) => {
@@ -204,16 +213,17 @@ async function ground(dir) {
     const line = (s1 ? JSON.parse(aFacts(n)) : JSON.parse(request(file))).messages[1].content.split('\n')[0]
     return [line, { file, name: n.name, n }]
   }))
-  // A lever run's recorded request is A's with only the lever's text changed (G: the names system prompt and empty-box line;
-  // V: the facts system prompt). S1's one request is checked in the probe.
+  // A lever run's recorded request is A's (frozen v1) with only the lever's text changed (G..G4: the names system prompt and
+  // empty-box line; V: the facts system prompt). S1's one request is checked in the probe.
   const lever = LEVERS[meta.variant]
   const onlyLever = (recorded, a, step) => {
     const r = JSON.parse(recorded), x = JSON.parse(a)
     const changed = step === 'names' ? lever.names : lever.facts
     const sameRest = JSON.stringify({ ...r, messages: null }) === JSON.stringify({ ...x, messages: null })
     if (!changed) return recorded === a
-    if (step === 'names') return sameRest && r.messages[0].content !== x.messages[0].content && r.messages[1].content.replace('No instruction: list only the entities the story carries.', 'No instruction: list every entity.') === x.messages[1].content
-    return sameRest && r.messages[0].content !== x.messages[0].content && r.messages[1].content === x.messages[1].content
+    // The system prompt must be A's with exactly the lever's replacements applied (c207: not merely "different").
+    if (step === 'names') return sameRest && r.messages[0].content === applyEdits(x.messages[0].content, NAMES_SYSTEM_EDITS[lever.names], lever.names) && r.messages[1].content.replace(NO_INSTRUCTION_G, NO_INSTRUCTION_A) === x.messages[1].content
+    return sameRest && r.messages[0].content === applyEdits(x.messages[0].content, V_SYSTEM_EDITS, 'V') && r.messages[1].content === x.messages[1].content
   }
   const syntheticNames = JSON.stringify({ intent: 'create', names: ticked.map(n => ({ name: n.name, type: n.type, aliases: n.aliases, unnamed: n.unnamed, quote: n.quote, same_as: n.same_as ?? [] })) })
   const seen = []
@@ -230,16 +240,18 @@ async function ground(dir) {
     let body
     try { body = JSON.parse(raw) } catch { return send(res, 400, { error: { message: 'replay: not JSON' } }) }
     const system = body.messages?.[0]?.content ?? '', user = body.messages?.[1]?.content ?? ''
-    if (system.startsWith(ENTITY_NAMES_PROMPT)) {
+    if (system.startsWith(ENTITY_NAMES_PROMPT) || system.startsWith(ENTITY_NAMES_PROMPT_V1)) {
       // Phase "names": the variant's own names reply (as received); phase "facts": the kept entries, as the person's run offered them.
-      seen.push({ step: `names:${phase}`, sha256: sha256(raw), same_bytes: meta.variant === 'A' ? raw === request('names') : null, app_is_A: raw === aNames, only_lever: lever && phase === 'names' ? onlyLever(request('names'), aNames, 'names') : null })
+      const appNamesVar = namesVariants.find(([, b]) => raw === b)?.[0] ?? null
+      seen.push({ step: `names:${phase}`, sha256: sha256(raw), same_bytes: !s1 ? raw === request('names') : null, app_variant: appNamesVar, only_lever: lever && phase === 'names' ? onlyLever(request('names'), aNames, 'names') : null })
       if (phase === 'facts') return send(res, 200, envelope(syntheticNames))
       const r = reply('names')
       return r && callOf('names')?.status === 200 ? send(res, 200, r) : send(res, 503, { error: { message: 'replay: the recorded names call failed' } })
     }
     if (system.startsWith(ENTITY_FACTS_PROMPT)) {
       const hit = byEntity.get(user.split('\n')[0])
-      seen.push({ step: 'facts', entity: hit?.name ?? null, sha256: sha256(raw), same_bytes: meta.variant === 'A' && hit ? raw === request(hit.file) : null, app_is_A: !!hit && raw === aFacts(hit.n), only_lever: lever && !s1 && hit ? onlyLever(request(hit.file), aFacts(hit.n), 'facts') : null })
+      const appFactsVar = hit ? (raw === aFacts(hit.n) ? 'A' : raw === vFacts(hit.n) ? 'V' : null) : null
+      seen.push({ step: 'facts', entity: hit?.name ?? null, sha256: sha256(raw), same_bytes: !s1 && hit ? raw === request(hit.file) : null, app_variant: appFactsVar, only_lever: lever && !s1 && hit ? onlyLever(request(hit.file), aFacts(hit.n), 'facts') : null })
       if (s1) return split && hit ? send(res, 200, envelope(JSON.stringify(split.per.get(hit.name)))) : send(res, 503, { error: { message: 'replay: no successful recorded S1 answer' } })
       const r = hit && reply(hit.file)
       return r && callOf(hit.file)?.status === 200 ? send(res, 200, r) : send(res, 503, { error: { message: 'replay: no successful recorded reply for this entity' } })
@@ -273,6 +285,15 @@ async function ground(dir) {
     const appLinks = new Map()
     for (const r of done.results) for (const l of r.linked ?? []) appLinks.set(l.id, [...(appLinks.get(l.id) ?? []), r.name])
     const withAppLinks = f => (appLinks.has(f.id) ? { ...f, links: [...new Set([...(f.links ?? []), ...appLinks.get(f.id)])] } : f)
+    const unique = list => { const u = [...new Set(list)]; return u.length === 1 ? u[0] : null }
+    const namesSeen = seen.filter(s => s.step.startsWith('names:'))
+    const factsSeen = seen.filter(s => s.step === 'facts')
+    const namesVar = namesSeen.length ? unique(namesSeen.map(s => s.app_variant)) : null
+    const factsVar = factsSeen.length ? unique(factsSeen.map(s => s.app_variant)) : null
+    const APP_BY_PAIR = { 'A+A': 'A', 'G+A': 'G', 'G2+A': 'G2', 'G3+A': 'G3', 'G4+A': 'G4', 'A+V': 'V', 'G+V': 'GV' }
+    const appVariant = namesVar && factsVar ? (APP_BY_PAIR[`${namesVar}+${factsVar}`] ?? null) : null
+    const matchesApp = s => appVariant !== null && (s.step.startsWith('names:') ? s.app_variant === namesVar : s.app_variant === factsVar)
+    const checkBytes = !s1 && (meta.variant === appVariant || meta.variant === 'A')
     const grounded = {
       variant: meta.variant, source: 'app-replay', app_run: { names: first.id, facts: second.id }, answers,
       names: { offered: first.names.map(nameView), dropped: first.dropped_names },
@@ -280,12 +301,12 @@ async function ground(dir) {
         linked: (r.linked ?? []).map(l => ({ id: l.id, statement: l.statement, from: l.from?.name ?? null })),
         facts: r.facts.map(x => withAppLinks(withLinks(factView(byId.get(x.id), x), r.name))) })),
       requests: seen,
-      byte_identity: meta.variant === 'A' ? { checked: seen.length, identical: seen.filter(s => s.same_bytes).length, all: seen.length > 0 && seen.every(s => s.same_bytes) } : null,
-      app_is_A: { checked: seen.length, identical: seen.filter(s => s.app_is_A).length, all: seen.length > 0 && seen.every(s => s.app_is_A) },
+      byte_identity: checkBytes ? { checked: seen.length, identical: seen.filter(s => s.same_bytes).length, all: seen.length > 0 && seen.every(s => s.same_bytes) } : null,
+      app_variant: { variant: appVariant, names: namesVar, facts: factsVar, checked: seen.length, identical: seen.filter(matchesApp).length, all: seen.length > 0 && appVariant !== null && seen.every(matchesApp) },
       only_lever: lever && !s1 ? { checked: seen.filter(s => s.only_lever !== null).length, holds: seen.filter(s => s.only_lever).length, all: seen.filter(s => s.only_lever !== null).every(s => s.only_lever) } : null,
       ...(split && { s1: { unfiled: split.unfiled, linked_items: split.links.length } }),
     }
     write(runDir, 'grounded.json', grounded)
-    console.log(`grounded ${runDir}: ${grounded.names.offered.length} names offered, ${grounded.entities.reduce((t, e) => t + e.facts.length, 0)} facts stored${grounded.byte_identity ? `; byte identity ${grounded.byte_identity.identical}/${grounded.byte_identity.checked}` : ''}`)
+    console.log(`grounded ${runDir}: ${grounded.names.offered.length} names offered, ${grounded.entities.reduce((t, e) => t + e.facts.length, 0)} facts stored; app=${appVariant ?? 'unknown'}${grounded.byte_identity ? `; byte identity ${grounded.byte_identity.identical}/${grounded.byte_identity.checked}` : ''}`)
   } finally { server.close() }
 }

@@ -5,20 +5,24 @@
 // against the harness's replay on port+2) in a temporary working directory, and stops them at the end. Without --docs it builds a
 // small placeholder story and export of its own; with them it runs on that data (nothing leaves the temporary directory and
 // --keep, where the diff and the runs are written).
-//   1. The app's Create entity (names step, then the kept names' facts) and harness variant A answer the same queued replies;
-//      every request body A sends must be byte-identical to the app's (meta-fake's raw text of each request).
-//   2. B and C send the same model, effort, temperature and system prompts; C's user messages are A's with one block before
+//   1. The app's Create entity (names step, then the kept names' facts) and harness variant A (frozen entity-names-v1) answer
+//      the same queued replies; A's facts requests are byte-identical to the app's while A's names request differs (the app now
+//      ships G4 as entity-names-v2, verified byte-for-byte in step 5).
+//   2. B and C send the same model, effort, temperature and system prompts as A; C's user messages are A's with one block before
 //      "Document:"; B's document is the folder.
-//   3. `ground` replays A, B and C through the app: A's requests byte-identical again, and what A's grounding stores equals what
-//      the app stored in step 1 (statement and quote, per entity).
+//   3. `ground` replays A, B and C through the app: `app_variant` reports G4 (never calls a v2 app "A"), A's names differ from
+//      the v2 app while its facts match A's bytes, and what A's grounding stores equals what the app stored in step 1.
 //   4. `prod` + the key + the scorer: the export's own run reproduces the person's decisions exactly.
 // c205 levers (lib/levers.mjs), against the same queued replies:
-//   5. G, V, GV send A's requests with only the lever's text changed (G: the names system prompt and its empty-box line; V: the
-//      facts system prompt), every other request byte-identical to A's; S1 sends A's names request and ONE facts request (the
-//      S1 prompt, every kept entity listed, A's document text).
-//   6. `ground` replays them through the app: the app's own requests are A's bytes (app_is_A), the recorded ones differ only in
-//      the lever (only_lever); V and G store what A stored (same replies); S1's one answer, split by each fact's main entity,
-//      stores A's facts once with the tagged links (placeholder data).
+//   5. G, G2, G3, G4, V, GV send A's (frozen v1) requests with only the lever's text changed (G, G2, G3, G4: the names system
+//      prompt and its empty-box line; V: the facts system prompt; each system prompt exactly A's with the lever's replacements,
+//      G2's exactly G's with its one sentence replaced, and G3's/G4's exactly G2's with G2's sentence updated and the naming
+//      sentence added), every other request byte-identical to A's; G4's requests are byte-identical to the v2 app's (names and
+//      facts); S1 sends A's names request and ONE facts request (the S1 prompt, every kept entity listed, A's document text).
+//   6. `ground` replays them through the app: the app's own requests equal G4 (app_variant), G4's recorded requests are byte-
+//      identical to the app's (byte_identity), the recorded lever requests differ from A (frozen v1) only in the lever
+//      (only_lever); V and G..G4 store what A stored (same replies); S1's one answer, split by each fact's main entity, stores
+//      A's facts once with the tagged links (placeholder data).
 //   7. S0 (dedupeAcross) on a small grounded run: exact twins, a claim kept under its speaker, a near twin only in near mode, an
 //      unnamed twin kept under the entity read first, a non-twin untouched; `s0` on ground A keeps every fact or links it; the
 //      scorer's linked view and duplicate counts run on every variant.
@@ -31,9 +35,9 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { ENTITY_NAMES_PROMPT, kept, loadInputs } from './lib/context-ab.mjs'
+import { ENTITY_NAMES_PROMPT, ENTITY_NAMES_PROMPT_V1, kept, loadInputs } from './lib/context-ab.mjs'
 import { session } from './lib/context-ab-app.mjs'
-import { dedupeAcross, LEVERS, NO_INSTRUCTION_A, NO_INSTRUCTION_G } from './lib/levers.mjs'
+import { applyEdits, appNamesMatchesG4, dedupeAcross, G_SYSTEM_EDITS, G2_SYSTEM_EDITS, G3_FROM_G2_EDITS, G4_FROM_G2_EDITS, G4_SYSTEM_EDITS, LEVERS, NAMES_SYSTEM_EDITS, NO_INSTRUCTION_A, NO_INSTRUCTION_G, V_SYSTEM_EDITS } from './lib/levers.mjs'
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { docs: { type: 'string' }, export: { type: 'string' }, document: { type: 'string' }, keep: { type: 'string' } } })
 const port = Number(positionals[0])
@@ -46,6 +50,7 @@ const work = keep ? mkdtempSync(join(keep, 'work-')) : mkdtempSync(join(tmpdir()
 const out = keep ?? work
 const check = (label, cond, detail = '') => { assert.ok(cond, `${label} ${detail}`); console.log(`ok  ${label}`) }
 const MODEL = 'canontracker-extract'
+check('app entity-names-v2 prompt equals G4 applied to frozen entity-names-v1, byte for byte', appNamesMatchesG4() && ENTITY_NAMES_PROMPT === applyEdits(ENTITY_NAMES_PROMPT_V1, G4_SYSTEM_EDITS, 'G4'))
 
 // ---------------------------------------------------------------------------------------------- Inputs
 let docsPath = values.docs && resolve(values.docs), exportPath = values.export && resolve(values.export), filename = values.document
@@ -149,15 +154,15 @@ try {
   await harness(['A', '--out', dirs.A], { CT_AB_BASE_URL: `${fake}/v1`, CT_AB_API_KEY: 'contract-fixture-only' })
   const harnessReqs = (await fakeCall('/_requests', null, 'GET')).requests.filter(r => r.path.endsWith('/chat/completions'))
   const entityLine = r => r.body.messages[1].content.split('\n')[0]
-  const keyOf = r => (r.body.messages[0].content.startsWith(ENTITY_NAMES_PROMPT) ? 'names' : entityLine(r))
-  const diff = []
-  for (const h of harnessReqs) {
+  const keyOf = r => (r.body.messages[0].content.startsWith(ENTITY_NAMES_PROMPT) || r.body.messages[0].content.startsWith(ENTITY_NAMES_PROMPT_V1) ? 'names' : entityLine(r))
+  const diffAgainstApp = reqs => reqs.map(h => {
     const a = appReqs.find(r => keyOf(r) === keyOf(h))
-    diff.push({ request: keyOf(h), app_bytes: a?.raw.length ?? null, harness_bytes: h.raw.length, identical: !!a && a.raw === h.raw, first_difference: a && a.raw !== h.raw ? [...h.raw].findIndex((c, i) => c !== a.raw[i]) : null })
-  }
-  writeFileSync(join(out, 'byte-identity.json'), `${JSON.stringify({ app_requests: appReqs.length, harness_requests: harnessReqs.length, diff }, null, 2)}\n`)
-  console.log(diff.map(d => `   ${d.identical ? 'same' : 'DIFF'}  ${d.harness_bytes} bytes  ${d.request.slice(0, 70)}`).join('\n'))
-  check('A: request bodies byte-identical to the app\'s', diff.length === appReqs.length && diff.every(d => d.identical), JSON.stringify(diff.filter(d => !d.identical)))
+    return { request: keyOf(h), app_bytes: a?.raw.length ?? null, harness_bytes: h.raw.length, identical: !!a && a.raw === h.raw, first_difference: a && a.raw !== h.raw ? [...h.raw].findIndex((c, i) => c !== a.raw[i]) : null }
+  })
+  const diffA = diffAgainstApp(harnessReqs)
+  check('A (frozen v1): names request differs from the v2 app, facts requests byte-identical to the app\'s',
+    diffA.length === appReqs.length && diffA.find(d => d.request === 'names')?.identical === false && diffA.filter(d => d.request !== 'names').every(d => d.identical),
+    JSON.stringify(diffA))
 
   // 2. B and C: only the input changes.
   for (const v of ['B', 'C']) {
@@ -214,7 +219,29 @@ try {
       const { messages: m1, ...rest1 } = r.body, { messages: m0, ...rest0 } = a.body
       assert.deepEqual(rest1, rest0, `${v}: model, temperature and effort as A`)
       assert.notEqual(m1[0].content, m0[0].content, `${v}: the system prompt changed`)
+      assert.equal(m1[0].content, applyEdits(m0[0].content, isNames ? NAMES_SYSTEM_EDITS[lever.names] : V_SYSTEM_EDITS, v), `${v}: the system prompt is A's with exactly the lever's replacements`)
+      if (isNames && lever.names === 'G2') {
+        const g = applyEdits(m0[0].content, G_SYSTEM_EDITS, 'G')
+        assert.equal(m1[0].content, applyEdits(g, [[G_SYSTEM_EDITS[0][1], G2_SYSTEM_EDITS[0][1]]], 'G→G2'), 'G2: G\'s system prompt with only its one sentence replaced')
+        check('G2: differs from G only in its one system sentence; the user message is G\'s', true)
+      }
+      if (isNames && lever.names === 'G3') {
+        const g2 = applyEdits(m0[0].content, G2_SYSTEM_EDITS, 'G2')
+        assert.equal(m1[0].content, applyEdits(g2, G3_FROM_G2_EDITS, 'G2→G3'), 'G3: G2\'s system prompt with only G2\'s sentence updated and the naming sentence added')
+        check('G3: differs from G2 only in G2\'s sentence and the added naming sentence; the user message is G\'s', true)
+      }
+      if (isNames && lever.names === 'G4') {
+        const g2 = applyEdits(m0[0].content, G2_SYSTEM_EDITS, 'G2')
+        assert.equal(m1[0].content, applyEdits(g2, G4_FROM_G2_EDITS, 'G2→G4'), 'G4: G2\'s system prompt with only G2\'s sentence updated and the role-only naming sentence added')
+        check('G4: differs from G2 only in G2\'s sentence and the added role-only naming sentence; the user message is G\'s', true)
+      }
       assert.equal(isNames ? m1[1].content.replace(NO_INSTRUCTION_G, NO_INSTRUCTION_A) : m1[1].content, m0[1].content, `${v}: the user message as A's${isNames ? ' but its empty-box line' : ''}`)
+    }
+    if (v === 'G4') {
+      const diff = diffAgainstApp(reqs)
+      writeFileSync(join(out, 'byte-identity.json'), `${JSON.stringify({ variant: 'G4', app_requests: appReqs.length, harness_requests: reqs.length, diff }, null, 2)}\n`)
+      console.log(diff.map(d => `   ${d.identical ? 'same' : 'DIFF'}  ${d.harness_bytes} bytes  ${d.request.slice(0, 70)}`).join('\n'))
+      check('G4: request bodies byte-identical to the app\'s (entity-names-v2 = G4)', diff.length === appReqs.length && diff.every(d => d.identical), JSON.stringify(diff.filter(d => !d.identical)))
     }
     check(`${v}: only the lever's text differs from A (names ${lever.names ? 'changed' : 'byte-identical'}, facts ${lever.facts ? 'changed' : 'byte-identical'})`, true)
   }
@@ -231,11 +258,14 @@ try {
     await harness(['ground', dirs[v], '--app', app, '--replay-port', String(port + 2)])
     const g = JSON.parse(readFileSync(join(dirs[v], 'grounded.json'), 'utf8'))
     check(`ground ${v}: every kept entity done`, g.entities.length === ticked.length && g.entities.every(e => e.status === 'done'), JSON.stringify(g.entities.map(e => [e.name, e.status, e.error_code])))
-    check(`ground ${v}: the app's requests are A's bytes (${g.app_is_A.identical}/${g.app_is_A.checked})`, g.app_is_A.all, JSON.stringify(g.app_is_A))
+    check(`ground ${v}: the app's requests equal G4 (${g.app_variant.variant}, ${g.app_variant.identical}/${g.app_variant.checked})`, g.app_variant.all && g.app_variant.variant === 'G4' && g.app_variant.names === 'G4' && g.app_variant.facts === 'A', JSON.stringify(g.app_variant))
     if (LEVERS[v] && !LEVERS[v].s1) {
       check(`ground ${v}: the recorded requests differ from A's only in the lever (${g.only_lever.holds}/${g.only_lever.checked})`, g.only_lever.all && g.only_lever.checked === 1 + ticked.length, JSON.stringify(g.only_lever))
       assert.deepEqual(storedOf(g), storedOf(groundedA), `ground ${v}: same replies as A, same facts stored`)
       check(`ground ${v}: the same replies store what A stored`, true)
+    }
+    if (v === 'G4') {
+      check(`ground G4: the app's requests byte-identical to the recorded ones (${g.byte_identity.identical}/${g.byte_identity.checked})`, g.byte_identity.all && g.byte_identity.checked === 2 + ticked.length, JSON.stringify(g.byte_identity))
     }
     if (LEVERS[v]?.s1) {
       check('ground S1: every item filed under a kept entity', g.s1?.unfiled === 0, JSON.stringify(g.s1))
@@ -248,7 +278,9 @@ try {
     }
     if (v === 'A') {
       groundedA = g
-      check('ground A: the app\'s requests byte-identical to the recorded ones', g.byte_identity.all, JSON.stringify(g.byte_identity))
+      check('ground A: names differ from frozen A, facts match A\'s bytes',
+        g.byte_identity.all === false && g.requests.filter(r => r.step.startsWith('names:')).every(r => r.same_bytes === false) && g.requests.filter(r => r.step === 'facts').every(r => r.same_bytes === true),
+        JSON.stringify(g.byte_identity))
       const grounded = Object.fromEntries(g.entities.map(e => [e.name, e.facts.map(f => `${f.statement} «${f.quote}»`).sort()]))
       assert.deepEqual(grounded, appStored, 'ground A stores what the app stored')
       check('ground A: stores exactly what the app stored in step 1', true)
@@ -277,8 +309,9 @@ try {
   await new Promise((ok, no) => spawn(process.execPath, ['scripts/baseline-context-score.mjs', keyPath, prodDir, dirs.A, dirs.B, dirs.C, ...LEVER_RUNS.map(v => dirs[v]), s0Dir, '--json', scoreJson, '--table'], { cwd: root, stdio: 'inherit' }).on('exit', c => (c ? no(new Error('score')) : ok())))
   const score = JSON.parse(readFileSync(scoreJson, 'utf8'))
   check('score: the export\'s own run reproduces the person\'s decisions', score.results[0].self_check.reproduces_decisions, JSON.stringify(score.results[0].self_check))
-  check('score: A\'s replayed run is scored (byte identity carried)', score.results[1].byte_identity?.all === true)
   const byRun = Object.fromEntries(score.results.map(r => [r.run, r]))
+  check('score: G4\'s replayed run is scored (byte identity carried)', byRun.G4?.byte_identity?.all === true)
+  check('score: A\'s replayed run reports non-identity for names (app is G4)', byRun.A?.byte_identity?.all === false)
   check('score: every lever run and S0 scored, with duplicate counts and edits', [...LEVER_RUNS, 'S0'].every(v => byRun[v] && Number.isInteger(byRun[v].duplicates.exact) && Array.isArray(byRun[v].edits)))
   check('score: S1\'s links give it a linked view', !ticked[1] || (byRun.S1.linked && byRun.S1.linked.links >= 1), JSON.stringify(byRun.S1.linked))
   console.log(`\nc204 context A/B probe: all checks passed (${keep ? `kept in ${keep}` : 'placeholder data'})`)

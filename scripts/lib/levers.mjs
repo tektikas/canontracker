@@ -1,17 +1,26 @@
 // c205: three cheap Create entity levers, each a change of ONE thing against variant A (the app's own requests, c204).
 //   G   granularity: the names step lists only the entities the story carries (entity-names-v1, two sentences replaced).
+//   G2  softer granularity (c207): G's user line, and a system sentence that keeps people called by a role, the places the story
+//       uses and the things a main character owns, makes or works on; still cuts passing objects, shifts and crowds, passing
+//       real-world mentions and parts of a listed entity. Only the names step changes; its facts calls are A's.
+//   G3  G2 + off-stage role mentions & text's own words (c208): updates G2's sentence so a role/job person who matters to what
+//       happens counts even once or off-stage (while walk-ons by position/moment are still cut), and adds a naming sentence
+//       requiring the text's own words, language and spelling (never translate or paraphrase a name, role or title). Facts = A's.
+//   G4  G2 + off-stage role mentions & role-only wording (c208 step 3): G3's updated G2 sentence, with the naming sentence
+//       limited to named people and roles (never translate; unnamed non-role entities keep the app's wording rule). Facts = A's.
 //   V   belief verbs: a claim the text marks as a thought or belief keeps that verb (entity-facts-v1, one sentence added).
 //   GV  G + V (the model run behind GSV; S0 is applied to its grounded output).
 //   S1  stored once at the source: ONE facts call per document that tags each fact with its entities (entity-facts-v1 rewritten
 //       for a list of entities); the replay splits that one answer by each fact's main entity, so the app grounds it per entity.
 //   S0  stored once afterwards, no model call: dedupeAcross() on a grounded run (twins across entities kept once, links instead).
-// Every prompt change is a list of exact replacements on the app's own prompt text; each old text must occur exactly once, so a
-// drift of the app's prompt fails loudly instead of silently testing something else. leverDiff() prints them for the write-up.
+// Every prompt change is a list of exact replacements on the frozen entity-names-v1 / entity-facts-v1 prompt text; each old
+// text must occur exactly once, so a drift fails loudly instead of silently testing something else. c209 shipped G4 as the
+// app's entity-names-v2 (checked in baseline-context-ab-probe.mjs). leverDiff() prints them for the write-up.
 import { ENTITY_NAMES_PROMPT } from '../../server/utils/model.ts'
 import { ENTITY_FACTS_PROMPT, ENTITY_FACTS_CAP, ENTITY_FACTS_TEXT_MAX } from '../../shared/utils/entity-facts.ts'
 import { calendarPrompt } from '../../shared/utils/story-calendar.ts'
 import { LANGUAGE_RULES } from '../../server/utils/language.ts'
-import { chatBody, factsUserText, fold, namesUserText, quoteSim, statementSim } from './context-ab.mjs'
+import { chatBody, ENTITY_NAMES_PROMPT_V1, factsUserText, fold, namesUserText, NO_INSTRUCTION_V1, quoteSim, statementSim } from './context-ab.mjs'
 
 export function applyEdits(text, edits, label) {
   let out = text
@@ -24,11 +33,42 @@ export function applyEdits(text, edits, label) {
 }
 
 // ---------------------------------------------------------------------------------------------- G: the names step
-export const NO_INSTRUCTION_A = 'No instruction: list every entity.'
+export const NO_INSTRUCTION_A = NO_INSTRUCTION_V1
 export const NO_INSTRUCTION_G = 'No instruction: list only the entities the story carries.'
 export const G_SYSTEM_EDITS = [
   ['Without an instruction, list every entity with its own identity (intent "create").',
     'Without an instruction, list only the entities the story carries (intent "create"): named characters, places, groups and things that matter to the story; an unnamed one only when the text keeps coming back to it. Leave out props and objects that only appear in passing, crews and shifts, parts of an entity already listed, and real-world people or events mentioned in passing.'],
+]
+// ---------------------------------------------------------------------------------------------- G2: softer names step (c207)
+// The same sentence of entity-names-v1 as G replaces, and G's user line (so G and G2 differ only in this one sentence).
+export const G2_SYSTEM_EDITS = [
+  ['Without an instruction, list every entity with its own identity (intent "create").',
+    'Without an instruction, list the entities the story carries (intent "create"): named characters; a person the text calls by a role or a job (the captain, the night nurse) who acts or is acted on; the places the story uses (where the characters work, live or go, a room or a site inside a larger place included); the things a main character owns, makes or works on when the story is about them (their house, their manuscript, their invention); and the events, groups and other things that matter to the story. Leave out objects only seen or handled in passing (screens, devices, panels, a tool picked up and put down), people described only by where they stand or a moment\'s task, groups named only as a shift, a crew or a crowd, real-world people or events mentioned in passing, and parts of an entity already listed (a place excepted).'],
+]
+// ---------------------------------------------------------------------------------------------- G3: G2 + role mentions & own words (c208)
+// Two exact replacements on entity-names-v1: adds the naming sentence to `name:` and updates G2's sentence for off-stage roles;
+// uses G's user line. Facts calls stay A's, byte for byte.
+export const G3_SYSTEM_EDITS = [
+  ['name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly.',
+    'name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly. Use the name in the text\'s own words, in the text\'s own language and spelling (unnamed entities included): never translate a name, a role or a title, and never paraphrase it.'],
+  ['Without an instruction, list every entity with its own identity (intent "create").',
+    'Without an instruction, list the entities the story carries (intent "create"): named characters; a person the text calls by a role or a job (the captain, the night nurse) who matters to what happens, even when they appear once or only off-stage (someone a character calls, sends for, reports to or waits on); the places the story uses (where the characters work, live or go, a room or a site inside a larger place included); the things a main character owns, makes or works on when the story is about them (their house, their manuscript, their invention); and the events, groups and other things that matter to the story. Leave out objects only seen or handled in passing (screens, devices, panels, a tool picked up and put down), people described only by where they stand or what they do for one moment, groups named only as a shift, a crew or a crowd, real-world people or events mentioned in passing, and parts of an entity already listed (a place excepted).'],
+]
+export const G3_FROM_G2_EDITS = [
+  G3_SYSTEM_EDITS[0],
+  [G2_SYSTEM_EDITS[0][1], G3_SYSTEM_EDITS[1][1]],
+]
+// ---------------------------------------------------------------------------------------------- G4: G2 + role mentions & role-only wording (c208 step 3)
+// Two exact replacements on entity-names-v1: adds a naming sentence limited to named people and roles to `name:` (unnamed
+// non-role entities keep the app's wording rule unchanged) and reuses G3's updated G2 sentence; uses G's user line. Facts = A's.
+export const G4_SYSTEM_EDITS = [
+  ['name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly.',
+    'name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly. When the text names a person, or calls them by a role or a job, write that name or role in the text\'s own words, language and spelling; never translate it.'],
+  G3_SYSTEM_EDITS[1],
+]
+export const G4_FROM_G2_EDITS = [
+  G4_SYSTEM_EDITS[0],
+  [G2_SYSTEM_EDITS[0][1], G4_SYSTEM_EDITS[1][1]],
 ]
 // ---------------------------------------------------------------------------------------------- V: belief verbs in claims
 export const V_SYSTEM_EDITS = [
@@ -54,14 +94,20 @@ export function s1UserText(entities, doc, calendar = null) {
   return `Entities:\n${lines}\n\n${note ? `${note}\n\n` : ''}Document: ${doc.title}\n\n${doc.text.slice(0, ENTITY_FACTS_TEXT_MAX)}`
 }
 
+// names: which names-step lever (its system edits; every one of them uses G's user line); facts: V's facts edit.
 export const LEVERS = {
-  G: { names: true, facts: false },
+  G: { names: 'G', facts: false },
+  G2: { names: 'G2', facts: false },
+  G3: { names: 'G3', facts: false },
+  G4: { names: 'G4', facts: false },
   V: { names: false, facts: true },
-  GV: { names: true, facts: true },
+  GV: { names: 'G', facts: true },
   S1: { names: false, facts: false, s1: true },
 }
+export const NAMES_SYSTEM_EDITS = { G: G_SYSTEM_EDITS, G2: G2_SYSTEM_EDITS, G3: G3_SYSTEM_EDITS, G4: G4_SYSTEM_EDITS }
 export const LEVER_VARIANTS = Object.keys(LEVERS)
-export const namesPromptOf = v => (LEVERS[v]?.names ? applyEdits(ENTITY_NAMES_PROMPT, G_SYSTEM_EDITS, 'G') : ENTITY_NAMES_PROMPT)
+export const namesPromptOf = v => (LEVERS[v]?.names ? applyEdits(ENTITY_NAMES_PROMPT_V1, NAMES_SYSTEM_EDITS[LEVERS[v].names], LEVERS[v].names) : ENTITY_NAMES_PROMPT_V1)
+export const appNamesMatchesG4 = () => ENTITY_NAMES_PROMPT === applyEdits(ENTITY_NAMES_PROMPT_V1, G4_SYSTEM_EDITS, 'G4')
 export const noInstructionOf = v => (LEVERS[v]?.names ? NO_INSTRUCTION_G : NO_INSTRUCTION_A)
 export const factsPromptOf = v => (LEVERS[v]?.s1 ? applyEdits(ENTITY_FACTS_PROMPT, S1_SYSTEM_EDITS, 'S1') : LEVERS[v]?.facts ? applyEdits(ENTITY_FACTS_PROMPT, V_SYSTEM_EDITS, 'V') : ENTITY_FACTS_PROMPT)
 
@@ -79,6 +125,12 @@ export function leverDiff() {
   return [
     block('G: entity-names-v1 system prompt (the rest word for word)', G_SYSTEM_EDITS),
     block('G: the names step\'s user message (its empty-box line)', [[NO_INSTRUCTION_A, NO_INSTRUCTION_G]]),
+    block('G2: entity-names-v1 system prompt (the rest word for word; the user message as G\'s)', G2_SYSTEM_EDITS),
+    block('G2 against G: the one sentence that differs (everything else in G2\'s requests is G\'s)', [[G_SYSTEM_EDITS[0][1], G2_SYSTEM_EDITS[0][1]]]),
+    block('G3: entity-names-v1 system prompt (the rest word for word; the user message as G\'s)', G3_SYSTEM_EDITS),
+    block('G3 against G2: only G2\'s sentence updated and the naming sentence added (everything else in G3\'s requests is G2\'s)', G3_FROM_G2_EDITS),
+    block('G4: entity-names-v1 system prompt (the rest word for word; the user message as G\'s)', G4_SYSTEM_EDITS),
+    block('G4 against G2: only G2\'s sentence updated and the role-only naming sentence added (everything else in G4\'s requests is G2\'s)', G4_FROM_G2_EDITS),
     block('V: entity-facts-v1 system prompt (the rest word for word)', V_SYSTEM_EDITS),
     block('S1: entity-facts-v1 system prompt rewritten for a list of entities (the rest word for word)', S1_SYSTEM_EDITS),
     '### S1: user message\n\n`Entity: <name> (also called: …), a <type>` becomes `Entities:` followed by one line `- <name> (also called: …), a <type>` per kept entity, in the same order; the rest of the message (calendar note, `Document: <title>`, the text) is the app\'s.',

@@ -1,8 +1,8 @@
 // Entity generation (c182, v1.1.0 contract § Entities and facts): "Create entity" on one document. Entity first, then its facts.
 // It replaces c169's one-page proposal (entity-proposals.ts keeps only what earlier proposals still need).
 //
-// 1. The names step (POST /api/documents/<id>/entities { instruction? }): the AI lists the entities the latest version mentions
-//    (entity-names-v1), each with a mention quoted from the text. Kept only when that quote is in the document word for word and,
+// 1. The names step (POST /api/documents/<id>/entities { instruction? }): the AI lists the entities the story carries in the latest
+//    version (entity-names-v2), each with a mention quoted from the text. Kept only when that quote is in the document word for word and,
 //    for a named entity, holds its name or an alias (else dropped_names: not_in_text). Each name is matched against the project's
 //    pages: by analysis identity (analysis name, names merged into it) first, then by a page's title or alias (`match.by`).
 //    - Box empty (mode "names"): the list is a tick-list.

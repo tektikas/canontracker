@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Create entity from this document (c182, entity generation; dialog c192). Two steps on the latest version:
-// 1. POST /api/documents/<id>/entities { instruction? }: with the box empty the AI lists the entities the document mentions (a
+// 1. POST /api/documents/<id>/entities { instruction? }: with the box empty the AI lists the entities the story carries (a
 //    tick-list, each with its page if one matches and, for an ambiguous name, one same-person question); with an instruction it
 //    keeps only what it asks and, when nothing needs an answer, extracts at once (the answer is then the finished run).
 // 2. POST /api/documents/<id>/entities/extract { run, names, answers }: per ticked entity its facts as pending candidates, each
@@ -223,7 +223,7 @@ const submit = () => (phase.value === 'ask' ? find() : phase.value === 'names' ?
   <UiDialog v-model:open="shown" wide class="from-doc" :title="title" @submit="submit">
     <div ref="body" class="from-doc-body">
       <template v-if="phase === 'ask'">
-        <p class="small">From <b>{{ doc?.title }}</b>. Leave the box empty to list every entity it mentions, or say what to do (“Update Thomas Brandt”). The instruction only narrows: facts come from the text, never from the box.</p>
+        <p class="small">From <b>{{ doc?.title }}</b>. Leave the box empty to list the characters, places, things, groups and events the story carries (leaving out passing objects, walk-ons, crowds and passing real-world mentions), or say what to do (“Update Thomas Brandt”). The instruction only narrows: facts come from the text, never from the box.</p>
         <UiField label="Instruction (optional)"><textarea v-model="instruction" rows="2" maxlength="1000" placeholder="Create Thomas Brandt's entity from this document" /></UiField>
       </template>
 

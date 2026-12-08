@@ -25,6 +25,13 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.4',
+    date: '2026-12-08',
+    items: [
+      { title: 'Fewer names to untick', text: 'With the box empty, Create entity lists the characters, places, groups and events the story carries, not every passing object.' },
+    ],
+  },
+  {
     version: '1.1.3',
     date: '2026-12-08',
     items: [

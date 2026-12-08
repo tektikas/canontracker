@@ -147,8 +147,8 @@ const a = ok(await owner(`/api/documents/${lore.document_id}/entities`, { method
 raw('A-names', a)
 const [namesCall] = await sent('the names step', 1)
 check('the call: the names prompt, no instruction, the project\'s page names, the document',
-  [namesCall.system.includes('list the entities it mentions'), namesCall.system.includes('Language: this project\'s language'), namesCall.user.includes('No instruction: list every entity.'), namesCall.user.includes('Thomas Brandt'), namesCall.user.includes('Alternatif Thomas never visits.')], [true, true, true, true, true])
-check('model_calls: entity-names-v1, purpose extract, target entity_run', sql(`select prompt_version, purpose, target_id from model_calls where project_id = ? and target_type = 'entity_run'`, project.id).map(r => [r.prompt_version, r.purpose, r.target_id]), [['entity-names-v1', 'extract', a.id]])
+  [namesCall.system.includes('list the entities it mentions'), namesCall.system.includes('Language: this project\'s language'), namesCall.user.includes('No instruction: list only the entities the story carries.'), namesCall.user.includes('Thomas Brandt'), namesCall.user.includes('Alternatif Thomas never visits.')], [true, true, true, true, true])
+check('model_calls: entity-names-v2, purpose extract, target entity_run', sql(`select prompt_version, purpose, target_id from model_calls where project_id = ? and target_type = 'entity_run'`, project.id).map(r => [r.prompt_version, r.purpose, r.target_id]), [['entity-names-v2', 'extract', a.id]])
 check('mode names, offered, the instruction empty', [a.mode, a.status, a.instruction], ['names', 'offered', null])
 check('the tick-list: four names (the unnamed one titled), dropped what the text doesn\'t hold',
   [a.names.map(n => [n.name, n.title, n.type]), a.dropped_names.map(d => [d.name, d.reason])],
@@ -161,7 +161,7 @@ check('"Alternatif Thomas" asks one same-person question: Thomas Brandt or a new
 check('the old scientist and Ember Hill: no page, no question', [byName(a, 'old scientist').match, byName(a, 'old scientist').question, byName(a, 'Ember Hill').match], [null, null, null])
 check('…each name\'s mention is the text\'s own words with its line', a.names.map(n => [n.quote, typeof n.line]), [['Thomas Brandt visits him every winter.', 'number'], ['Alternatif Thomas never visits.', 'number'], ['An old scientist lives alone at the top of Ember Hill.', 'number'], ['An old scientist lives alone at the top of Ember Hill.', 'number']])
 check('nothing in facts, no page made yet', [facts().length, pages().length], [0, 1])
-check('stored: the run row with its document version and prompt versions', [one('select status, mode, version, prompt_versions from entity_runs where id = ?', a.id)].map(r => [r.status, r.mode, r.version, JSON.parse(r.prompt_versions)]), [['offered', 'names', 1, { names: 'entity-names-v1', facts: 'entity-facts-v1' }]])
+check('stored: the run row with its document version and prompt versions', [one('select status, mode, version, prompt_versions from entity_runs where id = ?', a.id)].map(r => [r.status, r.mode, r.version, JSON.parse(r.prompt_versions)]), [['offered', 'names', 1, { names: 'entity-names-v2', facts: 'entity-facts-v1' }]])
 
 // ---------- B. Extraction refuses before any request ----------
 const ext = (as, doc, body) => as(`/api/documents/${doc}/entities/extract`, { method: 'POST', body })

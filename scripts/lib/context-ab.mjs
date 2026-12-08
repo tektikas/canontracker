@@ -1,11 +1,11 @@
 // c204: the shared core of the context A/B harness (scripts/baseline-context-ab.mjs) and its scorer
 // (scripts/baseline-context-score.mjs). It builds Create entity's two requests (names, then one per entity) exactly as the app
 // does, for three inputs:
-//   A  the document alone: today's pipeline, byte for byte (readEntityNames / extractEntityFacts in server/utils/model.ts,
-//      readOne in server/utils/entity-generation.ts). The prompts, the language rule, the facts message and the types come from
-//      the app's own modules; two small pieces are mirrored here because the app keeps them inline (the names message template
-//      of readEntityNames and the alias list readOne gives an entity). The probe and every `ground` run compare these bytes with
-//      the app's own requests, so a drift fails loudly instead of skewing the comparison.
+//   A  the document alone: the frozen entity-names-v1 baseline (c204; ENTITY_NAMES_PROMPT_V1 + NO_INSTRUCTION_V1, plus the
+//      app's entity-facts-v1). The facts prompt, the language rule, the facts message and the types come from the app's own
+//      modules; entity-names-v1 and its empty-box user line are frozen here so A, B, C and all names levers (G..G4) stay
+//      reproducible now that the app ships entity-names-v2 (G4, c209). The probe checks that ENTITY_NAMES_PROMPT === G4(v1)
+//      and that every request the v2 app sends is byte-identical to G4.
 //   B  folder by folder: the target's whole folder (its documents in reading order) as the one document of the pass.
 //   C  document by document plus project context: World documents, accepted entities and earlier chapters' summaries, in one
 //      bounded block before the document.
@@ -21,6 +21,15 @@ import { MEDIA, normName, typeOf } from '../../shared/utils/entities.ts'
 import { calendarPrompt } from '../../shared/utils/story-calendar.ts'
 
 export { ENTITY_NAMES_PROMPT, ENTITY_FACTS_PROMPT }
+// Frozen entity-names-v1 system prompt and empty-box user line (the c204 A baseline), so A, B, C and G..G4 stay reproducible
+// after c209 shipped G4 as entity-names-v2 in server/utils/model.ts.
+export const ENTITY_NAMES_PROMPT_V1 = `You read one source document of a story world (a game's lore or script, a series' episode, a novel's chapter, a character sheet or a worldbuilding note) and list the entities it mentions, so a person can tick which ones get a wiki page. Return only JSON {"intent":"create|update","names":[{"name":"...","type":"<one of the type keys given>","aliases":["..."],"unnamed":false,"quote":"...","same_as":["..."]}]}.
+Entities: characters, places, groups, items, events or anything else with its own identity in the story. One entry per entity. name: the name the document uses for it most often; when a list of names this project already uses is given and the document means one of them, write that name exactly. aliases: other names, titles or spellings the document itself uses for this same entity; never a pronoun or a description; [] when there are none. type: exactly one of the type keys given (the closest; "other" when none fits and it is given).
+Unnamed entities: someone or something that matters in the document but is never named ("the old scientist", "the stranger at the gate"): name = a short description without "the" or "a", unnamed = true. Everyone else: unnamed = false.
+quote: one EXACT span of the document, character for character (a sentence or part of one), where the entity appears; for a named entity it contains the name or one of the aliases. Never shortened, reworded or translated.
+same_as: other names (from this list, or from the names this project already uses) that may be this same entity under another form, when the document doesn't settle it ("Alternatif Thomas" and "Thomas Brandt"); [] otherwise. Never merge two such names into one entry yourself: a person answers that question.
+Instruction: when an instruction is given, list only the entities it asks for ("create Thomas's entity from this document" = Thomas only), and only those the document mentions. intent = "update" when it asks to edit or update an entity from this document, else "create". The instruction only chooses entities; it never adds one the document doesn't mention, whatever it says. Without an instruction, list every entity with its own identity (intent "create"). At most 60 entries. Do not invent names or quotes.`
+export const NO_INSTRUCTION_V1 = 'No instruction: list every entity.'
 export const VARIANTS = ['A', 'B', 'C']
 export const sha256 = s => createHash('sha256').update(s).digest('hex')
 /** chars/4, the app's own estimate (server/utils/usage.ts estimateTokens) */
@@ -42,14 +51,14 @@ export function setupOf({ model, effort = 'low', language = 'tr', medium = 'pros
   return { model, effort, language, languageName: languageName(language), medium, types: types ?? defaultTypes(medium), knownNames, calendar }
 }
 
-const systemNames = setup => `${ENTITY_NAMES_PROMPT}\n\n${LANGUAGE_RULES.entity_names(setup.languageName)}`
+const systemNames = setup => `${ENTITY_NAMES_PROMPT_V1}\n\n${LANGUAGE_RULES.entity_names(setup.languageName)}`
 const systemFacts = setup => `${ENTITY_FACTS_PROMPT}\n\n${LANGUAGE_RULES.entity_facts(setup.languageName)}`
 
-// Mirrors readEntityNames (server/utils/model.ts): the names step's user message. `extra` (B/C) goes right before "Document:".
+// Mirrors entity-names-v1's user message (variant A). `extra` (B/C) goes right before "Document:".
 export function namesUserText(setup, doc, extra = '') {
   const typeLines = setup.types.map(t => `${t.key}: ${t.one}`).join('\n')
   const names = setup.knownNames
-  return `Entity types (key: label):\n${typeLines}\n\n${names.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${names.join('\n')}\n\n` : ''}No instruction: list every entity.\n\n${extra ? `${extra}\n\n` : ''}Document: ${doc.title}\n\n${doc.text.slice(0, ENTITY_TEXT_MAX)}`
+  return `Entity types (key: label):\n${typeLines}\n\n${names.length ? `Names this project already uses (write a name exactly like this when the document means the same one; other names it goes by follow "="):\n${names.join('\n')}\n\n` : ''}${NO_INSTRUCTION_V1}\n\n${extra ? `${extra}\n\n` : ''}Document: ${doc.title}\n\n${doc.text.slice(0, ENTITY_TEXT_MAX)}`
 }
 
 /** The entity as readOne gives it to extractEntityFacts: its offered name, the other names of its new page (the unnamed title,
