@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import type { Access, ProjectRow } from './access'
 import type { AdminCtx } from './admin-users'
 import { WALLET_CODES } from './wallet'
@@ -26,7 +27,17 @@ import { WALLET_CODES } from './wallet'
 const PARALLEL = 3 // documents in flight per run; the extraction slots (MAX_RUNNING) still cap the whole process at three
 const BUSY_RETRIES = 60 // a document refused only because running calls hold the balance is tried again, up to this many times
 const BUSY_WAIT_MS = 2000
+const PROBE_HOLD_MAX_MS = 30_000
 const fail = (statusCode: number, code: string, message: string) => createError({ statusCode, statusMessage: code, message, data: { code } })
+
+// Test seam, never set in a deployment: while the file named in CANONTRACKER_PROBE_RERUN_HOLD exists, drive() pauses before
+// reading documents so a probe can assert 409 RERUN_RUNNING deterministically instead of racing a ~110 ms recorded-mode re-run.
+// Ignored in live mode and whenever NODE_ENV=production unless CANONTRACKER_PROBE=1 is set too (matches server/utils/page-fetch.ts).
+function probeRerunHold() {
+  const file = process.env.CANONTRACKER_PROBE_RERUN_HOLD
+  if (!file || isLiveMode() || (process.env.NODE_ENV === 'production' && process.env.CANONTRACKER_PROBE !== '1')) return null
+  return file
+}
 
 export interface RerunStarter {
   /** The person who started it (web), or null for an operator's admin token. */
@@ -164,6 +175,12 @@ async function drive(runId: string, projectId: string) {
   }
   // Gone when a project reset (sample load) removed it mid-run: stop quietly, there is nothing left to report on.
   const alive = () => runRow(runId)?.status === 'running'
+  const holdFile = probeRerunHold()
+  if (holdFile) {
+    const deadline = Date.now() + PROBE_HOLD_MAX_MS
+    while (alive() && existsSync(holdFile) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25))
+    if (!alive()) return
+  }
   const halt: { stop: { error: string, code: string } | null } = { stop: null } // set by a worker, read after all of them
   let next = 0
   const busyTries = new Map<string, number>()

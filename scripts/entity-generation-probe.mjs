@@ -16,6 +16,7 @@
 // capitalised mid-sentence mention elsewhere in the document. L13–L18 remain unchanged.
 // S1-S7 (c206): a sentence found for several entities is stored once (kept-page rules, links on both pages, counts once,
 // a twin of a pending candidate, a rerun, one decision for every page, Edit & accept, merge and unmerge).
+// S8 (c211): applying a change, reverting it, or confirming a translation keeps linked_from (kept_on / also_on / Linked from).
 // Queued replies use c184's actual attributes/sentences/claims wire format, in meta-fake's recorded provider envelope.
 // These are controlled provider replies, not live model verification. ENTITY_RAW_DIR writes each step's JSON.
 // Usage: node scripts/entity-generation-probe.mjs <url> <fake url> <isolated server cwd>/.data/storybible.db
@@ -861,6 +862,7 @@ await block('M4 the words and numbers only the instruction says are stored on th
 const onceOwner = session()
 ok(await onceOwner('/api/auth/signup', { method: 'POST', body: { name: 'Once Writer', email: `once-${run}@entity-generation-probe.test`, password: PASSWORD } }), 'once signup')
 const onceStudio = ok(await onceOwner('/api/studios', { method: 'POST', body: { name: 'Once' } }), 'once studio')
+let s8 = null
 await block('S1-S7 stored once: twins in a run, a twin of a pending candidate, a rerun, decisions, Edit & accept, merge and unmerge', async () => {
   const proj = await newProject(onceOwner, onceStudio.id, 'Once')
   const LAMP_Q = 'Lena keeps the lamp at Gull Rock, and Mira watches her from the pier.'
@@ -973,7 +975,71 @@ await block('S1-S7 stored once: twins in a run, a twin of a pending candidate, a
   const merged = ok(await onceOwner(`/api/entities/${id('Mira')}/merge`, { method: 'POST', body: { into: id('Lena') } }), 'merge Mira into Lena')
   ok(await onceOwner(`/api/entities/${id('Lena')}/unmerge`, { method: 'POST', body: { merge_audit_id: merged.audit_id } }), 'unmerge')
   check('S7 merge then unmerge: fact_entities rows identical, linked_from included', links(), rows)
+  s8 = { proj, id, page, links, opages, lampId: fact(LAMP).id, goneId: gone.id, otoken }
 })
+
+// S8 (c211): applying a change, reverting it, or confirming a translation copies linked_from verbatim.
+if (s8) {
+  const s8c = new Client({ name: 'entity-generation-probe-s8', version: '1.0.0' })
+  await s8c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${s8.otoken.secret}` } } }))
+  const s8call = async (name, args) => JSON.parse((await s8c.callTool({ name, arguments: args }, undefined, { timeout: 30_000 })).content[0].text)
+  const checkMarks = async (label, factId, keeperName, linkedNames) => {
+    const sorted = linkedNames.slice().sort()
+    const keeperId = s8.id(keeperName)
+    const canonRow = ok(await onceOwner('/api/facts?status=canon'), `${label}: /api/facts`).find(x => x.id === factId)
+    assert.ok(canonRow, `${label}: fact ${factId} in /api/facts?status=canon`)
+    check(`${label}: /api/facts kept_on ${keeperName} / also_on ${sorted.join(', ')}`,
+      [canonRow.kept_on?.id ?? null, canonRow.kept_on?.name ?? null, canonRow.also_on.map(p => p.name).sort()], [keeperId, keeperName, sorted])
+    const gf = await s8call('ct_get_fact', { fact_id: factId })
+    check(`${label}: MCP ct_get_fact kept_on ${keeperName} / also_on ${sorted.join(', ')}`,
+      [gf.kept_on?.id ?? null, gf.kept_on?.name ?? null, (gf.also_on ?? []).map(p => p.name).sort()], [keeperId, keeperName, sorted])
+    for (const b of sorted) {
+      const bf = (await s8.page(b)).facts.find(x => x.id === factId)
+      assert.ok(bf, `${label}: fact on ${b}'s page`)
+      check(`${label}: ${b}'s page shows Linked from ${keeperName}`, [bf.kept_on?.name ?? null, bf.also_on.some(p => p.id === s8.id(b))], [keeperName, true])
+    }
+    const af = (await s8.page(keeperName)).facts.find(x => x.id === factId)
+    assert.ok(af, `${label}: fact on ${keeperName}'s page`)
+    check(`${label}: ${keeperName}'s page stays the keeper`, [af.kept_on?.name ?? null, af.also_on.some(p => p.id === keeperId)], [keeperName, false])
+    const rows = s8.links().filter(l => l.fact_id === factId)
+    const keeperRow = rows.find(l => l.entity_id === keeperId)
+    const twinRows = rows.filter(l => l.linked_from).map(l => [s8.opages().find(p => p.id === l.entity_id)?.name, s8.opages().find(p => p.id === l.linked_from)?.name]).sort()
+    check(`${label}: fact_entities keeps unmarked keeper and linked_from twins`, [keeperRow?.linked_from ?? null, twinRows, missingLinks(db, s8.proj.id)],
+      [null, sorted.map(b => [b, keeperName]), []])
+  }
+  let chId = null
+  let revertedId = null
+  try {
+    await block('S8 apply change keeps kept_on / also_on / Linked from (c211)', async () => {
+      const ch = ok(await onceOwner('/api/changes', { method: 'POST', body: { target_fact_id: s8.lampId, proposed_statement: 'Lena keeps the brass lamp at Gull Rock.', rationale: 'probe: c211 apply' } }), 'propose change')
+      chId = ch.id
+      const applied = ok(await onceOwner(`/api/changes/${ch.id}/decision`, { method: 'POST', body: { decision: 'accept', rationale: 'probe: c211 apply' } }), 'apply change')
+      await checkMarks('S8 apply change', applied.new_fact_id, 'Lena', ['Gull Rock', 'Mira'])
+    })
+    await block('S8 revert change keeps kept_on / also_on / Linked from (c211)', async () => {
+      assert.ok(chId, 'change id from apply step')
+      const reverted = ok(await onceOwner(`/api/changes/${chId}/revert`, { method: 'POST', body: { rationale: 'probe: c211 revert' } }), 'revert change')
+      revertedId = reverted.restored_fact_id
+      await checkMarks('S8 revert change', revertedId, 'Lena', ['Gull Rock', 'Mira'])
+    })
+    await block('S8 translate & confirm keeps kept_on / also_on / Linked from (c211)', async () => {
+      assert.ok(revertedId, 'restored id from revert step')
+      ok(await onceOwner(`/api/projects/${s8.proj.id}/language`, { method: 'PUT', body: { language: 'tr' } }), 'set language to Turkish')
+      await queue([reply({ statements: [
+        { id: s8.goneId, statement: 'Gull Rock\'taki jetty artık yok.' },
+        { id: revertedId, statement: 'Lena lambayı Gull Rock\'ta tutuyor.' },
+      ] })])
+      const prop = ok(await onceOwner('/api/language/canon', { method: 'POST', body: { expect_project: s8.proj.id } }), 'propose canon translation')
+      await sent('S8 translate canon', 1)
+      const confirmed = ok(await onceOwner('/api/language/canon/confirm', { method: 'POST', body: { expect_project: s8.proj.id, items: prop.proposals } }), 'confirm canon translation')
+      check('S8 translation confirmed for both facts', [confirmed.applied.map(x => x.id).sort(), confirmed.skipped], [[revertedId, s8.goneId].sort(), []])
+      const goneTr = confirmed.applied.find(x => x.id === s8.goneId).new_fact_id
+      const lampTr = confirmed.applied.find(x => x.id === revertedId).new_fact_id
+      await checkMarks('S8 translate & confirm (jetty)', goneTr, 'Gull Rock', ['jetty'])
+      await checkMarks('S8 translate & confirm (lamp)', lampTr, 'Lena', ['Gull Rock', 'Mira'])
+    })
+  } finally { await s8c.close() }
+}
 
 // ---------- J. The AI wallet: a refusal stores nothing ----------
 const ADMIN = process.env.SITE_ADMIN_EMAIL ?? 'site-admin@check-seats.test'

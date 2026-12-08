@@ -25,6 +25,14 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.5',
+    date: '2026-12-08',
+    items: [
+      { title: 'Linked facts in page exports', text: 'Exporting or sharing a page now includes the facts linked to it from another page, marked “Linked from”.' },
+      { title: 'Links survive changes', text: 'Applying or reverting a change, or confirming a translation, keeps a fact’s “Also on” and “Linked from” marks.' },
+    ],
+  },
+  {
     version: '1.1.4',
     date: '2026-12-08',
     items: [

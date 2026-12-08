@@ -165,9 +165,11 @@ async function migrate(port) {
       if (i > 100) throw new Error('server did not start')
       await new Promise(r => setTimeout(r, 100))
     }
-    const peek = fn => { const d = new DatabaseSync(file, { readOnly: true }); try { return fn(d) } finally { d.close() } }
+    const peek = fn => { const d = new DatabaseSync(file, { readOnly: true, timeout: 5000 }); try { return fn(d) } finally { d.close() } }
     // The build's own schema (a later card may bump it and migrate v14 in place): the file must be at it, never rebuilt.
-    check('upgrade in place: server schema ≥ 14, file at it, table added, no rebuild', peek(d => [health.schema >= 14, d.prepare('pragma user_version').get().user_version, !!d.prepare(`select 1 from sqlite_master where name = 'entity_types'`).get(), d.prepare('select count(*) n from entities').get().n]), [true, health.schema, true, rows.length])
+    // Scope DB peeks to the two migrated projects ('prj_g', 'prj_p'): 500 ms after boot the server builds its background guest
+    // demo template in the same database, adding demo projects whose rows must not race with these assertions.
+    check('upgrade in place: server schema ≥ 14, file at it, table added, no rebuild', peek(d => [health.schema >= 14, d.prepare('pragma user_version').get().user_version, !!d.prepare(`select 1 from sqlite_master where name = 'entity_types'`).get(), d.prepare(`select count(*) n from entities where project_id in ('prj_g', 'prj_p')`).get().n]), [true, health.schema, true, rows.length])
     const a = client(base)
     check('log in', (await a('/api/auth/login', { method: 'POST', body: { email: 'mig@probe.test', password: 'correct horse' } })).status, 200)
     check('game project: game defaults', (await a('/api/entity-types')).data.map(t => [t.key, t.pages]), GAME.map(k => [k, ['character', 'location', 'item', 'faction', 'event', 'other'].includes(k) ? 1 : 0]))
@@ -175,10 +177,10 @@ async function migrate(port) {
     const prose = (await a('/api/entity-types')).data
     check('prose project: prose defaults plus the kind in use', prose.map(t => t.key), [...PROSE, 'vessel'])
     check('an unknown kind gets a readable type', prose.at(-1), { key: 'vessel', one: 'Vessel', many: 'Vessels', color: 'neutral', icon: 'other', pages: 1 })
-    check('no page changed kind, nothing lost', peek(d => d.prepare('select id, name, kind, project_id from entities order by id').all().map(r => ({ ...r }))), before)
+    check('no page changed kind, nothing lost', peek(d => d.prepare(`select id, name, kind, project_id from entities where project_id in ('prj_g', 'prj_p') order by id`).all().map(r => ({ ...r }))), before)
     check('seeding is idempotent (no duplicate rows on later reads)', await (async () => {
       await a('/api/entity-types'); await a('/api/entities')
-      return peek(d => d.prepare('select project_id, count(*) n from entity_types group by project_id order by project_id').all().map(r => [r.project_id, r.n]))
+      return peek(d => d.prepare(`select project_id, count(*) n from entity_types where project_id in ('prj_g', 'prj_p') group by project_id order by project_id`).all().map(r => [r.project_id, r.n]))
     })(), [['prj_g', GAME.length], ['prj_p', PROSE.length + 1]])
 
     // Another process on the same file: it holds the write lock while a request comes in, changes types or pages, commits.
@@ -202,7 +204,7 @@ async function migrate(port) {
     check('remove with a destination: the page filed meanwhile is moved and listed in the audit event', [moved.status, moved.data.moved, kindOf('e_raft'), movedAudit.entities.map(e => e.id).sort()], [200, 2, 'other', ['e_ark', 'e_raft']])
     check('add Barge', (await a('/api/entity-types', { method: 'POST', body: { one: 'Barge' } })).data.key, 'barge')
     const created = await race(() => a('/api/entities', { method: 'POST', body: { name: 'Coracle', kind: 'barge' } }), w => w.prepare(`delete from entity_types where project_id = 'prj_p' and key = 'barge'`).run())
-    check('create a page while another process removes its type: refused, no page', [created.status, peek(d => d.prepare(`select count(*) n from entities where kind = 'barge'`).get().n)], [400, 0])
+    check('create a page while another process removes its type: refused, no page', [created.status, peek(d => d.prepare(`select count(*) n from entities where project_id = 'prj_p' and kind = 'barge'`).get().n)], [400, 0])
     check('add Barge again', (await a('/api/entity-types', { method: 'POST', body: { one: 'Barge' } })).data.key, 'barge')
     const retyped = await race(() => a('/api/entities/e_ark', { method: 'PATCH', body: { kind: 'barge' } }), w => w.prepare(`delete from entity_types where project_id = 'prj_p' and key = 'barge'`).run())
     check('retype a page while another process removes that type: refused, page keeps its type', [retyped.status, kindOf('e_ark')], [400, 'other'])
@@ -213,7 +215,7 @@ async function migrate(port) {
       w.prepare(`delete from entity_types where project_id = 'prj_p' and key = 'barge'`).run()
     })
     check('edit a page while another process moves it off a removed type: the edit lands, the move stays', [edited.status, kindOf('e_ark'), peek(d => d.prepare('select summary from entities where id = ?').get('e_ark').summary)], [200, 'other', 'A ship of the line.'])
-    check('no page has a type its project lacks', peek(d => d.prepare('select count(*) n from entities e where not exists (select 1 from entity_types t where t.project_id = e.project_id and t.key = e.kind)').get().n), 0)
+    check('no page has a type its project lacks', peek(d => d.prepare(`select count(*) n from entities e where e.project_id in ('prj_g', 'prj_p') and not exists (select 1 from entity_types t where t.project_id = e.project_id and t.key = e.kind)`).get().n), 0)
     console.log('entity types migration probe: all checks passed')
   } finally {
     server?.kill()

@@ -1,5 +1,8 @@
 // Review re-run probe against a running server (mock mode): node scripts/rerun-review-probe.mjs <baseUrl>
 // Env: NUXT_ADMIN_TOKENS with a `probe=<token>` entry, the same value the server was started with (check-all sets a throwaway one).
+// Optional test seam (set on both the server and this probe; check-all sets it): CANONTRACKER_PROBE_RERUN_HOLD=<filepath>
+// (+ CANONTRACKER_PROBE=1 on a production build) holds drive() while the file exists so the 409 RERUN_RUNNING checks never race a
+// ~110 ms recorded-mode re-run.
 // The server must allow a Free studio to invite (site setting plan.free.seats raised, as check-all does).
 // Card c139: a studio owner (web) or the operator's admin token (ops REST + ops MCP) re-runs a project's review. On Broken Tide's
 // recorded extraction: load → accept three candidates (two of them one side of the planted C1 and C2 conflicts) and reject one →
@@ -8,7 +11,7 @@
 // are not shown again (merged), the other side of C1/C2 is counted under conflicts with canon, counts add up; a second start while
 // one runs is 409; editors and viewers are refused; the project /mcp has no such tool; the ops tools work with an admin token.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -119,16 +122,24 @@ try {
   check('…and still nothing closed', (await ada('/api/facts?status=pending')).data.length, pendingBefore.length)
 
   // ---------- Owner starts it ----------
-  // Two starts at once (a double click, two tabs): the one-run check is inside the transaction that inserts the run, so exactly one starts.
-  const both = await Promise.all([0, 1].map(() => ada(`/api/projects/${pid}/rerun-review`, { method: 'POST', body: {} })))
-  check('two starts at once: one 200, one 409 RERUN_RUNNING', both.map(r => [r.status, r.data?.data?.code ?? null]).sort(), [[200, null], [409, 'RERUN_RUNNING']])
-  const started = both.find(r => r.status === 200)
-  check('owner starts a re-run', started.status, 200)
-  check('it answers at once, running, with every open candidate closed', [started.data.run.status, started.data.run.closed, started.data.run.documents.total], ['running', pendingBefore.length, 13])
-  const again = await ada(`/api/projects/${pid}/rerun-review`, { method: 'POST', body: {} })
-  check('a second start while it runs: 409 RERUN_RUNNING', [again.status, again.data?.statusMessage ?? again.data?.data?.code], [409, 'RERUN_RUNNING'])
-  const opsAgain = await ops('/api/ops/rerun-review', { method: 'POST', body: { project_id: pid } })
-  check('…and from the ops API: 409 RERUN_RUNNING', [opsAgain.status, opsAgain.data?.data?.code], [409, 'RERUN_RUNNING'])
+  // Hold the recorded-mode run via the probe seam (when set) until all 409 RERUN_RUNNING checks complete, so a ~110 ms mock
+  // re-run can never finish before the concurrent / second / ops start requests arrive.
+  const holdFile = process.env.CANONTRACKER_PROBE_RERUN_HOLD
+  if (holdFile) writeFileSync(holdFile, 'hold')
+  try {
+    // Two starts at once (a double click, two tabs): the one-run check is inside the transaction that inserts the run, so exactly one starts.
+    const both = await Promise.all([0, 1].map(() => ada(`/api/projects/${pid}/rerun-review`, { method: 'POST', body: {} })))
+    check('two starts at once: one 200, one 409 RERUN_RUNNING', both.map(r => [r.status, r.data?.data?.code ?? null]).sort(), [[200, null], [409, 'RERUN_RUNNING']])
+    const started = both.find(r => r.status === 200)
+    check('owner starts a re-run', started.status, 200)
+    check('it answers at once, running, with every open candidate closed', [started.data.run.status, started.data.run.closed, started.data.run.documents.total], ['running', pendingBefore.length, 13])
+    const again = await ada(`/api/projects/${pid}/rerun-review`, { method: 'POST', body: {} })
+    check('a second start while it runs: 409 RERUN_RUNNING', [again.status, again.data?.statusMessage ?? again.data?.data?.code], [409, 'RERUN_RUNNING'])
+    const opsAgain = await ops('/api/ops/rerun-review', { method: 'POST', body: { project_id: pid } })
+    check('…and from the ops API: 409 RERUN_RUNNING', [opsAgain.status, opsAgain.data?.data?.code], [409, 'RERUN_RUNNING'])
+  } finally {
+    if (holdFile) rmSync(holdFile, { force: true })
+  }
   let done
   for (let i = 0; i < 300; i++) {
     done = (await ada(`/api/projects/${pid}/rerun-review`)).data.run

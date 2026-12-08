@@ -61,10 +61,11 @@ export const linkNewPage = (entityId: string) => linkNameEverywhere(useDb(), pid
 /** Every fact of the current project, by name (after canon filed new pages: their facts' object links). Idempotent. */
 export const linkProjectFacts = () => linkFactsIn(useDb(), pid())
 
-/** A new version of a fact (a change applied, a revert, a translation) is on the pages the old one was on, plus its own names'. */
+/** A new version of a fact (a change applied, a revert, a translation) is on the pages the old one was on — keeping any
+ * store-once `linked_from` marks (c211) — plus its own names'. */
 export function copyFactLinks(fromId: string, toId: string) {
-  useDb().prepare(`insert or ignore into fact_entities (fact_id, entity_id, role, project_id) select ?, entity_id, role, project_id
-    from fact_entities where fact_id = ? and project_id = ?`).run(toId, fromId, pid())
+  useDb().prepare(`insert or ignore into fact_entities (fact_id, entity_id, role, project_id, linked_from) select ?, entity_id, role, project_id, linked_from
+    from fact_entities where fact_id = ? and project_id = ? order by rowid`).run(toId, fromId, pid())
   linkFactsByName([toId])
 }
 

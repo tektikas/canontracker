@@ -2,7 +2,7 @@
 // so both read the same. Pure data, no markup. Notes are the citations: numbered per chapter, shown at the chapter's end.
 
 export interface BookPara { text: string, kind?: 'h' | 'ed' | 'small' }
-export interface BookFact { n: string, statement: string, label: string | null, approx: boolean, sample: boolean, notes: number[] }
+export interface BookFact { n: string, statement: string, label: string | null, approx: boolean, sample: boolean, linked_from?: string, notes: number[] }
 export interface BookSection {
   id: string, title: string, sub: string, portrait: string | null, portraitKey: string | null, paras: BookPara[], facts: BookFact[]
 }
@@ -24,14 +24,17 @@ export function bibleBook(b: Bible): Book {
     chapters.push(c)
     return c
   }
-  const bookFact = (c: BookChapter, n: string, withNotes = true): BookFact => {
+  const bookFact = (c: BookChapter, n: string, withNotes = true, linkedFrom?: string): BookFact => {
     const f = fact.get(n)!
     const notes = withNotes ? f.citations.map((ct) => {
       const k = c.notes.length + 1
       c.notes.push({ n: k, text: `${f.n}: “${ct.quote}” ${citeLine(ct)}` })
       return k
     }) : []
-    return { n: f.n, statement: f.statement, label: f.time_label ? `${f.time_label}${f.approximate ? ' (approximate)' : ''}` : null, approx: f.approximate, sample: f.sample, notes }
+    return {
+      n: f.n, statement: f.statement, label: f.time_label ? `${f.time_label}${f.approximate ? ' (approximate)' : ''}` : null,
+      approx: f.approximate, sample: f.sample, ...(linkedFrom ? { linked_from: linkedFrom } : {}), notes,
+    }
   }
 
   if (on.has('overview')) {
@@ -57,7 +60,7 @@ export function bibleBook(b: Bible): Book {
           for (const fl of e.editorial.fields) s.paras.push({ text: `${fl.label}: ${fl.value}`, kind: 'small' })
           if (e.editorial.notes) s.paras.push({ text: e.editorial.notes })
         }
-        s.facts = e.facts.map(n => bookFact(c, n))
+        s.facts = e.facts.map(n => bookFact(c, n, true, e.linked_from?.[n]))
         if (e.named_in.length) s.paras.push({ text: `${e.facts.length ? 'Also named in' : 'Named in'} ${e.named_in.join(', ')}`, kind: 'small' })
         c.sections.push(s)
       }

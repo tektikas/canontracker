@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // One canon fact in a story bible: number, labels, statement and every verified citation (document, version, lines, quote).
 // Data only, no app links, so it renders the same on a public share page and in print.
-defineProps<{ fact: BibleFact }>()
+withDefaults(defineProps<{ fact: BibleFact, linkedFrom?: string, anchor?: boolean }>(), { anchor: true })
 </script>
 
 <template>
-  <article :id="fact.n" class="bfact">
+  <article :id="anchor ? fact.n : undefined" class="bfact">
     <div class="bfact-head">
       <span class="num mono">{{ fact.n }}</span>
       <UiBadge tone="accent">{{ fact.kind }}</UiBadge>
@@ -14,6 +14,7 @@ defineProps<{ fact: BibleFact }>()
       <UiBadge v-if="fact.sample" tone="pencil" title="Came with a sample project. Its quote is verified, but no person decided it.">Sample canon (preloaded)</UiBadge>
     </div>
     <p class="statement">{{ fact.statement }}</p>
+    <p v-if="linkedFrom" class="small faint linked-from">Linked from {{ linkedFrom }}</p>
     <figure v-for="(c, i) in fact.citations" :key="i" class="cite">
       <blockquote class="quote" :class="{ prior: c.prior_source }"><EmText :text="c.quote" /></blockquote>
       <figcaption class="small">
@@ -32,6 +33,7 @@ defineProps<{ fact: BibleFact }>()
 .bfact-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .num { min-width: 2.4em; color: var(--faint); font-size: var(--text-xs); font-weight: 500; }
 .statement { margin: 0; font-family: var(--font-story); font-size: var(--text-md); line-height: 1.55; color: var(--ink); max-width: 68ch; }
+.linked-from { margin: 0; }
 .cite { margin: 0; display: grid; gap: 4px; max-width: 68ch; }
 .cite figcaption { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); }
 .cite figcaption svg { color: var(--faint); }

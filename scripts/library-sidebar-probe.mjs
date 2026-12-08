@@ -77,6 +77,11 @@ async function scenario(screen) {
   const context = await browser.newContext({ viewport: screen.viewport, isMobile: screen.isMobile, hasTouch: screen.hasTouch, baseURL: base })
   const viewerCtx = await browser.newContext({ viewport: screen.viewport, isMobile: screen.isMobile, hasTouch: screen.hasTouch, baseURL: base })
   try {
+    // Anything outside this server (Google Fonts in <head>) is none of this probe's business: a slow or stalled third-party
+    // request would otherwise hold Playwright's load/networkidle events while the app itself is already up.
+    const origin = new URL(base).origin
+    await context.route(u => u.origin !== origin, r => r.abort())
+    await viewerCtx.route(u => u.origin !== origin, r => r.abort())
     const api = context.request
     const post = async (path, data, req = api) => {
       const r = await req.post(path, { data })
@@ -109,7 +114,14 @@ async function scenario(screen) {
     const page = await context.newPage()
     const shot = async (name, p = page) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.screenshot({ path: join(shots, `c201-${name}-${screen.name}.png`) }) } }
     const tap = loc => (screen.hasTouch ? loc.tap() : loc.click())
-    const open = async (p = page, path = '/library') => { await p.goto(path); await p.waitForSelector('h1'); await p.waitForLoadState('networkidle') }
+    // Wait for the Library page's own ready state (DOM parsed, Nuxt hydrated, sidebar rendered) instead of `load` / `networkidle`
+    // across 140+ preloaded/prefetched chunks and background API calls.
+    const ready = async (p = page) => {
+      await p.waitForSelector('h1')
+      await p.waitForSelector('[data-test=type-group-works]')
+      await p.waitForFunction(() => !!document.getElementById('__nuxt')?.__vue_app__ && window.useNuxtApp?.()?.isHydrating === false)
+    }
+    const open = async (p = page, path = '/library') => { await p.goto(path, { waitUntil: 'domcontentloaded' }); await ready(p) }
     const rowTitles = async (p = page) => (await p.locator('tbody .doc-link').allInnerTexts()).map(s => s.trim()).sort()
     const settle = async (n, p = page) => { try { await p.waitForFunction(c => document.querySelectorAll('tbody tr').length === c, n, { timeout: 5000 }) } catch { /* reported by the check */ } }
     const group = (t, p = page) => p.locator(`[data-test=type-group-${t}]`)
@@ -214,8 +226,8 @@ async function scenario(screen) {
     check('the URL keeps it (type=works, folder=Kısım 1)', u.searchParams.get('type') === 'works' && u.searchParams.get('folder') === kisim.id, u.search)
     check('Kısım 1 is the row marked on', (await kisimItem.getAttribute('aria-pressed')) === 'true')
     await shot('works-kisim')
-    await page.reload()
-    await page.waitForLoadState('networkidle')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await ready(page)
     check('after a reload the same three are listed', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()))
     await agree('Works › Kısım 1')
 
@@ -230,18 +242,18 @@ async function scenario(screen) {
     const libUrl = page.url()
     await tap(page.locator('tbody .doc-link').first())
     await page.waitForURL(url => url.pathname !== '/library', { timeout: 10_000 })
-    await page.waitForLoadState('networkidle')
-    await page.goBack()
+    await page.waitForSelector('h1')
+    await page.goBack({ waitUntil: 'domcontentloaded' })
     await page.waitForURL(url => url.pathname === '/library', { timeout: 10_000 })
-    await page.waitForLoadState('networkidle')
+    await ready(page)
     await settle(1)
     check('Back from the document returns to Kısım 1 + Draft', page.url() === libUrl, page.url())
     await agree('Back to Kısım 1 + Draft')
-    await page.goForward()
+    await page.goForward({ waitUntil: 'domcontentloaded' })
     await page.waitForURL(url => url.pathname !== '/library', { timeout: 10_000 })
-    await page.goBack()
+    await page.goBack({ waitUntil: 'domcontentloaded' })
     await page.waitForURL(url => url.pathname === '/library', { timeout: 10_000 })
-    await page.waitForLoadState('networkidle')
+    await ready(page)
     await settle(1)
     await agree('Forward then Back to Kısım 1 + Draft')
     await tap(kisimItem)

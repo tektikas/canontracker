@@ -224,10 +224,11 @@ try {
     // Review re-run (c139): the owner on the web and the operator's admin token (ops REST + MCP, a throwaway probe= token both
     // sides know). It invites an editor and a viewer into a Free studio, so its site admin raises plan.free.seats first.
     const tokens = { NUXT_ADMIN_TOKENS: `probe=${randomBytes(24).toString('hex')}` }
-    const { child } = await startSiteAdmin('rerun-review-probe.mjs', port, 'mock', SEATS_ADMIN, tokens)
+    const hold = { CANONTRACKER_PROBE_RERUN_HOLD: join(work, 'rerun-review-hold'), CANONTRACKER_PROBE: '1' }
+    const { child } = await startSiteAdmin('rerun-review-probe.mjs', port, 'mock', SEATS_ADMIN, { ...tokens, ...hold })
     try {
       await openFreeSeats(SEATS_ADMIN)
-      await run('rerun-review-probe.mjs', process.execPath, ['scripts/rerun-review-probe.mjs', base], { env: tokens })
+      await run('rerun-review-probe.mjs', process.execPath, ['scripts/rerun-review-probe.mjs', base], { env: { ...tokens, ...hold } })
     } finally { await stop(child) }
   }
   {

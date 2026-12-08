@@ -247,4 +247,106 @@ ok('revoked 404, expired 410, unknown 404, statuses listed')
 const types = await audit(ada)
 for (const t of ['bible.exported', 'share.created', 'share.revoked', 'share.opened']) assert.ok(types.includes(t), `audit has ${t}`)
 ok('audit: export, create, revoke, open')
+
+// Store-once links (c206/c210): a one-page (or several-page) export and share list every accepted fact the page shows
+// (factIdsAbout), marking linked facts "Linked from <page>"; the keeping page and the whole-project export hold each fact once.
+const dan = await account('Dan')
+const dStudio = (await dan('/api/studios', { method: 'POST', body: { name: `Linked ${run}` } })).data
+const dProj = (await dan('/api/projects', { method: 'POST', body: { auto_extract: false, name: 'Saltgate', studio_id: dStudio.id } })).data
+const LAMP_Q = 'Lena keeps the iron lamp burning at Saltgate every winter.'
+const STORM_Q = 'The autumn storm took the timber jetty at Saltgate, Tobin said, and nobody will build it again.'
+const LAMP_STMT = 'Lena keeps the lamp at Saltgate.'
+const STORM_STMT = 'The storm took the jetty at Saltgate.'
+const df = new FormData()
+df.append('files', new Blob([`# Saltgate\n\n${LAMP_Q}\n\n${STORM_Q}\n`], { type: 'text/markdown' }), 'saltgate.md')
+assert.equal((await dan('/api/documents', { method: 'POST', form: df })).status, 200)
+const sdoc = (await dan('/api/documents')).data.find(d => d.filename === 'saltgate.md')
+assert.ok(sdoc, 'store-once source uploaded')
+const lena = (await dan('/api/entities', { method: 'POST', body: { name: 'Lena', kind: 'character' } })).data
+const saltgate = (await dan('/api/entities', { method: 'POST', body: { name: 'Saltgate', kind: 'location' } })).data
+const tobin = (await dan('/api/entities', { method: 'POST', body: { name: 'Tobin', kind: 'character' } })).data
+const lamp = (await dan('/api/facts', { method: 'POST', body: { to: 'canon', document_id: sdoc.id, kind: 'sentence', subject: 'Lena', predicate: 'statement', statement: LAMP_STMT, quote: LAMP_Q } })).data
+const storm = (await dan('/api/facts', { method: 'POST', body: { to: 'canon', document_id: sdoc.id, kind: 'claim', speaker: 'Tobin', subject: 'Saltgate', predicate: 'statement', statement: STORM_STMT, quote: STORM_Q } })).data
+assert.ok(lamp.id && storm.id, 'store-once canon facts authored')
+const insertTwin = db.prepare('insert into fact_entities (fact_id, entity_id, role, project_id, linked_from) values (?, ?, ?, ?, ?)')
+insertTwin.run(lamp.id, saltgate.id, 'participant', dProj.id, lena.id)
+insertTwin.run(storm.id, saltgate.id, 'participant', dProj.id, tobin.id)
+
+const count = (text, sub) => text.split(sub).length - 1
+const saltgatePage = (await dan(`/api/entities/${saltgate.id}`)).data
+assert.deepEqual(saltgatePage.facts.map(f => f.statement).sort(), [LAMP_STMT, STORM_STMT].sort(), 'Saltgate page shows both linked facts')
+
+// B (Saltgate) one-page export: JSON, Markdown, EPUB and share link hold both linked facts under Saltgate, marked "Linked from <A>".
+const bJson = (await dan(`/api/export/bible?format=json&scope=entities&entity_ids=${saltgate.id}`)).data
+assert.equal(bJson.entities.length, 1)
+assert.equal(bJson.facts.length, 2, 'B one-page export holds both linked facts')
+const bLamp = bJson.facts.find(f => f.statement === LAMP_STMT)
+const bStorm = bJson.facts.find(f => f.statement === STORM_STMT)
+assert.ok(bLamp && bStorm, 'B one-page export includes lamp and storm')
+assert.deepEqual([...bJson.entities[0].facts].sort(), [bLamp.n, bStorm.n].sort(), 'B lists both facts under Saltgate once each')
+assert.deepEqual(bJson.entities[0].linked_from, { [bLamp.n]: 'Lena', [bStorm.n]: 'Tobin' }, 'B marks each linked fact with its keeping page')
+assert.deepEqual(bJson.other_facts, [], 'linked facts do not spill into Other canon')
+
+const bMd = (await dan(`/api/export/bible?format=md&scope=entities&entity_ids=${saltgate.id}`)).data
+assert.equal(count(bMd, LAMP_STMT), 1, 'B md holds lamp once')
+assert.equal(count(bMd, STORM_STMT), 1, 'B md holds storm once')
+assert.ok(bMd.includes('Linked from Lena') && bMd.includes('Linked from Tobin'), 'B md marks Linked from Lena and Linked from Tobin')
+assert.ok(!bMd.includes('### Other canon'), 'B md has no Other canon')
+
+const bEpub = await dan(`/api/export/bible?book=bible&format=epub&scope=entities&entity_ids=${saltgate.id}`, { raw: true })
+assert.equal(bEpub.status, 200)
+const bEpubText = bEpub.buf.toString('utf8')
+assert.ok(bEpubText.includes(LAMP_STMT) && bEpubText.includes('Linked from Lena'), 'B EPUB holds lamp marked Linked from Lena')
+assert.ok(bEpubText.includes(STORM_STMT) && bEpubText.includes('Linked from Tobin'), 'B EPUB holds storm marked Linked from Tobin')
+
+const bLink = (await dan('/api/shares', { method: 'POST', body: { name: 'Saltgate only', days: null, options: { scope: 'entities', entity_ids: [saltgate.id], images: false } } })).data
+const bShareJson = (await anon(`/api/public/share/${bLink.token}`)).data
+assert.deepEqual(bShareJson.entities[0].linked_from, { [bLamp.n]: 'Lena', [bStorm.n]: 'Tobin' }, 'B share JSON marks linked facts')
+const bShareHtml = (await anon(`/share/${bLink.token}`)).data
+assert.ok(bShareHtml.includes(LAMP_STMT) && bShareHtml.includes('Linked from Lena'), 'B /share/<token> renders linked fact and mark')
+ok('one-page export & share for B: linked facts listed under B and marked', 'JSON, MD, EPUB, share')
+
+// A (Lena) and C (Tobin) one-page exports: each holds its kept fact once, unmarked.
+const aJson = (await dan(`/api/export/bible?format=json&scope=entities&entity_ids=${lena.id}`)).data
+assert.equal(aJson.facts.length, 1)
+assert.equal(aJson.entities[0].facts.length, 1)
+assert.equal(aJson.entities[0].linked_from, undefined, 'A does not mark its own kept fact')
+const aMd = (await dan(`/api/export/bible?format=md&scope=entities&entity_ids=${lena.id}`)).data
+assert.equal(count(aMd, LAMP_STMT), 1, 'A md holds lamp once')
+assert.ok(!aMd.includes('Linked from'), 'A md has no Linked from mark')
+
+const cJson = (await dan(`/api/export/bible?format=json&scope=entities&entity_ids=${tobin.id}`)).data
+assert.equal(cJson.facts.length, 1)
+assert.equal(cJson.entities[0].facts.length, 1)
+assert.equal(cJson.entities[0].linked_from, undefined, 'Tobin does not mark his own kept claim')
+ok('one-page export for keeping pages A and C: once each, unmarked')
+
+// Several-page export [Lena, Saltgate]: Lena has lamp unmarked; Saltgate has lamp marked Linked from Lena (and storm from Tobin).
+const abJson = (await dan(`/api/export/bible?format=json&scope=entities&entity_ids=${lena.id},${saltgate.id}`)).data
+const abLamp = abJson.facts.find(f => f.statement === LAMP_STMT)
+const abStorm = abJson.facts.find(f => f.statement === STORM_STMT)
+assert.equal(abJson.facts.length, 2, 'several-page export stores each fact once in facts[]')
+const abLena = abJson.entities.find(e => e.name === 'Lena')
+const abSalt = abJson.entities.find(e => e.name === 'Saltgate')
+assert.deepEqual(abLena.facts, [abLamp.n])
+assert.equal(abLena.linked_from, undefined)
+assert.deepEqual([...abSalt.facts].sort(), [abLamp.n, abStorm.n].sort())
+assert.deepEqual(abSalt.linked_from, { [abLamp.n]: 'Lena', [abStorm.n]: 'Tobin' })
+ok('several-page export [A, B]: unmarked on A, marked on B')
+
+// Project export: each fact once, under the page that keeps it.
+const projJson = (await dan('/api/export/bible?format=json&scope=project')).data
+assert.equal(projJson.facts.length, 2)
+const pLamp = projJson.facts.find(f => f.statement === LAMP_STMT)
+const pStorm = projJson.facts.find(f => f.statement === STORM_STMT)
+assert.equal(projJson.entities.flatMap(e => e.facts).filter(n => n === pLamp.n).length, 1, 'project export lists lamp once')
+assert.equal(projJson.entities.flatMap(e => e.facts).filter(n => n === pStorm.n).length, 1, 'project export lists storm once')
+assert.deepEqual(projJson.entities.find(e => e.name === 'Lena').facts, [pLamp.n], 'project export keeps lamp under Lena')
+assert.deepEqual(projJson.entities.find(e => e.name === 'Tobin').facts, [pStorm.n], 'project export keeps storm under Tobin')
+assert.deepEqual(projJson.entities.find(e => e.name === 'Saltgate')?.facts ?? [], [], 'project export does not repeat linked facts under Saltgate')
+const projMd = (await dan('/api/export/bible?format=md&scope=project')).data
+assert.equal(count(projMd, LAMP_STMT), 1, 'project md holds lamp once')
+assert.equal(count(projMd, STORM_STMT), 1, 'project md holds storm once')
+ok('project export: each fact once, under its keeping page')
+
 console.log('share probe passed')

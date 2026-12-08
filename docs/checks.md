@@ -99,7 +99,7 @@ node scripts/docx-probe.mjs <url> <cwd>
 node scripts/email-verify-probe.mjs <url> <cwd>
 node scripts/waitlist-probe.mjs <url> <cwd>   # server with NUXT_SIGNUP_OPEN=false, see the table
 NUXT_ADMIN_TOKENS=probe=<t1>,other=<t2> ADMIN_API_TOKEN=<t3> node scripts/admin-invite-probe.mjs <url> <cwd> [<server log>]   # same tokens on the server, sign-up closed, see the table
-NUXT_ADMIN_TOKENS=probe=<t> node scripts/rerun-review-probe.mjs <url>   # same token on the server; raise plan.free.seats first
+NUXT_ADMIN_TOKENS=probe=<t> CANONTRACKER_PROBE=1 CANONTRACKER_PROBE_RERUN_HOLD=<file> node scripts/rerun-review-probe.mjs <url>   # the server gets the same three; raise plan.free.seats first
 CANONTRACKER_ADMIN_TOKEN=<t> node scripts/mcp-protocol-probe.mjs <url>   # same token on the server, see the table
 CANONTRACKER_ADMIN_TOKEN=<t> STRIPE_WEBHOOK_SECRET=<s> node scripts/plan-grant-probe.mjs <url> <free port> <server cwd>   # server: same token and secret, its site admin listed (site-admin@plan-grant-probe.test), NUXT_STRIPE_SECRET_KEY=sk_test_…, NUXT_STRIPE_NAMESPACE=plan_grant_probe, NUXT_STRIPE_API_BASE=http://localhost:<free port>
 node scripts/rerun-review-crash-probe.mjs <port> <fake url>   # after pnpm build, meta-fake running; starts and kills its own server

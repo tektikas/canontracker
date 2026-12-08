@@ -46,7 +46,9 @@ export interface BibleFact {
 }
 export interface BibleEntity {
   // facts: given in full under this entity in "Canon by entity"; named_in: facts given under another entity that also name it.
+  // linked_from: facts listed under this entity as a link to another page (c206 store-once), keyed by fact number -> keeping page name.
   key: string, name: string, kind: string, aliases: string[], portrait: string | null, facts: string[], named_in: string[]
+  linked_from?: Record<string, string>
   editorial: { summary: string, fields: { label: string, value: string }[], notes: string } | null
 }
 export interface Bible {

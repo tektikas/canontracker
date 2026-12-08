@@ -82,18 +82,24 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
   const { project, studio } = access()
   const on = new Set(opts.sections)
   const all = listEntities()
+  const byIdEntity = new Map(all.map(e => [e.id, e]))
   const byName = new Map<string, EntityRow>()
   for (const e of all) for (const n of namesOf(e)) byName.set(normName(n), e)
   const entOf = (name: string | null) => (name ? byName.get(normName(name)) : undefined)
+  const keptEntity = (f: { kept_on?: { id: string } | null }) => (f.kept_on ? byIdEntity.get(f.kept_on.id) : undefined)
 
   // Scope. A share keeps its options; pages or folders removed since then simply drop out.
+  // Entity scope uses the page's own rule (factIdsAbout, server/utils/entities.ts), so an export lists the same canon facts
+  // the page itself shows, store-once links included (c206/c210).
   let scoped = listFacts(`status = 'canon'`)
   let label = 'Whole project'
   let chosen: EntityRow[] | null = null
+  const about = new Map<string, Set<string>>()
   if (opts.scope === 'entities') {
     chosen = all.filter(e => opts.entity_ids.includes(e.id))
-    const ids = new Set(chosen.map(e => e.id))
-    scoped = scoped.filter(f => ids.has(entOf(f.subject)?.id ?? '') || ids.has(entOf(f.object)?.id ?? ''))
+    for (const e of chosen) about.set(e.id, new Set(factIdsAbout(e)))
+    const inScope = new Set([...about.values()].flatMap(s => [...s]))
+    scoped = scoped.filter(f => inScope.has(f.id))
     const names = chosen.map(e => e.name)
     label = names.length ? `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}` : 'Selected entities (removed)'
   } else if (opts.scope === 'folder') {
@@ -118,7 +124,7 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
 
   const types = entityTypes()
   const order = (k: string) => { const i = types.findIndex(t => t.key === k); return i < 0 ? types.length : i }
-  const shown = (chosen ?? [...new Map(scoped.flatMap(f => [entOf(f.subject), entOf(f.object)]).filter(e => !!e).map(e => [e!.id, e!])).values()])
+  const shown = (chosen ?? [...new Map(scoped.flatMap(f => [keptEntity(f), entOf(f.subject), entOf(f.object)]).filter(e => !!e).map(e => [e!.id, e!])).values()])
     .sort((a, b) => order(a.kind) - order(b.kind) || a.name.localeCompare(b.name, 'en', { numeric: true }))
   const keys = new Map<string, string>()
   for (const e of shown) {
@@ -126,7 +132,8 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
     while ([...keys.values()].includes(k)) k += '-x'
     keys.set(e.id, k)
   }
-  const owner = (f: { subject: string, object: string | null }) => [entOf(f.subject), entOf(f.object)].find(e => e && keys.has(e.id))
+  const owner = (f: typeof used[number]) => [keptEntity(f), entOf(f.subject), entOf(f.object)].find(e => e && keys.has(e.id))
+    ?? (opts.scope === 'entities' ? shown.find(e => about.get(e.id)?.has(f.id)) : undefined)
   const medium = mediumOf((db.prepare('select medium from projects where id = ?').get(pid()) as { medium: string }).medium)
   // Timelines (server/utils/timelines.ts): with branches, the usual sections hold main's canon and each branch lists its own.
   const view = timelineView()
@@ -148,9 +155,27 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
       })),
     }
   })
-  const byFactEntity = (k: string) => (on.has('facts') ? facts.filter(f => f.entity === k && f.kind !== 'rule' && !f.timeline).map(f => f.n) : [])
+  const byNum = new Map(used.map(f => [num.get(f.id)!, f]))
+  const byFactEntity = (e: EntityRow) => {
+    if (!on.has('facts')) return []
+    if (opts.scope === 'entities') {
+      const mine = about.get(e.id)
+      return used.filter(f => mine?.has(f.id) && f.kind !== 'rule' && !branchOf(f)).map(f => num.get(f.id)!)
+    }
+    const k = keys.get(e.id)!
+    return facts.filter(f => f.entity === k && f.kind !== 'rule' && !f.timeline).map(f => f.n)
+  }
   const names = new Map(used.map(f => [num.get(f.id)!, [entOf(f.subject), entOf(f.object)].map(e => (e ? keys.get(e.id) : undefined))]))
-  const namedIn = (k: string) => (on.has('facts') ? facts.filter(f => f.kind !== 'rule' && f.entity !== k && names.get(f.n)!.includes(k)).map(f => f.n) : [])
+  const namedIn = (k: string) => (opts.scope === 'entities' || !on.has('facts') ? [] : facts.filter(f => f.kind !== 'rule' && f.entity !== k && names.get(f.n)!.includes(k)).map(f => f.n))
+  const linkedFromOf = (e: EntityRow, factNums: string[]) => {
+    const out: Record<string, string> = {}
+    for (const n of factNums) {
+      const f = byNum.get(n)
+      if (!f?.also_on.some(x => x.id === e.id)) continue
+      out[n] = (f.kept_on?.name ?? '').replace(/\s*\(unnamed\)\s*$/i, '').trim() || 'another page'
+    }
+    return out
+  }
 
   const entities: BibleEntity[] = shown.map((e) => {
     const fields = fieldsOf(e)
@@ -158,8 +183,12 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
       summary: e.summary, notes: e.notes,
       fields: fieldsFor(medium, e.kind).filter(k => fields[k]).map(k => ({ label: FIELD_LABEL[k]!.label, value: fields[k]! })),
     }
+    const k = keys.get(e.id)!
+    const entityFacts = byFactEntity(e)
+    const linked = linkedFromOf(e, entityFacts)
     return {
-      key: keys.get(e.id)!, name: e.name, kind: e.kind, aliases: aliasesOf(e), facts: byFactEntity(keys.get(e.id)!), named_in: namedIn(keys.get(e.id)!),
+      key: k, name: e.name, kind: e.kind, aliases: aliasesOf(e), facts: entityFacts, named_in: namedIn(k),
+      ...(Object.keys(linked).length ? { linked_from: linked } : {}),
       portrait: opts.images && e.portrait_type ? portrait(e) : null,
       editorial: on.has('editorial') && (ed.summary || ed.notes || ed.fields.length) ? ed : null,
     }
@@ -216,9 +245,9 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
   const fact = new Map(b.facts.map(f => [f.n, f]))
   const out: string[] = [`# ${b.title}: story bible`, '', `${b.studio} · ${b.scope.label} · generated ${day(b.generated_at)}`, '',
     quoteBlock(`Read-only export. Only accepted canon, each fact with the verbatim source quote it rests on.${b.counts.sample ? ' Facts marked “Sample canon (preloaded)” came with a sample project: their quotes are verified, but no person decided them.' : ''}`), '']
-  const factBlock = (n: string) => {
+  const factBlock = (n: string, linkedFrom?: string) => {
     const f = fact.get(n)!
-    const tags = [f.kind, f.time_label && `${f.time_label}${f.approximate ? ' (approximate)' : ''}`, f.version > 1 && `v${f.version}`, f.sample && 'Sample canon (preloaded)'].filter(Boolean).join(' · ')
+    const tags = [f.kind, f.time_label && `${f.time_label}${f.approximate ? ' (approximate)' : ''}`, f.version > 1 && `v${f.version}`, f.sample && 'Sample canon (preloaded)', linkedFrom && `Linked from ${linkedFrom}`].filter(Boolean).join(' · ')
     out.push(`**${f.n}** · ${tags}`, '', f.statement, '')
     for (const c of f.citations) out.push(quoteBlock(`“${c.quote}”`), `> — ${citeLine(c)}`, '')
   }
@@ -255,16 +284,16 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
     out.push('## Canon by entity', '')
     for (const e of b.entities.filter(x => x.facts.length)) {
       out.push(`### ${e.name}`, '')
-      e.facts.forEach(factBlock)
+      for (const n of e.facts) factBlock(n, e.linked_from?.[n])
     }
     if (b.other_facts.length) {
       out.push('### Other canon', '')
-      b.other_facts.forEach(factBlock)
+      for (const n of b.other_facts) factBlock(n)
     }
   }
   if (b.rules.length) {
     out.push('## World rules', '')
-    b.rules.forEach(factBlock)
+    for (const n of b.rules) factBlock(n)
   }
   if (b.timeline.length) {
     out.push('## Timeline', '', b.time_note ?? calendarTimelineNote(), '', '| Story time | Fact | Statement |', '|---|---|---|')
@@ -283,14 +312,14 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
     out.push('## Timelines', '', TIMELINES_INTRO, '')
     for (const t of b.timelines) {
       out.push(`### ${t.name}`, '', branchLine(t), '')
-      t.facts.forEach(factBlock)
+      for (const n of t.facts) factBlock(n)
     }
   }
   // The timeline and conflicts refer to facts by number; any fact no other section gives in full is given here, with its quote.
   const extra = b.facts.map(f => f.n).filter(n => !shownElsewhere(b, n))
   if (extra.length) {
     out.push('## Facts referenced above', '')
-    extra.forEach(factBlock)
+    for (const n of extra) factBlock(n)
   }
   if (b.sources.length) {
     out.push('## Sources', '')
@@ -382,7 +411,7 @@ export function bookEpub(book: Book, images: Map<string, { file: string, data: B
     const sections = c.sections.map((s) => {
       const img = s.portraitKey ? images.get(s.portraitKey) : null
       return `<section id="${esc(s.id)}">${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.sub ? `<p class="sub">${esc(s.sub)}</p>` : ''}${img ? `<img class="portrait" src="${img.file}" alt="${esc(s.title)}"/>` : ''}${s.paras.map(para).join('')}`
-        + s.facts.map(f => `<p class="fact"><span class="n">${esc(f.n)}</span>${f.label ? `<span class="lab">${esc(f.label)}</span>` : ''}${esc(f.statement)}${f.sample ? ' <em>(sample canon)</em>' : ''}${f.notes.map(k => `<a epub:type="noteref" href="#fn${k}"><sup>${k}</sup></a>`).join('')}</p>`).join('') + '</section>'
+        + s.facts.map(f => `<p class="fact"><span class="n">${esc(f.n)}</span>${f.label ? `<span class="lab">${esc(f.label)}</span>` : ''}${esc(f.statement)}${f.sample ? ' <em>(sample canon)</em>' : ''}${f.linked_from ? ` <em>(Linked from ${esc(f.linked_from)})</em>` : ''}${f.notes.map(k => `<a epub:type="noteref" href="#fn${k}"><sup>${k}</sup></a>`).join('')}</p>`).join('') + '</section>'
     }).join('')
     const notes = c.notes.map(n => `<aside epub:type="footnote" id="fn${n.n}"><p>${n.n}. ${esc(n.text)}</p></aside>`).join('')
     return { file: `ch${i + 1}.xhtml`, title: c.title, html: xhtml(emphasisPlain(c.title), `<h1>${rich(c.title)}</h1>${c.intro ? `<p class="sub">${esc(c.intro)}</p>` : ''}${sections}${notes}`) }

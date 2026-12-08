@@ -55,7 +55,7 @@ const portrait = (s: BookSection) => (s.portrait ? s.portrait : null)
           <p v-else :class="p.kind"><EmText :text="p.text" /></p>
         </template>
         <p v-for="f in s.facts" :id="f.n" :key="f.n" class="fact">
-          <span class="n">{{ f.n }}</span><span v-if="f.label" class="lab" :class="{ approx: f.approx }">{{ f.label }}</span>{{ f.statement }}<em v-if="f.sample" class="sample"> (sample canon)</em><sup v-for="k in f.notes" :key="k" class="ref"><a :href="`#fn-${c.id}-${k}`">{{ k }}</a></sup>
+          <span class="n">{{ f.n }}</span><span v-if="f.label" class="lab" :class="{ approx: f.approx }">{{ f.label }}</span>{{ f.statement }}<em v-if="f.sample" class="sample"> (sample canon)</em><em v-if="f.linked_from" class="linked"> (Linked from {{ f.linked_from }})</em><sup v-for="k in f.notes" :key="k" class="ref"><a :href="`#fn-${c.id}-${k}`">{{ k }}</a></sup>
         </p>
       </article>
       <ol v-if="c.notes.length" class="notes" aria-label="Notes">
@@ -101,6 +101,7 @@ h1 { font-size: 2.6rem; line-height: 1.15; margin: 0 0 var(--s-3); overflow-wrap
 .lab { margin-right: var(--s-2); font-family: var(--font-ui, inherit); font-size: var(--text-xs); font-weight: 600; color: var(--muted); }
 .lab.approx { color: var(--warn); }
 .sample { color: var(--pencil); font-size: var(--text-sm); }
+.linked { color: var(--muted); font-size: var(--text-sm); }
 .ref a { color: var(--accent-strong); text-decoration: none; padding: 0 1px; }
 .notes { margin: var(--s-6) 0 0; padding: var(--s-3) 0 0 1.6em; border-top: 1px solid var(--line-strong); font-size: var(--text-sm); color: var(--muted); }
 .notes li { margin-bottom: 4px; break-inside: avoid; overflow-wrap: anywhere; }

@@ -10,6 +10,13 @@ const typeFor = (k: string) => typeOf(b.value.types, k)
 const kinds = computed(() => b.value.types
   .map(t => ({ kind: t.key, label: t.many, items: b.value.entities.filter(e => e.kind === t.key) })).filter(g => g.items.length))
 const withCanon = computed(() => b.value.entities.filter(e => e.facts.length))
+// When a several-page export lists one fact under two pages, only one (the keeping page, else the first) owns #F<n>.
+const anchorOf = computed(() => {
+  const m = new Map<string, string>()
+  for (const e of withCanon.value) for (const n of e.facts) if (!e.linked_from?.[n] && !m.has(n)) m.set(n, e.key)
+  for (const e of withCanon.value) for (const n of e.facts) if (!m.has(n)) m.set(n, e.key)
+  return m
+})
 const extra = computed(() => b.value.facts.filter(f => !shownElsewhere(b.value, f.n)))
 const showFacts = computed(() => on.value.has('facts') && (withCanon.value.length > 0 || b.value.other_facts.length > 0))
 
@@ -88,7 +95,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
       <h2>Canon by entity</h2>
       <div v-for="e in withCanon" :id="`${e.key}-canon`" :key="e.key" class="group">
         <h3 class="group-head"><EntityAvatar :entity="e" :type="typeFor(e.kind)" :size="28" />{{ e.name }} <span class="faint small">{{ typeFor(e.kind).one }}</span></h3>
-        <BibleFact v-for="n in e.facts" :key="n" :fact="fact.get(n)!" />
+        <BibleFact v-for="n in e.facts" :key="n" :fact="fact.get(n)!" :linked-from="e.linked_from?.[n]" :anchor="anchorOf.get(n) === e.key" />
       </div>
       <div v-if="b.other_facts.length" class="group">
         <h3 class="group-head">Other canon</h3>
