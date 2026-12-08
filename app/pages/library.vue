@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { IconName } from '~/components/ui/Icon.vue'
 // Every source document, at its latest version, with the labels a team files them under. Folders, tags, kind and title are
 // editorial: they never touch a document's text or hash (server/api/library/organise.post.ts). Viewers read only.
 useHead({ title: 'Library · CanonTracker' })
@@ -100,7 +101,72 @@ function clearFilters() {
 }
 const versionsTotal = computed(() => docs.value.reduce((n, d) => n + d.version, 0))
 const currentFolder = computed(() => (folderSel.value && folderSel.value !== 'none' && folderById.value.get(folderSel.value) ? { id: folderSel.value, label: folderPath(folderSel.value) } : null))
-const viewTitle = computed(() => folderSel.value === 'none' ? 'Library root' : currentFolder.value?.label ?? 'All documents')
+const typeSelText = computed(() => {
+  const [t, st] = typeSel.value.split(':')
+  return isDocumentType(t) ? documentTypeText(t, isWorkState(st) ? st : null) : ''
+})
+const viewTitle = computed(() => [typeSelText.value, folderSel.value === 'none' ? 'Unfiled' : currentFolder.value?.label ?? ''].filter(Boolean).join(' › ') || 'All documents')
+
+// The sidebar (c201): the four library types in their fixed order, each with its count, Works with its three states, and inside
+// each type the folders that hold documents of that type, counted for that type. Folders have no type: a folder holding Works and
+// Notes shows under both; one with no document in its subtree shows once under "Empty folders" (still renamed, deleted, picked).
+// A row is a place (type, Works state, folder): clicking it filters to exactly that through the same ?type= and ?folder= the
+// toolbar uses. Counts come from the list the rows come from (the archived documents with Archived on).
+const listed = computed(() => (archivedOnly.value ? archivedDocs.value : docs.value))
+const TYPE_ICONS: Record<LibraryType, IconName> = { works: 'canon', world: 'location', research: 'research', notes: 'note' }
+const TYPE_HINTS: Record<LibraryType, string> = {
+  works: 'Your story’s own text: chapters, scenes, scripts.',
+  world: 'The world’s rules and history: lore, characters, places.',
+  research: 'Real-world knowledge you draw on. Never a conflict.',
+  notes: 'Ideas and loose information. Not facts.',
+}
+type PlaceRow = { key: string, kind: 'state' | 'unfiled' | 'folder' | 'new-sub', label: string, path: string, n: number | null, depth: number, type: string, folder: string, on: boolean, f?: Folder }
+// Both parameters in one navigation: two setters in a row would each spread the query the other hasn't written yet.
+const setPlace = (type: string, folder: string) => router.replace({ query: { ...route.query, type: type || undefined, folder: folder || undefined } })
+// A row is marked only when the list shows exactly its place: the same type, Works state and folder. A Works state with a folder
+// (only the toolbar can pick it) is no sidebar place, so no row is marked then, and a click on any row goes to that row's place.
+const atPlace = (type: string, folder: string) => typeSel.value === type && folderSel.value === folder
+const subtree = (list: Doc[], id: string) => list.filter(d => inFolder(d.folder_id, id)).length
+const newSubRow = (parent: Folder, at: string, depth: number): PlaceRow[] => editing.value?.kind === 'folder-new' && editing.value.parent === parent.id && editing.value.at === at
+  ? [{ key: `new-${parent.id}`, kind: 'new-sub', label: '', path: '', n: null, depth, type: '', folder: '', on: false, f: parent }]
+  : []
+const typeGroups = computed(() => DOCUMENT_TYPES.map((t) => {
+  const list = listed.value.filter(d => d.type === t)
+  const folderRow = (f: Folder, n: number, depth: number): PlaceRow => ({ key: f.id, kind: 'folder', label: f.name, path: folderPath(f.id), n, depth, type: t, folder: f.id, on: atPlace(t, f.id), f })
+  const unfiled = list.filter(d => !d.folder_id).length
+  const rows: PlaceRow[] = [
+    ...(t === 'works' ? WORK_STATES.map(st => ({ key: st, kind: 'state' as const, label: WORK_STATE_LABELS[st], path: WORK_STATE_LABELS[st], n: list.filter(d => d.work_state === st).length, depth: 1, type: `works:${st}`, folder: '', on: atPlace(`works:${st}`, '') })) : []),
+    ...(unfiled ? [{ key: 'none', kind: 'unfiled' as const, label: 'Unfiled', path: 'Unfiled', n: unfiled, depth: 1, type: t, folder: 'none', on: atPlace(t, 'none') }] : []),
+    ...tops.value.flatMap((f) => {
+      const n = subtree(list, f.id)
+      if (!n) return []
+      const kids = childrenOf(f.id).map(c => ({ c, n: subtree(list, c.id) })).filter(k => k.n)
+      return [folderRow(f, n, 1), ...kids.map(k => folderRow(k.c, k.n, 2)), ...newSubRow(f, t, 2)]
+    }),
+  ]
+  return { type: t, n: list.length, on: atPlace(t, ''), rows }
+}))
+const emptyRows = computed<PlaceRow[]>(() => {
+  const row = (f: Folder, depth: number, path: string): PlaceRow => ({ key: f.id, kind: 'folder', label: depth ? f.name : path, path, n: null, depth, type: '', folder: f.id, on: atPlace('', f.id), f })
+  return tops.value.flatMap((f) => {
+    if (!subtree(listed.value, f.id)) return [row(f, 0, f.name), ...childrenOf(f.id).map(c => row(c, 1, folderPath(c.id))), ...newSubRow(f, 'empty', 1)]
+    return childrenOf(f.id).filter(c => !subtree(listed.value, c.id)).map(c => row(c, 0, folderPath(c.id)))
+  })
+})
+// A click on the row that is already on goes one step out: a folder or a state to its type, a type to all documents.
+function pickRow(r: PlaceRow) {
+  if (!r.on) return setPlace(r.type, r.folder)
+  setPlace(r.type.split(':')[0] ?? '', '')
+}
+const pickType = (t: LibraryType, on: boolean) => setPlace(on ? '' : t, '')
+// The phone's one select for the same places (the sidebar sits below the documents there).
+const placeValue = computed(() => `${typeSel.value}|${folderSel.value}`)
+const placeKnown = computed(() => placeValue.value === '|' || typeGroups.value.some(g => placeValue.value === `${g.type}|` || g.rows.some(r => r.kind !== 'new-sub' && `${r.type}|${r.folder}` === placeValue.value))
+  || emptyRows.value.some(r => `|${r.folder}` === placeValue.value))
+function pickPlace(v: string) {
+  const [type = '', folder = ''] = v.split('|')
+  setPlace(type, folder)
+}
 
 // Selection and bulk actions.
 const selected = ref<Set<string>>(new Set())
@@ -229,7 +295,8 @@ async function call(fn: () => Promise<unknown>) {
   }
 }
 // One inline editor at a time: a new folder (under a parent or at the top), a folder rename, a new tag, a tag rename.
-const editing = ref<{ kind: 'folder-new' | 'folder-rename' | 'tag-new' | 'tag-rename', id?: string, parent?: string | null } | null>(null)
+// `at` keeps a folder's editor in the one sidebar group it was opened from (a folder can show under two types).
+const editing = ref<{ kind: 'folder-new' | 'folder-rename' | 'tag-new' | 'tag-rename', id?: string, parent?: string | null, at?: string } | null>(null)
 const editText = ref('')
 const newTagTone = ref<TagTone>('accent')
 async function edit(e: NonNullable<typeof editing.value>, text = '') {
@@ -256,7 +323,7 @@ async function saveEdit() {
 }
 async function deleteFolder(f: Folder) {
   const n = folderCount(f.id)
-  const to = f.parent_id ? folderPath(f.parent_id) : 'the Library root'
+  const to = f.parent_id ? folderPath(f.parent_id) : 'Unfiled'
   if (!(await askConfirm({ title: `Delete the folder “${folderPath(f.id)}”?`, body: `${n ? `Its ${nDocs(n)} move to ${to}. ` : ''}No documents are deleted.`, confirm: 'Delete folder', danger: true }))) return
   call(() => $fetch(`/api/library/folders/${f.id}`, { method: 'DELETE' })).then((ok) => {
     if (ok && folderSel.value === f.id) folderSel.value = f.parent_id ?? ''
@@ -270,7 +337,6 @@ async function deleteTag(t: { id: string, name: string }) {
   })
 }
 const recolor = (id: string, color: TagTone) => call(() => $fetch(`/api/library/tags/${id}`, { method: 'PATCH', body: { color } }))
-const pickFolder = (id: string) => { folderSel.value = folderSel.value === id ? '' : id }
 const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 </script>
 
@@ -293,47 +359,80 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
     <div v-if="editor" class="up-wrap"><LibraryUpload ref="uploader" :folder="currentFolder" @uploaded="refreshAll" /></div>
 
     <div class="lib-grid">
-      <aside class="panel side" aria-label="Folders and tags">
-        <section>
+      <aside class="panel side" aria-label="Types, folders and tags">
+        <section data-test="type-tree">
           <div class="side-head">
-            <h2>Folders</h2>
-            <button v-if="editor" type="button" class="icon-btn sm" aria-label="New folder" title="New folder" @click="edit({ kind: 'folder-new', parent: null })"><UiIcon name="plus" :size="16" /></button>
+            <h2>Types and folders</h2>
+            <button v-if="editor" type="button" class="icon-btn sm" aria-label="New folder" title="New folder" @click="edit({ kind: 'folder-new', parent: null, at: 'empty' })"><UiIcon name="plus" :size="16" /></button>
           </div>
           <ul class="side-list" role="list">
-            <li><button type="button" class="side-item" :class="{ on: !folderSel }" @click="folderSel = ''"><UiIcon name="library" :size="16" /><span class="name">All documents</span><span class="n">{{ docs.length }}</span></button></li>
-            <li><button type="button" class="side-item" :class="{ on: folderSel === 'none' }" @click="pickFolder('none')"><UiIcon name="file" :size="16" /><span class="name">Library root</span><span class="n">{{ docs.filter(d => !d.folder_id).length }}</span></button></li>
-            <template v-for="f in tops" :key="f.id">
-              <li v-for="(x, depth) in [f, ...childrenOf(f.id)]" :key="x.id" :class="{ sub: depth > 0 }">
-                <form v-if="editing?.kind === 'folder-rename' && editing.id === x.id" class="side-form" @submit.prevent="saveEdit">
+            <li><div class="side-row"><button type="button" class="side-item" :class="{ on: atPlace('', '') }" :aria-pressed="atPlace('', '')" data-place="|" data-test="all-documents" @click="setPlace('', '')"><UiIcon name="library" :size="16" /><span class="name">All documents</span><span class="n">{{ listed.length }}</span></button><span v-if="editor" class="menu-slot" /></div></li>
+          </ul>
+          <div v-for="g in typeGroups" :key="g.type" class="type-group" :data-test="`type-group-${g.type}`">
+            <div class="side-row">
+              <button type="button" class="side-item type-item" :class="{ on: g.on }" :aria-pressed="g.on" :data-place="`${g.type}|`" data-test="type-item" @click="pickType(g.type, g.on)">
+                <UiIcon :name="TYPE_ICONS[g.type]" :size="16" /><span class="name">{{ TYPE_LABELS[g.type] }}</span><span class="n" data-test="n">{{ g.n }}</span>
+              </button>
+              <span v-if="editor" class="menu-slot" />
+            </div>
+            <p v-if="!g.n" class="small faint type-hint" data-test="type-hint">{{ TYPE_HINTS[g.type] }}</p>
+            <ul v-if="g.rows.length" class="side-list" role="list">
+              <li v-for="r in g.rows" :key="r.key" :class="`d${r.depth}`">
+                <form v-if="r.kind === 'new-sub'" class="side-form" @submit.prevent="saveEdit">
+                  <input v-model="editText" class="side-input" type="text" :aria-label="`New folder in ${r.f!.name}`" placeholder="Subfolder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
+                </form>
+                <form v-else-if="r.f && editing?.kind === 'folder-rename' && editing.id === r.f.id && editing.at === g.type" class="side-form" @submit.prevent="saveEdit">
                   <input v-model="editText" class="side-input" type="text" aria-label="Folder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
                 </form>
                 <div v-else class="side-row">
-                  <button type="button" class="side-item" :class="{ on: folderSel === x.id }" :aria-pressed="folderSel === x.id" @click="pickFolder(x.id)">
-                    <UiIcon name="folder" :size="16" /><span class="name" :title="x.name">{{ x.name }}</span><span class="n">{{ folderCount(x.id) }}</span>
+                  <button type="button" class="side-item" :class="{ on: r.on, state: r.kind === 'state' }" :aria-pressed="r.on" :data-place="`${r.type}|${r.folder}`" :data-test="r.kind === 'folder' ? 'folder-item' : r.kind === 'state' ? `state-${r.key}` : 'unfiled'" :data-folder="r.f?.id" @click="pickRow(r)">
+                    <UiIcon :name="r.kind === 'folder' ? 'folder' : r.kind === 'unfiled' ? 'file' : 'outline'" :size="16" /><span class="name" :title="r.path">{{ r.label }}</span><span class="n" data-test="n">{{ r.n }}</span>
                   </button>
-                  <UiMenu v-if="editor" :label="`Folder actions for ${x.name}`" class="row-menu">
+                  <span v-if="editor && !r.f" class="menu-slot" />
+                  <UiMenu v-if="editor && r.f" :label="`Folder actions for ${r.f.name}`" class="row-menu">
                     <template #trigger><UiIcon name="more" :size="16" /></template>
                     <template #default="{ close }">
-                      <button v-if="!x.parent_id" type="button" class="menu-item" @click="close(); edit({ kind: 'folder-new', parent: x.id })"><UiIcon name="plus" :size="16" />New subfolder</button>
-                      <button type="button" class="menu-item" @click="close(); edit({ kind: 'folder-rename', id: x.id }, x.name)"><UiIcon name="review" :size="16" />Rename</button>
-                      <button type="button" class="menu-item danger" @click="close(); deleteFolder(x)"><UiIcon name="trash" :size="16" />Delete folder</button>
+                      <button v-if="!r.f.parent_id" type="button" class="menu-item" @click="close(); edit({ kind: 'folder-new', parent: r.f!.id, at: g.type })"><UiIcon name="plus" :size="16" />New subfolder</button>
+                      <button type="button" class="menu-item" @click="close(); edit({ kind: 'folder-rename', id: r.f!.id, at: g.type }, r.f!.name)"><UiIcon name="review" :size="16" />Rename</button>
+                      <button type="button" class="menu-item danger" @click="close(); deleteFolder(r.f!)"><UiIcon name="trash" :size="16" />Delete folder</button>
                     </template>
                   </UiMenu>
                 </div>
               </li>
-              <li v-if="editing?.kind === 'folder-new' && editing.parent === f.id" class="sub">
+            </ul>
+          </div>
+          <div v-if="emptyRows.length || (editing?.kind === 'folder-new' && !editing.parent)" class="type-group" data-test="empty-folders">
+            <h3 class="group-label">Empty folders</h3>
+            <ul class="side-list" role="list">
+              <li v-for="r in emptyRows" :key="r.key" :class="`e${r.depth}`">
+                <form v-if="r.kind === 'new-sub'" class="side-form" @submit.prevent="saveEdit">
+                  <input v-model="editText" class="side-input" type="text" :aria-label="`New folder in ${r.f!.name}`" placeholder="Subfolder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
+                </form>
+                <form v-else-if="r.f && editing?.kind === 'folder-rename' && editing.id === r.f.id && editing.at === 'empty'" class="side-form" @submit.prevent="saveEdit">
+                  <input v-model="editText" class="side-input" type="text" aria-label="Folder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
+                </form>
+                <div v-else class="side-row">
+                  <button type="button" class="side-item" :class="{ on: r.on }" :aria-pressed="r.on" :data-place="`|${r.folder}`" data-test="folder-item" :data-folder="r.f?.id" @click="pickRow(r)">
+                    <UiIcon name="folder" :size="16" /><span class="name" :title="r.path">{{ r.label }}</span>
+                  </button>
+                  <UiMenu v-if="editor && r.f" :label="`Folder actions for ${r.f.name}`" class="row-menu">
+                    <template #trigger><UiIcon name="more" :size="16" /></template>
+                    <template #default="{ close }">
+                      <button v-if="!r.f.parent_id" type="button" class="menu-item" @click="close(); edit({ kind: 'folder-new', parent: r.f!.id, at: 'empty' })"><UiIcon name="plus" :size="16" />New subfolder</button>
+                      <button type="button" class="menu-item" @click="close(); edit({ kind: 'folder-rename', id: r.f!.id, at: 'empty' }, r.f!.name)"><UiIcon name="review" :size="16" />Rename</button>
+                      <button type="button" class="menu-item danger" @click="close(); deleteFolder(r.f!)"><UiIcon name="trash" :size="16" />Delete folder</button>
+                    </template>
+                  </UiMenu>
+                </div>
+              </li>
+              <li v-if="editing?.kind === 'folder-new' && !editing.parent">
                 <form class="side-form" @submit.prevent="saveEdit">
-                  <input v-model="editText" class="side-input" type="text" :aria-label="`New folder in ${f.name}`" placeholder="Subfolder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
+                  <input v-model="editText" class="side-input" type="text" aria-label="New folder name" placeholder="Folder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
                 </form>
               </li>
-            </template>
-            <li v-if="editing?.kind === 'folder-new' && !editing.parent">
-              <form class="side-form" @submit.prevent="saveEdit">
-                <input v-model="editText" class="side-input" type="text" aria-label="New folder name" placeholder="Folder name" maxlength="60" @keydown.esc="editing = null" @blur="saveEdit">
-              </form>
-            </li>
-          </ul>
-          <p v-if="editor && !folders.length && editing?.kind !== 'folder-new'" class="small faint side-hint">Group documents by act, region or team. Folders go two levels deep.</p>
+            </ul>
+          </div>
+          <p v-if="editor && !folders.length && editing?.kind !== 'folder-new'" class="small faint side-hint">Group documents by act, region or team. Folders sit inside each type and go two levels deep.</p>
         </section>
 
         <section>
@@ -392,13 +491,17 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <!-- Phones: the search and one Filter button come first so the documents show on the first screen; the rest opens under it. -->
           <button type="button" class="filter-btn" :class="{ on: filtersOpen }" :aria-expanded="filtersOpen" aria-controls="lib-filters" data-test="filter-toggle" @click="filtersOpen = !filtersOpen"><UiIcon name="filter" :size="16" />Filter<span v-if="activeFilters" class="filter-n">{{ activeFilters }}</span></button>
           <div id="lib-filters" class="filters" :class="{ open: filtersOpen }" data-test="filters">
-          <select v-model="folderSel" class="only-sm" aria-label="Folder">
-            <option value="">All folders</option>
-            <option value="none">Library root</option>
-            <template v-for="f in tops" :key="f.id">
-              <option :value="f.id">{{ f.name }}</option>
-              <option v-for="c in childrenOf(f.id)" :key="c.id" :value="c.id">{{ f.name }} / {{ c.name }}</option>
-            </template>
+          <!-- Below 900px the sidebar sits under the documents: this one select offers the same places, in the same order. -->
+          <select :value="placeValue" class="only-sm" aria-label="Type and folder" data-test="place-filter" @change="e => pickPlace((e.target as HTMLSelectElement).value)">
+            <option value="|">All documents ({{ listed.length }})</option>
+            <optgroup v-for="g in typeGroups" :key="g.type" :label="`${TYPE_LABELS[g.type]} (${g.n})`">
+              <option :value="`${g.type}|`">All {{ TYPE_LABELS[g.type] }} ({{ g.n }})</option>
+              <option v-for="r in g.rows.filter(x => x.kind !== 'new-sub')" :key="r.key" :value="`${r.type}|${r.folder}`">{{ r.path }} ({{ r.n }})</option>
+            </optgroup>
+            <optgroup v-if="emptyRows.some(r => r.kind === 'folder')" label="Empty folders">
+              <option v-for="r in emptyRows.filter(x => x.kind === 'folder')" :key="r.key" :value="`|${r.folder}`">{{ r.path }}</option>
+            </optgroup>
+            <option v-if="!placeKnown" :value="placeValue">{{ viewTitle }}</option>
           </select>
           <select v-model="kindSel" aria-label="Kind">
             <option value="">All kinds</option>
@@ -438,12 +541,12 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <UiMenu label="Move to folder" class="bar-menu">
             <template #trigger><UiIcon name="folder" :size="16" />Move to</template>
             <template #default="{ close }">
-              <button type="button" class="menu-item" @click="close(); moveTo(null)"><UiIcon name="file" :size="16" />Library root</button>
+              <button type="button" class="menu-item" @click="close(); moveTo(null)"><UiIcon name="file" :size="16" />Unfiled</button>
               <template v-for="f in tops" :key="f.id">
                 <button type="button" class="menu-item" :title="f.name" @click="close(); moveTo(f.id)"><UiIcon name="folder" :size="16" />{{ f.name }}</button>
                 <button v-for="c in childrenOf(f.id)" :key="c.id" type="button" class="menu-item indent" :title="c.name" @click="close(); moveTo(c.id)"><UiIcon name="folder" :size="16" />{{ c.name }}</button>
               </template>
-              <p v-if="!folders.length" class="menu-label">No folders yet. Create one under Folders.</p>
+              <p v-if="!folders.length" class="menu-label">No folders yet. Create one with New folder in the sidebar.</p>
             </template>
           </UiMenu>
           <UiMenu label="Tag" class="bar-menu">
@@ -607,11 +710,20 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .lib-grid { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); padding: var(--s-4) var(--s-3); position: sticky; top: var(--s-5); max-height: calc(100vh - 2 * var(--s-5)); overflow-y: auto; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 6px; }
-.side-head h2 { margin: 0; font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
+.side-head h2 { margin: 0; font-family: var(--font-ui); letter-spacing: 0; font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
 .icon-btn.sm { width: 28px; height: 28px; color: var(--muted); }
 .side-list li { min-width: 0; }
 .side-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.side-list li.sub { padding-left: 18px; }
+/* The type groups (c201): a type row, then its states, Unfiled and folders indented under it. */
+.type-group { margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.type-item { color: var(--ink); font-weight: 600; }
+.type-item svg { color: var(--muted); }
+.type-hint { margin: 0 8px 4px 32px; line-height: 1.35; }
+.group-label { margin: 0; padding: 4px 8px 4px; font-family: var(--font-ui); letter-spacing: 0; font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
+.side-list li.d1 { padding-left: 14px; }
+.side-list li.d2 { padding-left: 30px; }
+.side-list li.e1 { padding-left: 18px; }
+.side-item.state { min-height: 30px; font-size: var(--text-sm); }
 .side-row { display: flex; align-items: center; gap: 2px; }
 .side-item { flex: 1; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font: 500 var(--text-base) var(--font-ui); text-align: left; cursor: pointer; }
 .side-item svg { color: var(--faint); }
@@ -624,6 +736,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .side-form input { min-height: 32px; padding: 4px 8px; }
 .side-hint { margin: 6px 8px 0; }
 .row-menu { flex: none; }
+.menu-slot { flex: none; width: 30px; } /* rows without a folder menu keep their count in the same column */
 .row-menu :deep(.menu-trigger) { width: 30px; height: 30px; padding: 0; justify-content: center; color: var(--faint); }
 .side-row .row-menu { opacity: 0; }
 .side-row:hover .row-menu, .side-row:focus-within .row-menu, .row-menu:has([aria-expanded=true]) { opacity: 1; }
@@ -754,9 +867,10 @@ tbody tr.picked { background: var(--accent-soft); }
   .keep-whole { min-height: 44px; }
   .selbar { padding: var(--s-2) var(--s-3); }
   .icon-btn.sm { width: 44px; height: 44px; }
-  .side-item, .check, .sort { min-height: 44px; }
+  .side-item, .side-item.state, .check, .sort { min-height: 44px; }
   .sel-hit { min-width: 44px; min-height: 44px; }
   .row-menu :deep(.menu-trigger) { width: 44px; height: 44px; }
+  .menu-slot { width: 44px; }
   .bar-menu :deep(.menu-trigger) { min-height: 44px; }
 }
 </style>

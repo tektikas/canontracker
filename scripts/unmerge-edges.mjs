@@ -6,9 +6,9 @@ import { runInNewContext } from 'node:vm'
 import * as fs from 'node:fs'
 import * as crypto from 'node:crypto'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import * as entityUtils from '../shared/utils/entities.ts'
 import { factNames } from '../shared/utils/detail.ts'
+import { removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 function load(path, globals, names) {
   let source = fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -33,7 +33,7 @@ export async function unmergeEdges(which) {
     for (const [table, column, type] of ADD_COLUMNS(dbSource)) {
       if (!db.prepare(`pragma table_info(${table})`).all().some(r => r.name === column)) db.exec(`alter table ${table} add column ${column} ${type}`)
     }
-    const dir = fs.mkdtempSync(join(tmpdir(), 'c183b-portraits-'))
+    const dir = tempDir('c183b-portraits-')
     let clock = Date.parse('2026-12-06T00:00:00Z')
     const now = () => new Date(clock++).toISOString()
     const globals = {
@@ -117,7 +117,7 @@ export async function unmergeEdges(which) {
     } finally {
       db.setAuthorizer(null)
       db.close()
-      fs.rmSync(dir, { recursive: true, force: true })
+      removeTempDir(dir)
     }
   }
 }

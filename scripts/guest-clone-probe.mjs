@@ -3,7 +3,9 @@
 // of its projects with the template project it was copied from, table by table: ids are numbered by first appearance
 // (tables by name, rows by rowid, columns in order) and timestamps written as their distance from the first one, so the two
 // dumps must be identical. Also: no copied row or file name still holds a template id, conflict pair hashes match their own
-// fact ids, and every project file (cover, originals, recordings) is copied byte for byte.
+// fact ids, and every project file (cover, originals, recordings) is copied byte for byte. model_calls are left out of the
+// comparison: a guest copy never copies them (GUEST_COPY_NEVER, server/utils/project-copy.ts, c196: replay traces only site
+// admins read), so the probe checks instead that the guest's projects and user have no model_calls row at all.
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -35,7 +37,7 @@ const ID = /\b[a-z]+_[0-9a-f]{16}\b/g
 const TS = /\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g
 const cols = t => db.prepare(`pragma table_info(${t})`).all().map(c => c.name)
 const tables = ['projects', ...db.prepare(`select name from sqlite_master where type = 'table' order by name`).all().map(t => t.name)
-  .filter(t => !['api_tokens', 'share_links'].includes(t) && cols(t).includes('project_id'))]
+  .filter(t => !['api_tokens', 'share_links', 'model_calls'].includes(t) && cols(t).includes('project_id'))]
 const pairHash = (a, b, rule) => createHash('sha256').update([a, b].sort().join('|') + rule).digest('hex').slice(0, 24)
 
 // A project's rows, canonical: ids numbered by first sight, timestamps relative to the first. Derived hashes of ids (conflict
@@ -92,6 +94,10 @@ for (const [i, p] of guest.projects.entries()) {
   check(`${p.set}: project files copied byte for byte (${fb.length})`, fa.length === fb.length && fa.every((f, j) => f.dir === fb[j].dir && f.sha === fb[j].sha)
     && fb.every(f => ![...a.raw].some(id => f.name.includes(id))), { template: fa.length, copy: fb.length })
 }
+
+const guestCalls = db.prepare(`select count(*) n from model_calls where user_id = ? or project_id in (select value from json_each(?))`).get(guest.id, JSON.stringify(guest.projects.map(p => p.id))).n
+check('the guest has no model_calls row (none copied)', guestCalls === 0, guestCalls)
+check('the template keeps its own replay traces', templateProjects.every(p => db.prepare('select count(*) n from model_calls where project_id = ?').get(p.id).n > 0))
 
 const created = db.prepare(`select project_id, actor, detail from audit_events where event_type = 'guest.created' and target_id = ?`).all(guest.id)
 check('guest.created audited once, in the first project, by the guest, as a copy', created.length === 1 && created[0].project_id === guest.project_id

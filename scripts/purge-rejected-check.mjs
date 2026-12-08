@@ -15,15 +15,15 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const tool = join(root, 'scripts/ops/purge-rejected-candidates.mjs')
-const dir = mkdtempSync(join(tmpdir(), 'purge-rejected-check-'))
+const dir = tempDir('purge-rejected-check-')
 mkdirSync(join(dir, '.data'))
 process.chdir(dir)
 Object.assign(globalThis, { INTERRUPTED: 'Interrupted by a restart' }) // a Nitro auto-import db.ts reads
@@ -276,14 +276,14 @@ refused('an unknown schema version', d => d.exec(`pragma user_version = ${SCHEMA
 
 // A writer holds the lock for `ms`, running `sql` (with ? = r0, c1, P unless `params` says otherwise) before it commits; resolves once it holds the lock.
 async function holdLock(f, ms, sql = '', params = [r0, c1, P]) {
-  const holder = spawn(process.execPath, ['-e', `const d = new (require('node:sqlite').DatabaseSync)(${JSON.stringify(f)}, { timeout: 5000 }); d.exec('begin immediate');
-    ${sql ? `d.prepare(${JSON.stringify(sql)}).run(...${JSON.stringify(params)});` : ''} console.log('locked'); setTimeout(() => { d.exec('commit'); d.close() }, ${ms})`], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const holder = killOnExit(spawn(process.execPath, ['-e', `const d = new (require('node:sqlite').DatabaseSync)(${JSON.stringify(f)}, { timeout: 5000 }); d.exec('begin immediate');
+    ${sql ? `d.prepare(${JSON.stringify(sql)}).run(...${JSON.stringify(params)});` : ''} console.log('locked'); setTimeout(() => { d.exec('commit'); d.close() }, ${ms})`], { stdio: ['ignore', 'pipe', 'inherit'] }))
   const done = new Promise(r => holder.on('close', r))
   await new Promise(r => holder.stdout.once('data', r))
   return { done } // not the promise itself: an async function would wait for it
 }
 const runAsync = (f, a) => new Promise((res) => {
-  const c = spawn(process.execPath, [tool, '--db', f, ...a], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const c = killOnExit(spawn(process.execPath, [tool, '--db', f, ...a], { stdio: ['ignore', 'pipe', 'pipe'] }))
   let out = ''
   c.stdout.on('data', (b) => { out += b }); c.stderr.on('data', (b) => { out += b })
   c.on('close', code => res({ code, out }))
@@ -550,7 +550,7 @@ refused('the default target: a JSON-escaped id nested in a JSON string', d => d.
 // deletes exactly it, audited; a second sweep has nothing to do.
 {
   const f = copy('old settle')
-  const child = spawn(process.execPath, [tool, '--db', f, ...oldBase, '--apply', '--actor', 'system', '--reason', REASON, '--settle', '3'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = killOnExit(spawn(process.execPath, [tool, '--db', f, ...oldBase, '--apply', '--actor', 'system', '--reason', REASON, '--settle', '3'], { stdio: ['ignore', 'pipe', 'pipe'] }))
   let out = ''
   const settling = new Promise(res => child.stdout.on('data', (b) => { out += b; if (out.includes('Settling 3 s')) res() }))
   child.stderr.on('data', (b) => { out += b })
@@ -617,7 +617,7 @@ refused('the default target: a JSON-escaped id nested in a JSON string', d => d.
     await fresh('shared/utils/story-time.ts'), await fresh('server/utils/quote.ts'), await fresh('server/utils/fact-entities.ts'), {
       pid: () => Q, useRuntimeConfig: () => ({ criticEffort: 'low' }), effortFor: () => '', keptNameOf: () => s => s?.toLowerCase() ?? '', identityOf: () => [],
       criticModelId: () => 'fixture', promptVersion: () => 'critic-v4', syncEntities: () => {}, listEntities: () => [], namesOf: () => [], normName: s => s.toLowerCase(),
-      nameLike: () => true, roleOfDocument: () => 'canon', knownNames: () => [], modelInfo: () => ({ id: 'fixture', mode: 'meta' }), audit: () => {},
+      nameLike: () => true, roleOfDocument: () => 'canon', knownNames: () => [], modelInfo: () => ({ id: 'fixture', mode: 'live' }), audit: () => {},
       retryCalendarSuggestion: async () => {}, plainOf: e => e.message, referenceRefusal: t => new Error(t),
     })
   const hold = () => { let release; const held = new Promise((r) => { release = r }); return { held, release } }
@@ -662,5 +662,4 @@ refused('the default target: a JSON-escaped id nested in a JSON string', d => d.
   ok('an unknown --target: usage error (exit 2)')
 }
 
-rmSync(dir, { recursive: true, force: true })
 console.log(`purge-rejected-check: ${passed} passed`)

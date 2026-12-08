@@ -11,11 +11,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, scryptSync } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { killOnExit, removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label}`) }
 function client(base) {
@@ -97,7 +97,7 @@ async function api(base) {
   check('markdown has a section per type', bible.types.every(t => md.includes(`## ${t.many}\n`)), true)
   // The book (EPUB; the print view builds the same chapters) has a chapter per type, under the project's own label.
   check('rename Character to Hero', (await a('/api/entity-types/character', { method: 'PATCH', body: { one: 'Hero', many: 'Heroes' } })).status, 200)
-  const epub = join(mkdtempSync(join(tmpdir(), 'types-epub-')), 'b.epub')
+  const epub = join(tempDir('types-epub-'), 'b.epub')
   writeFileSync(epub, Buffer.from(await (await fetch(`${base}/api/export/bible?book=bible&format=epub`, { headers: { cookie: a.cookie() } })).arrayBuffer()))
   const nav = execFileSync('unzip', ['-p', epub, 'OEBPS/nav.xhtml']).toString()
   const booked = (await a('/api/export/bible', { query: { book: 'bible' } })).data.types
@@ -129,7 +129,7 @@ async function api(base) {
 
 async function migrate(port) {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-  const dir = mkdtempSync(join(tmpdir(), 'sb-types-'))
+  const dir = tempDir('sb-types-')
   mkdirSync(join(dir, '.data'))
   const file = join(dir, '.data', 'storybible.db')
   let server
@@ -156,8 +156,8 @@ async function migrate(port) {
     const before = db.prepare('select id, name, kind, project_id from entities order by id').all().map(r => ({ ...r }))
     db.close()
 
-    server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+    server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
+      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
     const base = `http://localhost:${port}`
     let health
     for (let i = 0; ; i++) {
@@ -218,6 +218,6 @@ async function migrate(port) {
   } finally {
     server?.kill()
     await new Promise(r => setTimeout(r, 300))
-    rmSync(dir, { recursive: true, force: true })
+    removeTempDir(dir)
   }
 }

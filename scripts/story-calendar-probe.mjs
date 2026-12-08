@@ -11,13 +11,13 @@
 // Every check runs and the failures are listed at the end (exit 1), so one run shows each scenario that fails.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { tempDir } from './lib/temp-dir.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
@@ -104,7 +104,7 @@ assert.ok(baseConflict && D_TOKEN.test(baseConflict.rationale), `a timed conflic
 const SECTIONS = 'sections=overview,facts,timeline,rules,conflicts'
 const exportMd = async () => (await a(`/api/export/bible?format=md&${SECTIONS}`)).data
 const exportJson = async () => (await a(`/api/export/bible?format=json&${SECTIONS}`)).data
-const epubDir = mkdtempSync(join(tmpdir(), 'calendar-epub-'))
+const epubDir = tempDir('calendar-epub-')
 const epubText = async (label) => {
   const p = join(epubDir, `${label}.epub`)
   writeFileSync(p, (await a(`/api/export/bible?book=bible&format=epub&${SECTIONS}`)).buf)

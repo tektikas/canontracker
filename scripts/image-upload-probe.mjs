@@ -11,13 +11,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, scryptSync } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
+import { killOnExit, removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const run = Date.now().toString(36)
@@ -336,7 +336,7 @@ async function live(base) {
 }
 
 async function migrate(port) {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-migrate-'))
+  const dir = tempDir('sb-migrate-')
   const data = join(dir, '.data')
   mkdirSync(data)
   let server
@@ -372,8 +372,8 @@ async function migrate(port) {
     // First boot fails the upgrade on purpose: the portrait copy can't be written.
     chmodSync(portraits, 0o555)
 
-    server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+    server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
+      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
     const base = `http://localhost:${port}`
     for (let i = 0; ; i++) {
       try { await fetch(`${base}/api/health`); break } catch {}
@@ -402,6 +402,6 @@ async function migrate(port) {
     try { chmodSync(join(data, 'portraits', 'prj_m'), 0o755) } catch {}
     server?.kill()
     await new Promise(r => setTimeout(r, 300))
-    rmSync(dir, { recursive: true, force: true })
+    removeTempDir(dir)
   }
 }

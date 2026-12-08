@@ -2,6 +2,21 @@
 import { HELP_ROUTES } from './app/help/routes'
 import { THEME_SCRIPT } from './shared/utils/theme-script'
 import { SESSION_MAX_AGE } from './shared/utils/session'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// The code the guest demo's template is made by (server/utils/guest.ts templateKey, c196), hashed at build time: every server
+// util (auto-imported, so any of them may run in the build), the sample load, shared code, this file and the lockfile. A change
+// in any of them builds a new template at the next boot; the sample assets are hashed at run time.
+function guestTemplateCode() {
+  const root = dirname(fileURLToPath(import.meta.url))
+  const files = (p: string): string[] => (statSync(join(root, p)).isDirectory() ? readdirSync(join(root, p)).sort().flatMap(f => files(`${p}/${f}`)) : [p])
+  const h = createHash('sha256')
+  for (const f of ['server/utils', 'server/api/demo', 'shared', 'nuxt.config.ts', 'pnpm-lock.yaml'].flatMap(files)) h.update(`${f}\0`).update(readFileSync(join(root, f))).update('\0')
+  return h.digest('hex')
+}
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -86,7 +101,7 @@ export default defineNuxtConfig({
     session: { password: '', cookie: { sameSite: 'lax', maxAge: SESSION_MAX_AGE }, sessionHeader: false }, // password: NUXT_SESSION_PASSWORD
     // NUXT_PUBLIC_SENTRY_ENVIRONMENT=staging | production, set per stack by the deploy; anything else sends no errors.
     public: { sentryEnvironment: '' },
-    modelMode: 'mock', // NUXT_MODEL_MODE=meta to call the Meta Model API
+    modelMode: 'mock', // NUXT_MODEL_MODE=live calls the AI provider (meta still accepted: server/utils/model-mode.ts)
     modelId: 'muse-spark-1.3', // NUXT_MODEL_ID
     imageModelId: 'muse-image-1.0', // NUXT_IMAGE_MODEL_ID
     metaApiKey: '', // NUXT_META_API_KEY, used as stored in pass
@@ -135,5 +150,6 @@ export default defineNuxtConfig({
     // NUXT_STRIPE_NAMESPACE: prefixes product ids, lookup keys and the portal configuration's metadata, so environments sharing one
     // Stripe account never touch each other's catalog. Empty = from NUXT_SITE_URL's host (canontracker.com → canontracker_com), else dev.
     stripeNamespace: '',
+    guestTemplateCode: guestTemplateCode(), // set by the build (above), not an operator setting
   },
 })

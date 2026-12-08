@@ -15,7 +15,7 @@ create table site_settings_log (id text primary key, key text not null, action t
 create table model_catalogs (id text primary key, connection text not null, base_url text not null, models text not null default '[]', fetched_at text, checked_at text, error text, error_at text);
 `)
 let base = 'http://check.invalid/v1'
-let mode = 'meta'
+let mode = 'live'
 let extra: Record<string, string> = {}
 Object.assign(globalThis, {
   useDb: () => db,
@@ -28,6 +28,7 @@ const cat = await import('../server/utils/model-catalog.ts')
 const settings = await import('../server/utils/settings.ts')
 const { costOf } = await import('../server/utils/usage.ts')
 const refresh = await import('../server/utils/price-refresh.ts')
+const { resetModelModeForChecks } = await import('../server/utils/model-mode.ts')
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../server/assets/meta-fixtures/${name}.json`, import.meta.url), 'utf8')).body
 const near = (a: number | null | undefined, b: number, label: string) => assert.ok(a != null && Math.abs(a - b) < 1e-9, `${label}: ${a} ≠ ${b}`)
 
@@ -133,10 +134,12 @@ assert.ok(settings.effectivePrice('muse-image-1.0')?.per_image === 0.04, 'still 
 await cat.refreshCatalogs({ maxAgeMs: 60_000 })
 assert.equal(asked, 2, 'page open within a minute of the last check: not asked again')
 mode = 'mock'
+resetModelModeForChecks()
 await cat.refreshCatalogs()
 await refresh.refreshIfUnpriced('muse-wonder-1.0', 'std_check', { input_chars: 4 })
 assert.equal(asked, 2, 'recorded mode: never asked')
-mode = 'meta'
+mode = 'live'
+resetModelModeForChecks()
 reply = { status: 200, body: fixture('models-list') }
 await cat.refreshCatalogs()
 assert.deepEqual([main().models.length, main().error, settings.effectivePrice('muse-image-1.0')], [9, null, null], 'Meta\'s plain list: listed, unpriced')

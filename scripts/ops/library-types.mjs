@@ -3,7 +3,15 @@
 // become Works (each with its state), every other document of the project becomes Notes.
 //
 //   NUXT_SESSION_PASSWORD=… node scripts/ops/library-types.mjs --base http://localhost:3000 --project <prj_id> --as <usr_id> \
-//     --works k1-b1-sahne-1.md:finished,bo-lu-m-2.md:finished,sahne-2.md:draft [--apply]
+//     --works k1-b1-sahne-1.md:finished,bo-lu-m-2:finished,sahne-2.md:draft [--works-folder "Kitap 1/Kısım 1"] [--apply]
+//
+// --works-folder (c194, optional): after the types, move the --works documents into that folder (one level, or two separated by
+// "/", as the Library allows) through the Library's own routes as the same owner: a missing level is created with POST
+// /api/library/folders (audited folder.created), the move is POST /api/library/organise { document_ids, folder_id } (every version
+// row, audited document.organised), exactly as Library -> select -> Move does. An existing folder is found by name under its
+// parent as the app compares names (trimmed, spaces collapsed, ASCII letters case-insensitive); the other documents keep their
+// folders. The folder step is skipped (said, exit code unchanged) when any type change failed. A file name that would then be twice in the folder is refused before anything is sent. Documents already there and
+// folders that exist are skipped, so a second run does nothing. Folder names are printed as ids only.
 //
 // It makes the same change as Library -> select -> Type: POST /api/library/type (preview, then the change) on the running app, so
 // every rule, transaction and audit row (document.type_set, document.role_set and candidate.role_closed when a document stops
@@ -13,10 +21,10 @@
 // session = { id, createdAt, data: { user: { id }, projectId, loggedInAt, renewedAt } }; see server/utils/session.ts signIn).
 // Node 24 built-ins only: it runs inside the production container from `.output`'s Node, with no node_modules.
 //
-// Default is a dry run (reads and a preview, changes nothing). --apply makes the change. Every --works entry is a whole file name
-// with its extension (`sahne-2.md`), compared to the document's stored file name exactly: case-sensitive, never a stem, prefix or
-// suffix (`sahne-2.md` never stands for `sahne-2.txt`, `sahne-2.md.txt` or `sahne-2-outline.md`); an entry without an extension
-// is a usage error (exit 1, nothing sent). It refuses unless every entry names exactly one document of the project (a missing one is a refusal, nothing
+// Default is a dry run (reads and a preview, changes nothing). --apply makes the change. Every --works entry is a whole stored file name,
+// exactly as the Library shows it, with or without an extension (`sahne-2.md`, `bo-lu-m-2`), compared to the document's stored file
+// name exactly: case-sensitive, never a stem, prefix or suffix (`sahne-2` never stands for `sahne-2.md`, `bo-lu-m-2` never for
+// `bo-lu-m-2.md` or `bo-lu-m-2-notes`). It refuses unless every entry names exactly one document of the project (a missing one is a refusal, nothing
 // changed) and the session is accepted for that user and project, as its owner. It prints ids, file names, types, counts, HTTP statuses, known codes and outcomes only: never document text, titles,
 // candidate statements, or a message or reason text from the app (those can hold customer text).
 //
@@ -32,9 +40,10 @@ import { createCipheriv, createHmac, pbkdf2Sync, randomBytes, randomUUID } from 
 const COOKIE = 'nuxt-session' // nuxt-auth-utils' session.name
 const STATES = ['draft', 'finished', 'published'] // shared/utils/document-type.ts WORK_STATES (built-ins only: not imported)
 
-const USAGE = `usage: node scripts/ops/library-types.mjs --base <url> --project <prj_id> --as <usr_id> --works <file name>:<draft|finished|published>[,…] [--apply]  (env NUXT_SESSION_PASSWORD)
-  --works entries are whole file names with their extension, matched exactly (case-sensitive; no stem, prefix or suffix).
-  BTC: --works k1-b1-sahne-1.md:finished,bo-lu-m-2.md:finished,sahne-2.md:draft
+const USAGE = `usage: node scripts/ops/library-types.mjs --base <url> --project <prj_id> --as <usr_id> --works <file name>:<draft|finished|published>[,…] [--works-folder "<folder>[/<subfolder>]"] [--apply]  (env NUXT_SESSION_PASSWORD)
+  --works entries are whole stored file names as the Library shows them, with or without an extension, matched exactly (case-sensitive; no stem, prefix or suffix).
+  --works-folder moves the --works documents into that folder (created through the Library when missing; two levels at most).
+  BTC: --works k1-b1-sahne-1.md:finished,bo-lu-m-2:finished,sahne-2.md:draft --works-folder "Kitap 1/Kısım 1"
 exit codes: 0 done or dry run | 1 nothing changed (a usage error or bad argument: nothing sent; or refused) | 2 partly applied, or a change request without a readable answer (it may have been applied; listed, run again) | 3 all applied, final count failed`
 const fail = (message) => { console.error(`refused: ${message}`); process.exit(1) }
 // A usage error sends nothing, so nothing changed: exit 1, never 2 (2 means partly applied or may have been applied, only that).
@@ -67,7 +76,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--apply') out.apply = true
-    else if (['--base', '--project', '--as', '--works', '--cookie-ttl-sec'].includes(a)) {
+    else if (['--base', '--project', '--as', '--works', '--works-folder', '--cookie-ttl-sec'].includes(a)) {
       const v = argv[++i]
       if (v === undefined || v.startsWith('--')) usage(`${a} needs a value`)
       out[a.slice(2)] = v
@@ -85,12 +94,20 @@ function parseArgs(argv) {
     const state = e.slice(at + 1).trim().toLowerCase()
     if (!name) usage(`--works entry "${e}" has no document name`)
     if (!STATES.includes(state)) usage(`--works entry "${e}": the state must be draft, finished or published`)
-    // A whole file name: something before the last dot and an extension after it (`sahne-2.md`). `sahne-2` alone is refused here,
-    // so an entry can never be read as a stem.
-    if (!/^[^/]*[^./]\.[A-Za-z0-9]{1,10}$/.test(name)) usage(`--works entry "${e}": "${name}" is not a whole file name with its extension (e.g. sahne-2.md:draft)`)
+    // A whole stored file name, exactly as the Library shows it, with or without an extension (`sahne-2.md`, `bo-lu-m-2`): the match
+    // below is the whole name, so an entry is never a stem, prefix or suffix. Only a path or a second `:` is not a file name.
+    if (name.includes('/') || name.includes(':')) usage(`--works entry "${e}": "${name}" is not a whole file name (no "/" and no ":" inside it; e.g. sahne-2.md:draft or bo-lu-m-2:finished)`)
     return { name, state }
   })
   if (new Set(out.works.map(w => w.name)).size !== out.works.length) usage('--works names the same document twice')
+  if (out['works-folder'] !== undefined) {
+    // As the Library's folder route reads a name (cleanName: trimmed, spaces collapsed, 1-60 characters); two levels at most.
+    const parts = out['works-folder'].split('/').map(p => p.trim().replace(/\s+/g, ' '))
+    if (parts.length > 2) usage('--works-folder goes two levels deep at most ("<folder>/<subfolder>"), as the Library allows')
+    if (parts.some(p => !p)) usage('--works-folder has an empty folder name (a stray "/"?)')
+    if (parts.some(p => p.length > 60)) usage('--works-folder: keep each folder name under 60 characters, as the Library does')
+    out.folder = parts
+  }
   // Testing only: a negative value seals an already expired cookie, to see the server refuse it (iron allows 60 s of clock skew).
   out.ttl = out['cookie-ttl-sec'] === undefined ? 600 : Number(out['cookie-ttl-sec'])
   if (!Number.isInteger(out.ttl) || out.ttl > 900 || out.ttl < -3600) usage('--cookie-ttl-sec must be a whole number of seconds, at most 900')
@@ -185,6 +202,29 @@ async function main() {
   }
   if (new Set(works.map(w => w.d.id)).size !== works.length) fail('two --works entries match the same document. Nothing was changed')
 
+  // --works-folder: the folders as the Library lists them, the levels to create, the documents to move.
+  let folderPlan = null
+  if (args.folder) {
+    const lib = must(await call('GET', '/api/library'), 'GET /api/library')
+    if (!Array.isArray(lib.folders)) fail('GET /api/library answered without folders. Nothing was changed')
+    // The app's uniqueness rule: SQLite lower() folds ASCII letters only.
+    const same = (a, b) => a.replace(/[A-Z]/g, c => c.toLowerCase()) === b.replace(/[A-Z]/g, c => c.toLowerCase())
+    const levels = []
+    let parent = null
+    for (const name of args.folder) {
+      const hit = parent === undefined ? undefined : lib.folders.find(f => (f.parent_id ?? null) === parent && typeof f.name === 'string' && same(f.name.trim().replace(/\s+/g, ' '), name))
+      levels.push({ name, id: hit?.id ?? null })
+      parent = hit ? hit.id : undefined // a level to create: nothing under it exists yet
+    }
+    const target = levels.at(-1).id
+    const move = works.map(w => w.d).filter(d => !target || (d.folder_id ?? null) !== target)
+    // Two files with one name can't share a folder (checkFileNames): refused here, before anything is sent.
+    const there = docs.filter(d => target && (d.folder_id ?? null) === target)
+    const clash = move.find((d, i) => move.findIndex(x => x.name === d.name) !== i) ?? move.find(d => there.some(x => x.name === d.name && x.filename !== d.filename))
+    if (clash) fail(`the works folder would hold two files called ${clash.name} (${clash.id}); move one of them first. Nothing was changed`)
+    folderPlan = { levels, move, target }
+  }
+
   // The plan: one group per target (works/<state> for each state named, notes for the rest), skipping documents already there.
   const worksIds = new Set(works.map(w => w.d.id))
   const groups = []
@@ -198,6 +238,12 @@ async function main() {
   for (const g of groups) {
     console.log(`${typeText(g.type, g.work_state)}: ${g.all.length} (${g.all.length - g.todo.length} already there, ${g.todo.length} to change)`)
     for (const d of g.todo) console.log(`  ${d.id}  ${d.filename}  ${typeText(d.type, d.work_state)} -> ${typeText(g.type, g.work_state)}  (v${d.version}, ${d.pending_facts} pending${d.archived_at ? ', archived' : ''})`)
+  }
+  if (folderPlan) {
+    const { levels, move, target } = folderPlan
+    console.log(`Works folder (--works-folder, ${levels.length} level${levels.length === 1 ? '' : 's'}): ${levels.map((l, i) => `level ${i + 1} ${l.id ? `exists (${l.id})` : 'to create'}`).join(', ')}`)
+    console.log(`Works documents in it: ${works.length - move.length} already there, ${move.length} to move`)
+    for (const d of move) console.log(`  ${d.id}  ${d.filename}  folder ${d.folder_id ?? 'root'} -> ${target ?? 'the new folder'}`)
   }
 
   // 3. Preview: the same call the Library's confirm step makes, per target.
@@ -214,10 +260,12 @@ async function main() {
     console.log('  role_changing = documents that stop or start being a canon source; closing = pending candidates rejected (reopenable); keeping = pending that stay (a verified citation in another canon source); canon_citing = canon that stays canon; reading = documents read again (extraction queued)')
   } else console.log('\nPreview: nothing to change.')
 
-  // 4. The change, only with --apply. Works first, then Notes. A document that fails does not stop the others (the route's own
-  //    rule); groups and chunks are independent.
-  if (!todoCount) { /* idempotent: nothing left to do */ }
+  // 4. The change, only with --apply. Works first, then Notes, then the works folder. A document that fails does not stop the
+  //    others (the route's own rule); groups and chunks are independent.
+  const folderTodo = !!folderPlan && (folderPlan.levels.some(l => !l.id) || folderPlan.move.length > 0)
+  if (!todoCount && !folderTodo) { /* idempotent: nothing left to do */ }
   else if (!args.apply) console.log('\nDry run: nothing was changed. Run again with --apply to change.')
+  else if (!todoCount) phase = 'applying'
   else {
     const nameOf = new Map(docs.map(d => [d.id, d.filename]))
     phase = 'applying'
@@ -257,6 +305,47 @@ async function main() {
       console.error(`\npartly applied: ${applied.length} changed, ${failedDocs} failed (listed above as failed). Run again to retry the failed ones; changed documents are skipped.`)
       process.exitCode = applied.length ? 2 : 1
     }
+  }
+  // The folder step runs only when every type change worked (or was already at its target): files whose type did not change are
+  // never moved, nothing is created for them. A type change with no readable answer already stopped the run above (stop()).
+  if (args.apply && folderTodo && failedDocs) {
+    console.error(`\nworks folder skipped: ${failedDocs} type change${failedDocs === 1 ? '' : 's'} failed, so no folder was created and no document was moved. Run again once the types are changed.`)
+  } else if (args.apply && folderTodo) {
+    phase = 'applying'
+    // A missing level is created through the Library's folder route; a readable success is a 2xx JSON object with the new id.
+    let parent = null
+    for (const [i, l] of folderPlan.levels.entries()) {
+      if (!l.id) {
+        const what = `folder level ${i + 1} creation`
+        const res = await call('POST', '/api/library/folders', { name: l.name, parent_id: parent }, [{ id: 'new folder', filename: `level ${i + 1}`, to: 'created' }])
+        if (!(res.status >= 200 && res.status < 300 && typeof res.json?.id === 'string')) {
+          const refusal = res.status >= 400 && res.status < 500 && res.json !== null && typeof res.json === 'object' && !Array.isArray(res.json)
+          if (!refusal) maybe.push({ id: 'new folder', filename: `level ${i + 1}`, to: 'created' })
+          stop(`${what} answered ${res.status}${codeOf(res) ? ` ${codeOf(res)}` : ''}${refusal ? ' (refused)' : ' without a readable result (it may have been applied)'}`)
+        }
+        l.id = res.json.id
+        applied.push({ id: l.id, filename: `folder level ${i + 1}`, from: 'none', to: 'created' })
+        console.log(`\nfolder level ${i + 1}: created ${l.id}`)
+      }
+      parent = l.id
+    }
+    const target = folderPlan.levels.at(-1).id
+    const nameOf = new Map(docs.map(d => [d.id, d.filename]))
+    const ids = folderPlan.move.map(d => d.id)
+    for (const chunk of chunksOf(ids)) {
+      const sent = chunk.map(id => ({ id, filename: nameOf.get(id) ?? '?', to: `folder ${target}` }))
+      const res = await call('POST', '/api/library/organise', { document_ids: chunk, folder_id: target }, sent)
+      if (!(res.status >= 200 && res.status < 300 && res.json?.ok === true && res.json?.documents === chunk.length)) {
+        const refusal = res.status >= 400 && res.status < 500 && res.json !== null && typeof res.json === 'object' && !Array.isArray(res.json)
+        if (!refusal) maybe.push(...sent)
+        stop(`move to the works folder (${chunk.length} documents) answered ${res.status}${codeOf(res) ? ` ${codeOf(res)}` : ''}${refusal ? ' (refused)' : ' without a readable result (it may have been applied)'}`)
+      }
+      for (const d of folderPlan.move.filter(x => chunk.includes(x.id))) {
+        applied.push({ id: d.id, filename: d.filename, from: `folder ${d.folder_id ?? 'root'}`, to: `folder ${target}` })
+        console.log(`  ${d.id}  ${d.filename}  folder ${d.folder_id ?? 'root'} -> ${target}  moved`)
+      }
+    }
+    phase = 'applied'
   }
   if (phase === 'before') phase = 'applied' // a dry run or nothing to do: nothing was sent, so a failure now is still exit 1 (exitFor)
 

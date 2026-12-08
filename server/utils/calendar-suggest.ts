@@ -27,14 +27,14 @@ const RETRYABLE = new Set<string>(WALLET_CODES)
  * stored the project's first canon-source document (a split book checks that itself, before its first part, and names the part).
  * A reference document never claims it (importDocument; server/utils/document-role.ts), and earlier reference documents don't count. */
 export function claimCalendarSuggestion(projectId: string, documentId: string, first = true) {
-  if (modelInfo('extract').mode !== 'meta') return false
+  if (modelInfo('extract').mode !== 'live') return false
   return useDb().prepare(`update projects set calendar_suggest = 'asking', calendar_suggest_doc = ? where id = ? and calendar_suggest is null and calendar is null
     ${first ? `and (select count(*) from documents where project_id = ? and role = 'canon') = 1` : ''}`).run(...(first ? [documentId, projectId, projectId] : [documentId, projectId])).changes === 1
 }
 
 /** After an extraction the AI ran: a suggestion a refusal left waiting is asked now (once). */
 export async function retryCalendarSuggestion(projectId: string) {
-  if (modelInfo('extract').mode !== 'meta') return
+  if (modelInfo('extract').mode !== 'live') return
   const claimed = useDb().prepare(`update projects set calendar_suggest = 'asking' where id = ? and calendar_suggest = 'waiting' and calendar is null`).run(projectId).changes
   if (claimed) await suggestCalendar(projectId)
 }

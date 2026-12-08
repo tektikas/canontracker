@@ -1,4 +1,4 @@
-// Live voice run (not in the gate; needs a server started with NUXT_MODEL_MODE=meta and a key that reaches Muse Voice Transcribe):
+// Live voice run (not in the gate; needs a server started with NUXT_MODEL_MODE=live and a key that reaches Muse Voice Transcribe):
 //   node scripts/voice-live.mjs http://localhost:<port> <clip> [<clip> ...] [--out <file.json>]
 // A fresh account and project with the Ashbell Pass names as wiki pages (they are sent as recognition keywords), then each
 // clip is uploaded as a recording. Prints per clip: turns with times, the transcript, extraction count, and the model calls

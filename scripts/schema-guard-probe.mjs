@@ -15,13 +15,13 @@
 // Every check runs even after a failure (so a run against an unguarded build shows what it did); exit 1 if any failed.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { RETIRED_KEY_COLUMNS, RETIRED_USAGE_SOURCE } from '../server/utils/db.ts'
+import { killOnExit, removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.argv[2])
@@ -49,8 +49,8 @@ const contents = file => peek(file, d => {
 async function boot(dir, label) {
   const log = join(dir, 'server.log')
   const fd = openSync(log, 'w')
-  const server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: ['ignore', fd, fd],
-    env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+  const server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: ['ignore', fd, fd],
+    env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
   closeSync(fd)
   const exited = new Promise(r => server.once('exit', r))
   const base = `http://localhost:${port}`
@@ -66,7 +66,7 @@ async function boot(dir, label) {
 // A refused database: the server stays up, health fails on every request, the log says why once, nothing in the file changes.
 async function refused(label, version, prepare) {
   console.log(`-- (${label}) user_version ${version}`)
-  const dir = mkdtempSync(join(tmpdir(), 'sb-guard-'))
+  const dir = tempDir('sb-guard-')
   try {
     mkdirSync(join(dir, '.data'))
     const file = join(dir, '.data/storybible.db')
@@ -95,7 +95,7 @@ async function refused(label, version, prepare) {
     check('schema entries unchanged', after.entries.map(e => `${e.type} ${e.name}`), before.contents.entries.map(e => `${e.type} ${e.name}`))
     check('schema SQL unchanged', isDeepStrictEqual(after.entries, before.contents.entries), true)
     check('rows unchanged', Object.fromEntries(Object.keys(before.contents.rows).map(t => [t, after.rows[t] ?? '(table gone)'])), before.contents.rows)
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { removeTempDir(dir) }
 }
 
 const users = db => {
@@ -151,7 +151,7 @@ await refused('e', 16, db => version16(db, true))
 // (f) version 16 with the retired columns empty: migrated in place, nothing else changes.
 {
   console.log('-- (f) user_version 16, no studio key data, a retired call in the ledger')
-  const dir = mkdtempSync(join(tmpdir(), 'sb-guard-'))
+  const dir = tempDir('sb-guard-')
   try {
     mkdirSync(join(dir, '.data'))
     const file = join(dir, '.data/storybible.db')
@@ -172,13 +172,13 @@ await refused('e', 16, db => version16(db, true))
       check('the retired call is kept as history (its usage_source, cost 0)', { ...d.prepare(`select id, purpose, model_id, status, usage_source, cost_usd, created_at from model_calls where id = 'mc_retired'`).get() }, { id: 'mc_retired', purpose: 'answer', model_id: 'gpt-6.2-astra', status: 'ok', usage_source: RETIRED_USAGE_SOURCE, cost_usd: 0, created_at: '2026-12-01T10:01:00.000Z' })
       check('model_calls keeps both rows', d.prepare('select count(*) n from model_calls').get().n, 2)
     })
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { removeTempDir(dir) }
 }
 
 // (d) no database yet: created and served.
 {
   console.log('-- (d) fresh data folder')
-  const dir = mkdtempSync(join(tmpdir(), 'sb-guard-'))
+  const dir = tempDir('sb-guard-')
   try {
     const app = await boot(dir, 'd')
     let h
@@ -187,7 +187,7 @@ await refused('e', 16, db => version16(db, true))
     check('no REFUSED line', readFileSync(app.log, 'utf8').includes('[db] REFUSED'), false)
     const file = join(dir, '.data/storybible.db')
     check('database created with the schema', peek(file, d => [d.prepare('pragma user_version').get().user_version, d.prepare(`select count(*) n from sqlite_master where type = 'table' and name = 'users'`).get().n]), [SCHEMA_VERSION, 1])
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { removeTempDir(dir) }
 }
 
 if (failed) { console.log(`schema guard probe: ${failed} check(s) FAILED`); process.exit(1) }

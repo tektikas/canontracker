@@ -1,7 +1,7 @@
 // Runs CanonTracker's real Meta Model API code paths (extraction, Ask, image generation) against responses Meta really
 // returned, replayed by scripts/meta-fake.mjs. Start both first:
 //   node scripts/meta-fake.mjs 4281
-//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 //   node scripts/meta-contract-probe.mjs http://localhost:4280 http://localhost:4281
 // Checks: the app parses each real envelope (success, 400, 404, image b64), every top-level key it sends was in a request
@@ -22,6 +22,9 @@ for (const f of Object.values(fixtures)) {
   const set = accepted[f.request.path] ??= new Set()
   Object.keys(f.request.body).forEach(k => set.add(k))
 }
+
+// c195: NUXT_MODEL_MODE=live, or its old name meta (check-all starts this server with meta), reads as live.
+check('/api/health says the model mode is live', (await fetch(`${app}/api/health`).then(r => r.json())).model, 'live')
 
 let cookie = ''
 async function api(path, body) {
@@ -55,11 +58,11 @@ assert.equal((await (METRICS_ADMIN ? api('/api/auth/login', { email: METRICS_ADM
 const studio = (await api('/api/studios', { name: 'Contract Studio' })).data
 assert.equal((await api('/api/projects', { auto_extract: true, name: 'Contract', studio_id: studio.id })).status, 200)
 
-// 1. Extraction. A sample loads from its recording even in meta mode (no model call); then re-extracting its 3 documents makes
+// 1. Extraction. A sample loads from its recording even in live mode (no model call); then re-extracting its 3 documents makes
 // one chat call each. The real envelope parses; its content is a verdict object, not {"candidates":[…]}, so no candidates
 // come out (and none are invented). The preloaded canon stays.
 const load = await api('/api/demo/load', { set: 'lantern-row' })
-check('demo load in meta mode replays, no model call', { status: load.status, facts: load.data.facts, candidates: load.data.results.map(r => r.candidates ?? 0) }, { status: 200, facts: 5, candidates: [0, 0, 0] })
+check('demo load in live mode replays, no model call', { status: load.status, facts: load.data.facts, candidates: load.data.results.map(r => r.candidates ?? 0) }, { status: 200, facts: 5, candidates: [0, 0, 0] })
 await queue(['chat-json-schema', 'chat-json-schema', 'chat-json-schema'])
 const lanternDocs = await fetch(`${app}/api/documents`, { headers: { cookie } }).then(r => r.json())
 for (const d of lanternDocs) await api(`/api/documents/${d.id}/extract`, {})

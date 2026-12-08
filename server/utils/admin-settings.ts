@@ -37,7 +37,7 @@ export function adminSettingsView() {
   const price_views: Record<string, PriceView> = {}
   for (const id of [...ids, ...catalogs.flatMap(c => c.models.map(m => m.id))]) price_views[id] ??= priceView(id)
   const plans = PLAN_KEYS.map(p => ({ ...row(p.key), label: p.label, unit: p.unit }))
-  return { models, prompts, prices, price_views, catalogs, plans, price_fields: PRICE_FIELDS, live: useRuntimeConfig().modelMode === 'meta' }
+  return { models, prompts, prices, price_views, catalogs, plans, price_fields: PRICE_FIELDS, live: isLiveMode() }
 }
 
 // ---------- Test a purpose's model (site admins) ----------
@@ -52,7 +52,7 @@ export interface ModelTestResult { ok: boolean, purpose: ModelPurpose, model: st
 export async function testPurposeModel(purpose: ModelPurpose): Promise<ModelTestResult> {
   if (!TESTABLE.has(purpose))
     throw createError({ statusCode: 400, statusMessage: 'NO_TEST', message: 'Images and voice have no test call: a test would make a real image or transcription.' })
-  if (useRuntimeConfig().modelMode !== 'meta')
+  if (!isLiveMode())
     throw createError({ statusCode: 409, statusMessage: 'MODEL_OFFLINE', message: 'This server runs on recorded AI output (NUXT_MODEL_MODE=mock): there is no live connection to test.' })
   const conn = purposeConnection(purpose)
   const model = modelFor(purpose)

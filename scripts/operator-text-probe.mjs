@@ -6,7 +6,7 @@
 // that a viewer, an editor and an editor's MCP token read only the plain line, and that the live answers differ by person:
 // the site admin's own failed request carries the detail, a member's and an agent's carry the plain line (same code).
 //
-// The server runs in meta mode and its site admin is listed in NUXT_SITE_ADMINS (check-all starts it; its admin raised plan.free.seats):
+// The server runs in live mode and its site admin is listed in NUXT_SITE_ADMINS (check-all starts it; its admin raised plan.free.seats):
 //   nokey       NUXT_META_API_KEY empty                      -> 503 MODEL_NOT_CONFIGURED
 //   unpriced    key set, wallet on, the text model unpriced  -> 503 MODEL_UNPRICED
 //   unreachable key set, the provider's address refuses      -> 503 MODEL_UNAVAILABLE (its socket error is the detail)

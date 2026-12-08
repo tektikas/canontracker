@@ -25,7 +25,7 @@
 // The model's answers here are the probe's own text in Meta's recorded reply envelope (meta-fake "content"): they test what
 // the app does with an answer, not what a model would say. The live check is scripts/project-language-live.mjs.
 //   node scripts/meta-fake.mjs 4281
-//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 //   node scripts/project-language-probe.mjs http://localhost:4280 http://localhost:4281 <server cwd>/.data/storybible.db
 // The AI run (model_calls) is read from the database: Agent activity and /api/model-calls are site-admin only (c142, c155).
@@ -80,7 +80,7 @@ const lineage = f => ({ kind: f.kind, subject: f.subject, subject_type: f.subjec
 const superseded = async () => ok(await api('/api/facts?status=superseded'), 'superseded')
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') throw new Error('Run the server in meta mode against scripts/meta-fake.mjs (see the header).')
+if (health.model !== 'live') throw new Error('Run the server in live mode against scripts/meta-fake.mjs (see the header).')
 await fetch(`${fake}/_requests`)
 await fetch(`${fake}/_queue`, { method: 'DELETE' })
 

@@ -4,7 +4,9 @@
 // matcher), so a source reads "verified" only when its words are on the page. The result is stored as a research note.
 // Nothing here becomes canon: promoting a note makes a pending candidate a person reviews.
 import { CALCULATORS } from './calculators/index'
-import { researchProfile, settledText, sourceHref } from '../../shared/utils/research'
+import { researchProfile, settledText } from '../../shared/utils/research'
+import { cleanUrl, fetchPage } from './page-fetch.ts'
+import { searchViaAiproxy } from '../../shared/utils/search-api.ts'
 import type { ResearchCalculation, ResearchClaim, ResearchSource, SourceTally, Verdict, VerdictSettled } from '../../shared/utils/research'
 import type { AgentTool, Effort } from './agent'
 
@@ -74,39 +76,6 @@ export function parseFinal(text: string): Record<string, unknown> | null {
 
 // --- Source checking -----------------------------------------------------------------------------------------------------
 
-const PAGE_MAX_BYTES = 4_000_000
-const PAGE_DEADLINE_MS = 20_000
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', nbsp: ' ', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…', shy: '­', deg: '°', middot: '·', times: '×', minus: '−', eacute: 'é', egrave: 'è', uuml: 'ü', ouml: 'ö', auml: 'ä', ccedil: 'ç', thinsp: ' ', ensp: ' ', emsp: ' ', zwj: '', zwnj: '', laquo: '«', raquo: '»', copy: '©', reg: '®', sup2: '²', sup3: '³', frac12: '½', frac14: '¼', frac34: '¾', plusmn: '±', micro: 'µ', prime: '′', Prime: '″' }
-export function htmlToText(html: string) {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|template|head)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/td|\/th|\/blockquote|\/section|\/article|\/dd|\/dt|hr)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(#x[\da-f]+|#\d+|[a-z\d]+);/gi, (m, e: string) => {
-      if (e[0] === '#') {
-        const code = e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1))
-        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m
-      }
-      return ENTITIES[e] ?? m
-    })
-    .replace(/[ \t\f\v ]+/g, ' ')
-}
-
-// Analytics parameters are not part of a source's address. Only safe https addresses survive (sourceHref); others are dropped.
-export function cleanUrl(raw: string) {
-  const safe = sourceHref(raw)
-  if (!safe) return ''
-  try {
-    const u = new URL(safe)
-    for (const k of [...u.searchParams.keys()]) if (/^utm_|^fbclid$|^gclid$/.test(k)) u.searchParams.delete(k)
-    u.hash = ''
-    return u.href
-  } catch {
-    return ''
-  }
-}
-
 /** With NUXT_SEARCH_API=aiproxy (`allowed` = what the run's searches returned) a web page can be cited only if a search returned it
  * (compared as cleanUrl writes both): anything else is left out before it is fetched or stored, and named in `dropped`. allowed null
  * (the built-in search) keeps everything, as before. */
@@ -115,32 +84,6 @@ export function searchedOnly<T extends { url: string }>(list: T[], allowed: stri
   const ok = new Set(allowed.map(cleanUrl).filter(Boolean))
   const kept = list.filter(c => ok.has(cleanUrl(c.url)))
   return { kept, dropped: [...new Set(list.filter(c => !kept.includes(c)).map(c => c.url))] }
-}
-
-// Only text pages are checked: anything else (images, archives, binaries) could "contain" a quote by accident.
-const TEXT_TYPES = /^(text\/(html|plain|xml)|application\/(xhtml\+xml|xml))$/i
-type Page = { text: string } | { notText: string } | { error: string }
-async function fetchPage(url: string): Promise<Page> {
-  const pdf = { notText: 'PDF: source not text-checked' }
-  if (/\.pdf$/i.test(new URL(url).pathname)) return pdf // not downloaded: no PDF text extraction (see checkSources)
-  const signal = AbortSignal.timeout(PAGE_DEADLINE_MS)
-  try {
-    const res = await safeGet(url, PAGE_MAX_BYTES, signal, { accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5', what: 'the page', agent: 'Mozilla/5.0 (compatible; CanonTracker research source check)' })
-    const type = res.contentType.split(';')[0]!.trim()
-    if (/pdf/i.test(type) || res.body.subarray(0, 5).toString('latin1') === '%PDF-') return pdf
-    if (!TEXT_TYPES.test(type)) return { notText: `Not a text page (${type || 'no content type'}): source not text-checked` }
-    const charset = res.contentType.match(/charset=([\w-]+)/i)?.[1]
-    let text: string
-    try {
-      text = new TextDecoder(charset || 'utf-8').decode(res.body)
-    } catch {
-      text = new TextDecoder('utf-8').decode(res.body)
-    }
-    return { text: /plain/i.test(type) ? text : htmlToText(text) }
-  } catch (e) {
-    const err = e as Error
-    return { error: signal.aborted ? 'the page took too long to load' : err.message }
-  }
 }
 
 /** Fetches each cited page once and checks every quote on it, verbatim under typography folding. PDFs and other non-text
@@ -236,11 +179,14 @@ export function projectResearchProfile(projectId: string) {
   return researchProfile(row?.research_profile)
 }
 
+// With NUXT_SEARCH_API=aiproxy the model sees only snippets until it opens a result (open_page, server/utils/agent.ts).
+const OPEN_PAGE_NOTE = 'A web_search result is only a snippet. Before you quote a web page, open it with open_page (only a url a web_search of this run returned) and copy the quote from the text open_page gives you.'
+
 const REFERENCE_NOTE = (n: number) => `This project has ${n} reference document${n === 1 ? '' : 's'}: research material the writing team uploaded (not canon, not the web). `
   + 'Use search_reference when they may hold the answer. Cite a reference passage in a claim\'s sources as {"document": "<document id from search_reference>", "title": "<its title>", "quote": "<one exact sentence from that passage>"} instead of a url; '
   + 'it counts as a source when the quote is word for word in the passage. Say so when the web and the team\'s reference disagree.'
 
-function composeInput(i: ResearchInput, profile: Record<string, string>, references = 0) {
+function composeInput(i: ResearchInput, profile: Record<string, string>, references = 0, openPage = false) {
   const p = Object.entries(profile).filter(([, v]) => v).map(([k, v]) => `${k.replace('_', ' ')}: ${k === 'field' ? RESEARCH_FIELDS[v as keyof typeof RESEARCH_FIELDS] ?? v : v}`)
   const history = i.history.slice(-8).map(h => `- ${h.role === 'user' ? h.author || 'user' : 'assistant'} (${h.mode}): ${h.text.slice(0, 1200)}`)
   const context = i.context.map(c => `- ${c.type} "${c.label}"${c.quote ? `: "${c.quote.slice(0, 1500)}"` : ''}`)
@@ -249,6 +195,7 @@ function composeInput(i: ResearchInput, profile: Record<string, string>, referen
     history.length && `Earlier in this conversation:\n${history.join('\n')}`,
     context.length && `Attached by the asker:\n${context.join('\n')}`,
     references && REFERENCE_NOTE(references),
+    openPage && OPEN_PAGE_NOTE,
     `Question: ${i.question}`,
   ].filter(Boolean).join('\n\n')
 }
@@ -373,7 +320,7 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
   // The project's reference documents, when it has any: one more tool and a note on how to cite them (the system prompt is unchanged).
   const references = referenceCount(input.projectId)
   const run = await runAgent({ purpose: 'research', target, projectId: input.projectId, instructions: withLanguage(systemPrompt('research', RESEARCH_INSTRUCTIONS), 'research', input.projectId),
-    input: composeInput({ ...input, question }, profile, references), tools: references ? [...CALCULATORS, referenceTool(input.projectId)] : CALCULATORS, webSearch: true, effort: effortFor('research') as Effort })
+    input: composeInput({ ...input, question }, profile, references, searchViaAiproxy(useRuntimeConfig())), tools: references ? [...CALCULATORS, referenceTool(input.projectId)] : CALCULATORS, webSearch: true, effort: effortFor('research') as Effort })
   const out = parseFinal(run.text)
   if (!out) {
     recordStep({ purpose: 'research', target, modelId: modelInfo('research').id, projectId: input.projectId, step: run.steps, tool: null, input: null, status: 'failed', latency: 0,

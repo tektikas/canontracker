@@ -55,7 +55,8 @@ async function stop(child) {
   const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
   try { await child.done } finally { clearTimeout(timer) }
 }
-// Every exit (pass, fail, interrupt) removes the isolated checkouts and databases (~1.5 GB a run) and keeps only logs/.
+// Every exit (pass, fail, interrupt) removes the isolated checkouts and databases (~1.5 GB a run) and keeps only logs/; a fully green
+// run then removes the run folder too (end of file).
 // CHECK_KEEP=1 keeps everything for debugging a failure; remove it by hand afterwards.
 async function cleanWork() {
   if (process.env.CHECK_KEEP === '1') return
@@ -91,7 +92,7 @@ async function start(label, p, mode = 'mock', extra = {}, again = false) {
   const cwd = join(work, label)
   if (!again) await mkdir(cwd)
   const child = launch(process.execPath, [join(root, '.output/server/index.mjs')], cwd,
-    { PORT: String(p), NUXT_MODEL_MODE: mode, ...(mode === 'meta' ? { NUXT_META_BASE_URL: `${fake}/v1`, NUXT_META_API_KEY: 'contract-fixture-only' } : {}), ...extra }, join(logs, `${label}${again ? '-again' : ''}-server.log`))
+    { PORT: String(p), NUXT_MODEL_MODE: mode, ...(mode !== 'mock' ? { NUXT_META_BASE_URL: `${fake}/v1`, NUXT_META_API_KEY: 'contract-fixture-only' } : {}), ...extra }, join(logs, `${label}${again ? '-again' : ''}-server.log`))
   try {
     await ready(child, `http://localhost:${p}/api/health`)
     return { child, cwd }
@@ -114,7 +115,7 @@ async function startSiteAdmin(label, p, mode = 'mock', email = 'site-admin@admin
 const SEATS_ADMIN = 'site-admin@check-seats.test'
 const INVITING = new Set(['api-probe.mjs', 'authoring-probe.mjs', 'background-import-probe.mjs', 'continuity-probe.mjs', 'conversations-probe.mjs',
   'critic-probe.mjs', 'image-upload-probe.mjs', 'isolation-probe.mjs', 'library-probe.mjs', 'mcp-probe.mjs', 'recheck-probe.mjs', 'research-probe.mjs',
-  'review-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs', 'library-types-probe.mjs'])
+  'review-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs', 'library-types-probe.mjs', 'library-sidebar-probe.mjs'])
 // settings: more site settings the same admin saves.
 async function openFreeSeats(email, settings = {}) {
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -156,7 +157,7 @@ try {
   // listed in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL). Probes that invite use the seats admin (already a site admin there); the others get
   // their own, signed up before a restart with its id.
   const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'versions-keep-work-probe.mjs', 'voice-probe.mjs'])
-  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs'])
+  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'guest-template-reuse-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs'])
   const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs'])
   for (const script of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s))) {
     // Restart for each probe so per-process rate limits cannot leak between suites.
@@ -262,11 +263,16 @@ try {
   // Sign-ins outlive the browser, a restart and idle days (starts its own server, restarts it with the same and another password).
   await free(port)
   await run('session-probe.mjs', process.execPath, ['scripts/session-probe.mjs', String(port)])
+  // The guest demo's template is reused across restarts while nothing it is made of changed (starts its own server, six boots).
+  await free(port)
+  await run('guest-template-reuse-probe.mjs', process.execPath, ['scripts/guest-template-reuse-probe.mjs', String(port)])
   await run('image-fetch-probe.mjs', process.execPath, ['scripts/image-fetch-probe.mjs'])
   await free(port + 1)
   const fixture = launch(process.execPath, ['scripts/meta-fake.mjs', String(port + 1)], root, {}, join(logs, 'meta-fake.log'))
   try {
     await ready(fixture, `${fake}/_requests`)
+    // c195: this server alone keeps live's old name `meta` (staging and production kv still set it), so the alias stays checked:
+    // the probe asserts /api/health says "live", and below its log holds the boot line exactly once.
     const app = await startWithSeats('meta-contract', port, 'meta')
     try {
       await run('meta-contract-probe.mjs', process.execPath, ['scripts/meta-contract-probe.mjs', base, fake], { env: { METRICS_ADMIN_EMAIL: SEATS_ADMIN } })
@@ -278,71 +284,75 @@ try {
       // c168r: a switch back whose queued job a restart cuts; after the restart, setting it as a canon source again reads it.
       await run('document-role-probe.mjs-restart-a', process.execPath, ['scripts/document-role-probe.mjs', base, join(app.cwd, '.data/storybible.db'), fake, 'restart-a'])
     } finally { await stop(app.child) }
+    const aliasLines = (await readFile(join(logs, 'meta-contract-again-server.log'), 'utf8')).split('\n').filter(l => l === '[model] NUXT_MODEL_MODE=meta is read as live').length
+    if (aliasLines !== 1) { failures.push('model-mode-alias'); console.error(`FAIL model-mode-alias: ${aliasLines} boot lines, expected 1`) } else console.log('PASS model-mode-alias')
     const appAgain = await start('meta-contract', port, 'meta', { NUXT_SITE_ADMINS: app.id }, true)
     try { await run('document-role-probe.mjs-restart-b', process.execPath, ['scripts/document-role-probe.mjs', base, join(app.cwd, '.data/storybible.db'), fake, 'restart-b']) } finally { await stop(appAgain.child) }
     // Project language (c138): detection on the first import, the language rule in each request, re-phrase and confirmed canon
     // wording, expect_project, the editor language route (it invites an editor and a viewer, so seats are raised).
-    const lang = await startWithSeats('project-language', port, 'meta')
+    const lang = await startWithSeats('project-language', port, 'live')
     try { await run('project-language-probe.mjs', process.execPath, ['scripts/project-language-probe.mjs', base, fake, join(lang.cwd, '.data/storybible.db')]) } finally { await stop(lang.child) }
     // extract-v10 (c171): the names list from pages and canon only, the cap of 20, the critic's keep no bulk filter, recorded
     // replays at their own version. The critic is off so every model request it counts is an extraction.
-    const v10 = await start('extract-v10', port, 'meta', { NUXT_CRITIC_EFFORT: 'off' })
+    const v10 = await start('extract-v10', port, 'live', { NUXT_CRITIC_EFFORT: 'off' })
     try { await run('extract-v10-probe.mjs', process.execPath, ['scripts/extract-v10-probe.mjs', base, fake, join(v10.cwd, '.data/storybible.db')]) } finally { await stop(v10.child) }
     // Calendar suggestion (c145): on the first import the AI suggests the story calendar, grounded in verified quotes; a person
     // uses or ignores it (it invites a viewer, so seats are raised; its site admin turns the wallet on and resets it). Its
     // recorded-mode half (no call, no suggestion) runs in the probe loop above.
-    const cal = await startWithSeats('calendar-suggest', port, 'meta', SEATS_ADMIN)
+    const cal = await startWithSeats('calendar-suggest', port, 'live', SEATS_ADMIN)
     try { await run('calendar-suggest-probe.mjs-meta', process.execPath, ['scripts/calendar-suggest-probe.mjs', base, fake, join(cal.cwd, '.data/storybible.db')]) } finally { await stop(cal.child) }
     // Entity generation (c182, replaces c169's Create entity): names tick-list, same-person question, pages before facts, the
     // instruction narrows and never adds, update mode's classes, zero duplicates on a second run, MCP, a viewer and the wallet (it
     // invites a viewer, so seats are raised; its site admin turns the wallet on and resets it). Its recorded-mode half (409
     // MODEL_OFFLINE) runs in the probe loop above.
-    const ent = await startWithSeats('entity-generation', port, 'meta', SEATS_ADMIN)
+    const ent = await startWithSeats('entity-generation', port, 'live', SEATS_ADMIN)
     try { await run('entity-generation-probe.mjs-meta', process.execPath, ['scripts/entity-generation-probe.mjs', base, fake, join(ent.cwd, '.data/storybible.db')]) } finally { await stop(ent.child) }
     // The Create entity dialog and Review of what it made (c192), in a headless browser at 1280×800 and 390×844: nothing ticked by
     // default, the result's wording from the run's own data (a missing name, an unsupported instruction, suggestions left out),
     // Review filtered by the run and the reader marking the quote's own characters. A SKIP line without Playwright/Chromium.
-    const dlg = await start('entity-dialog', port, 'meta')
+    const dlg = await start('entity-dialog', port, 'live')
     try { await run('entity-dialog-probe.mjs-meta', process.execPath, ['scripts/entity-dialog-probe.mjs', base, fake, join(dlg.cwd, '.data/storybible.db')]) } finally { await stop(dlg.child) }
     // Site settings on live calls: the saved model and prompt override reach the API, and the trace says +o<hash8>.
-    const admin = await startSiteAdmin('admin-settings-live', port, 'meta')
+    const admin = await startSiteAdmin('admin-settings-live', port, 'live')
     try { await run('admin-settings-probe.mjs-live', process.execPath, ['scripts/admin-settings-probe.mjs', base, fake]) } finally { await stop(admin.child) }
     // Research's web search through aiproxy's POST /v1/search (c177b): NUXT_SEARCH_API=aiproxy, the search connection pointed at a
-    // closed port so a run that used it would fail; the fake carries the real search reply.
-    const rs = await start('research-search', port, 'meta', { NUXT_SEARCH_API: 'aiproxy', NUXT_SEARCH_BASE_URL: 'http://localhost:9/v1', NUXT_SEARCH_API_KEY: 'search-key-unused' })
+    // closed port so a run that used it would fail; the fake carries the real search reply. open_page (c177d): the test seam sends the
+    // server's page fetches to the fake's /_pages, where the probe puts its own page.
+    const rs = await start('research-search', port, 'live', { NUXT_SEARCH_API: 'aiproxy', NUXT_SEARCH_BASE_URL: 'http://localhost:9/v1', NUXT_SEARCH_API_KEY: 'search-key-unused',
+      CANONTRACKER_PROBE_PAGES: `${fake}/_pages`, CANONTRACKER_PROBE: '1' })
     try { await run('research-search-probe.mjs', process.execPath, ['scripts/research-search-probe.mjs', base, fake]) } finally { await stop(rs.child) }
     await run('research-replay', process.execPath, ['scripts/research-replay.mjs', fake])
     // Per-entity extraction (c184): an answer repeating the instruction on an unrelated quote is refused by the grounding.
     await run('entity-facts-fake-probe.mjs', process.execPath, ['scripts/entity-facts-fake-probe.mjs', fake])
-    // Review re-run crash window (c139): it starts its own meta-mode server on the app port, kills it while the critic's reply is
+    // Review re-run crash window (c139): it starts its own live-mode server on the app port, kills it while the critic's reply is
     // held, restarts it on the same database and resumes; counts written with the candidates survive.
     await free(port)
     await run('rerun-review-crash-probe.mjs', process.execPath, ['scripts/rerun-review-crash-probe.mjs', String(port), fake])
     // Metering: each model path's row carries studio, person, usage and the cost the saved prices give (prices need a site admin).
-    const meter = await startWithSeats('metering', port, 'meta', 'site-admin@metering-probe.test')
+    const meter = await startWithSeats('metering', port, 'live', 'site-admin@metering-probe.test')
     try { await run('metering-probe.mjs', process.execPath, ['scripts/metering-probe.mjs', base, fake, join(meter.cwd, '.data/storybible.db')]) } finally { await stop(meter.child) }
-    const answered = await startSiteAdmin('answered-model', port, 'meta', 'site-admin@answered-model-probe.test')
+    const answered = await startSiteAdmin('answered-model', port, 'live', 'site-admin@answered-model-probe.test')
     try { await run('answered-model-probe.mjs', process.execPath, ['scripts/answered-model-probe.mjs', base, fake, join(answered.cwd, '.data/storybible.db')]) } finally { await stop(answered.child) }
     // The AI wallet (off by default; the probe prices the text model and turns it on as a site admin): live calls that cost something, a signed top-up webhook (throwaway secret; the Stripe API base points at a
     // closed port, so no Stripe call can leave this machine), e-mail confirmation read from the server's mail log.
     const secret = randomBytes(24).toString('hex')
-    const wallet = await startSiteAdmin('wallet', port, 'meta', 'site-admin@wallet-probe.test', {
+    const wallet = await startSiteAdmin('wallet', port, 'live', 'site-admin@wallet-probe.test', {
       NUXT_STRIPE_SECRET_KEY: 'sk_test_wallet_probe_unused', NUXT_STRIPE_WEBHOOK_SECRET: secret, NUXT_STRIPE_NAMESPACE: 'wallet_probe', NUXT_STRIPE_API_BASE: 'http://localhost:9' })
     try { await run('wallet-probe.mjs', process.execPath, ['scripts/wallet-probe.mjs', base, fake, join(wallet.cwd, '.data/storybible.db')], { env: { STRIPE_WEBHOOK_SECRET: secret } }) } finally { await stop(wallet.child) }
     // The model catalog (c163): prices from the AI connection's /models with no price.* row (wallet on), the Test call, a model
     // the connection allows after the last check priced on its first call; then a restart while the fake's /models answers 500:
     // still priced from the persisted list; an override field by field; an image price the connection sends later used on the
     // first image call; Meta's plain list leaves the model unpriced (MODEL_UNPRICED with the wallet on, price_missing with it off).
-    const catalog = await startSiteAdmin('model-catalog', port, 'meta', 'site-admin@model-catalog-probe.test')
+    const catalog = await startSiteAdmin('model-catalog', port, 'live', 'site-admin@model-catalog-probe.test')
     const catalogDb = join(catalog.cwd, '.data/storybible.db')
     try { await run('model-catalog-probe.mjs', process.execPath, ['scripts/model-catalog-probe.mjs', base, fake, catalogDb]) } finally { await stop(catalog.child) }
-    const restarted = await start('model-catalog', port, 'meta', { NUXT_SITE_ADMINS: catalog.id }, true)
+    const restarted = await start('model-catalog', port, 'live', { NUXT_SITE_ADMINS: catalog.id }, true)
     try { await run('model-catalog-probe.mjs-after-restart', process.execPath, ['scripts/model-catalog-probe.mjs', base, fake, catalogDb, 'after-restart']) } finally { await stop(restarted.child) }
     // Customers never read the operator's detail (c153): a site admin triggers the AI failures that get stored (background extraction,
     // conversation errors, an Ask answer) and live requests; a viewer, an editor and an editor's MCP token read only the plain line.
     // Three ways AI can be unavailable: no provider key, a model without a price (wallet on), a provider that can't be reached.
     for (const [phase, extra] of [['nokey', { NUXT_META_API_KEY: '' }], ['unpriced', {}], ['unreachable', { NUXT_META_BASE_URL: 'http://localhost:9/v1' }]]) {
-      const server = await startWithSeats(`operator-text-${phase}`, port, 'meta', SEATS_ADMIN, {}, extra)
+      const server = await startWithSeats(`operator-text-${phase}`, port, 'live', SEATS_ADMIN, {}, extra)
       try { await run(`operator-text-probe.mjs-${phase}`, process.execPath, ['scripts/operator-text-probe.mjs', base, phase], { env: { OPERATOR_ADMIN_EMAIL: SEATS_ADMIN } }) } finally { await stop(server.child) }
     }
   } finally { await stop(fixture) }
@@ -356,6 +366,9 @@ await cleanWork()
 if (failures.length) {
   console.error(`Checks failed: ${failures.join(', ')}. Logs: ${logs}${process.env.CHECK_KEEP === '1' ? ` (isolated data kept in ${work})` : ' (CHECK_KEEP=1 keeps the isolated data)'}`)
   process.exitCode = 1
+} else if (process.env.CHECK_KEEP === '1') {
+  console.log(`All checks passed. Logs: ${logs} (CHECK_KEEP=1: isolated data kept in ${work})`)
 } else {
-  console.log(`All checks passed. Logs: ${logs}`)
+  await rm(work, { recursive: true, force: true }) // a green run leaves nothing in the temp dir; a failed one keeps logs/
+  console.log('All checks passed (run folder removed).')
 }

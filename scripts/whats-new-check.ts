@@ -2,14 +2,14 @@
 // seen mark (server/utils/whats-new.ts) on a real database file, including the column's first-time baseline in useDb().
 // Run: node scripts/whats-new-check.ts
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   RELEASES, groupByDate, keysThrough, latestReleaseKey, mergeReleases, NEWS_LIMIT, previousReleaseKey, recentReleases, releaseDateLabel,
   releasesAfter, type Release,
 } from '../shared/utils/releases.ts'
+import { tempDir } from './lib/temp-dir.mjs'
 
 // 1. The shipped list obeys its own rules.
 assert.ok(RELEASES.length >= 2, 'a newest release and a baseline below it')
@@ -62,7 +62,7 @@ assert.equal(releaseDateLabel('2026-12-01'), '1 Dec 2026')
 console.log('ok  merge: newest first, 5 + See all, one heading per day, recent view')
 
 // 3. The seen mark, on a real database file in a temp working directory (useDb opens ./.data/storybible.db).
-const dir = mkdtempSync(join(tmpdir(), 'whats-new-check-'))
+const dir = tempDir('whats-new-check-')
 mkdirSync(join(dir, '.data'))
 process.chdir(dir)
 // A database as production has it before this card: the real SCHEMA at the current version, users without the column.

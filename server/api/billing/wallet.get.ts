@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   const a = await resolveAccess(event)
   const db = useDb()
   const guest = !!(db.prepare('select guest from users where id = ?').get(a.user.id) as { guest: number }).guest
-  const live = useRuntimeConfig().modelMode === 'meta'
+  const live = isLiveMode()
   if (guest) {
     const cap = Number(getSetting<number>('guest.ai_cap_usd')) || 0
     const used = (db.prepare(`select coalesce(sum(cost_usd), 0) n from model_calls where user_id = ? and usage_source in ('provider', 'estimate')`).get(a.user.id) as { n: number }).n

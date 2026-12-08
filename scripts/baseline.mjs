@@ -94,7 +94,7 @@ function table(run) {
 const completed = []
 try {
   const health = await api('/api/health')
-  if (health.model !== 'meta') throw new Error('Baseline requires a live meta-mode server; recorded mode is not a baseline.')
+  if (health.model !== 'live') throw new Error('Baseline requires a live-mode server; recorded mode is not a baseline.')
   console.log(`Key ${key.id} sha256 ${hash(keyBytes)} | ${RULE.version}`)
   console.log(RULE.description)
   console.log(`Adapter ${adapter().id}: ${adapter().limitation}`)

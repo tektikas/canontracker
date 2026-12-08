@@ -10,7 +10,7 @@ export default defineEventHandler(() => {
     language: pending.language.code, name: pending.language.name, source: pending.language.source, languages: LANGUAGES,
     pending: { total: total('pending'), other: pending.other, to_check: pending.facts.length, unsure: pending.unsure },
     canon: { total: total('canon'), other: canon.other, to_check: canon.facts.length, unsure: canon.unsure },
-    live: modelInfo('extract').mode === 'meta', max_per_run: REWORD_MAX,
+    live: modelInfo('extract').mode === 'live', max_per_run: REWORD_MAX,
     // false for a language typed under Other: the detector reads only LANGUAGES, so it can't tell what is already in it.
     detectable: pending.language.code == null || isLanguageCode(pending.language.code),
   }

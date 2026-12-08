@@ -49,7 +49,7 @@ for (const [k, v] of Object.entries(settings)) db.prepare('insert into site_sett
 // The Nitro auto-imports wallet.ts reaches at call time.
 Object.assign(globalThis, {
   useDb: () => db,
-  useRuntimeConfig: () => ({ modelMode: 'meta', modelId: MODEL, metaBaseUrl: 'http://check.invalid/v1' }),
+  useRuntimeConfig: () => ({ modelMode: 'live', modelId: MODEL, metaBaseUrl: 'http://check.invalid/v1' }),
   newId: (p: string) => `${p}_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
   now: () => new Date().toISOString(),
   createError: (o: { statusCode: number, statusMessage: string, message: string, data?: unknown }) => Object.assign(new Error(o.message), o),

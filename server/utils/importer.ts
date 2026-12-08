@@ -54,7 +54,7 @@ const derivedTitle = (filename: string, content: string) => content.match(/^#\s+
 // Uploads and documents written in the app take the same path: hash, version, passages, stale citations, extraction.
 // `written` carries what the writer chose; the audit says the text was written here, not imported.
 // Which document a file is a version of: an upload matches the file with the same name in the folder it lands in (`folderId`,
-// null = the Library root); a document moved to another folder keeps its identity, so its next upload goes where it is now.
+// null = Unfiled); a document moved to another folder keeps its identity, so its next upload goes where it is now.
 // Writing in the app names the document directly (`filename` is its key). The key (`documents.filename`) is unique per
 // document; `name` is the file's own name. A same-named file in another folder becomes its own document under a key that
 // carries its folder. A new version keeps the folder, kind and (if renamed) title of the earlier ones.

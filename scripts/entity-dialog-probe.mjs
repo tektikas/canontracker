@@ -24,7 +24,7 @@
 //    document; N are already waiting in Review." (N = the Entities list's waiting count), never "found no facts about it".
 // Model replies are the probe's own content in meta-fake's recorded envelope (controlled replies, not live model verification).
 // Usage: node scripts/entity-dialog-probe.mjs <url> <fake url> <db> [<screenshot dir>]
-// Server: NUXT_MODEL_MODE=meta, NUXT_META_BASE_URL=<fake url>/v1. Browser: Playwright (playwright-core) and Chromium; set
+// Server: NUXT_MODEL_MODE=live, NUXT_META_BASE_URL=<fake url>/v1. Browser: Playwright (playwright-core) and Chromium; set
 // PLAYWRIGHT_MODULE / CHROMIUM_PATH / LD_LIBRARY_PATH as needed. The browser is the point of this probe: without Playwright, or
 // when Chromium can't start, it fails (exit 1), never passes without having looked (c192r).
 import assert from 'node:assert/strict'
@@ -45,7 +45,7 @@ const PASSWORD = 'correct horse battery staple'
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label}`) }
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') { console.log('entity-dialog-probe: the server is not in meta mode; nothing to check (entity-generation-probe covers MODEL_OFFLINE)'); process.exit(0) }
+if (health.model !== 'live') { console.log('entity-dialog-probe: the server is not in live mode; nothing to check (entity-generation-probe covers MODEL_OFFLINE)'); process.exit(0) }
 
 const session = () => {
   const jar = { cookie: '' }

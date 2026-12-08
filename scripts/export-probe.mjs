@@ -2,9 +2,9 @@
 // Repros: (1) a control char in a document must not make the EPUB XHTML invalid XML; (2) a cover only comes from documents inside the export's scope.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from './lib/temp-dir.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -47,7 +47,7 @@ assert.equal((await api(`/api/images/${row.id ?? row.image?.id}/apply`, { method
 ok('document cover applied')
 
 // 1. Every XHTML/OPF file of both EPUBs parses as XML.
-const dir = mkdtempSync(join(tmpdir(), 'epub-'))
+const dir = tempDir('epub-')
 for (const [label, q] of [['manuscript', 'book=manuscript&format=epub'], ['bible', 'book=bible&format=epub']]) {
   const r = await api(`/api/export/bible?${q}`)
   assert.equal(r.status, 200, label)

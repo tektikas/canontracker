@@ -321,7 +321,7 @@ export async function startEntityRun(documentId: string, body: { instruction?: u
   const doc = latestDocument(asked.filename)!
   if (doc.id !== asked.id) throw notLatest(asked, doc)
   const instruction = cleanInstruction(body.instruction)
-  if (modelInfo('extract').mode !== 'meta')
+  if (modelInfo('extract').mode !== 'live')
     throw fail(409, 'MODEL_OFFLINE', 'Create entity runs on the live AI, which this workspace doesn’t use. Nothing was read.')
   const wait = runsPerPerson(user.id)
   if (wait) throw fail(429, 'TOO_MANY_REQUESTS', `Too many entity runs at once. Try again in ${Math.ceil(wait / 60_000)} minutes.`)
@@ -420,7 +420,7 @@ export async function extractEntityRun(documentId: string, body: { run?: unknown
   const doc = documentOf(documentId)
   const runDoc = useDb().prepare('select filename from documents where id = ? and project_id = ?').get(run.document_id, pid()) as { filename: string } | undefined
   if (!runDoc || runDoc.filename !== doc.filename) throw fail(400, 'WRONG_DOCUMENT', 'This run was made on another document.')
-  if (modelInfo('extract').mode !== 'meta') throw fail(409, 'MODEL_OFFLINE', 'Create entity runs on the live AI, which this workspace doesn’t use. Nothing was read.')
+  if (modelInfo('extract').mode !== 'live') throw fail(409, 'MODEL_OFFLINE', 'Create entity runs on the live AI, which this workspace doesn’t use. Nothing was read.')
   if (run.status !== 'offered') throw notOffered(run)
   const offered = JSON.parse(run.names) as OfferedName[]
   if (!Array.isArray(body.names) || body.names.some(n => typeof n !== 'string' || !offered.some(o => fold(o.name) === fold(n))))

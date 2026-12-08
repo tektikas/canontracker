@@ -1,5 +1,5 @@
 // Entity generation against a live AI (manual tool, not a gate; c182). On a throwaway account and project of a running server in
-// meta mode, it uploads one text file (as reference, so the upload makes no extraction call) and records every step's raw answer:
+// live mode, it uploads one text file (as reference, so the upload makes no extraction call) and records every step's raw answer:
 //   1. names step, box empty → names.json (the tick-list, matches, questions, dropped names);
 //   2. extraction of every offered name → extract.json (a question is answered with its first page option, else "new", unless
 //      ANSWER=new: every question "new");
@@ -8,7 +8,7 @@
 //   4. each instruction given after the file → scoped-<n>.json (names step + its extraction when no question waits; a question is
 //      answered as in 2 and extracted → scoped-<n>-extract.json).
 // Raw output goes to OUT (default .orka-evidence/c182/raw/live-<time>). It prints a short summary per step.
-//   NUXT_MODEL_MODE=meta NUXT_META_BASE_URL=<openai-compatible base> NUXT_META_API_KEY=<key> NUXT_MODEL_ID=<model> node .output/server/index.mjs
+//   NUXT_MODEL_MODE=live NUXT_META_BASE_URL=<openai-compatible base> NUXT_META_API_KEY=<key> NUXT_MODEL_ID=<model> node .output/server/index.mjs
 //   node scripts/entity-generation-live.mjs http://localhost:4382 <file.md> ["Create Thomas's entity from this document" …]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'

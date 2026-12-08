@@ -10,7 +10,7 @@
 //      the prompt version its recording names (Sherlock: extract-v4), or extract-v9 when it names none (Broken Tide), never v10.
 // The model's answers are the probe's own text in Meta's recorded reply envelope (meta-fake "content").
 //   node scripts/meta-fake.mjs 4281
-//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture NUXT_CRITIC_EFFORT=off \
+//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture NUXT_CRITIC_EFFORT=off \
 //     NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 //   node scripts/extract-v10-probe.mjs http://localhost:4280 http://localhost:4281 <server cwd>/.data/storybible.db
 // NUXT_CRITIC_EFFORT=off keeps the AI critic from calling the fake after each import (its replies are other probes' business), so
@@ -62,7 +62,7 @@ const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 })
 const extractRows = docId => db.prepare(`select model_id, prompt_version, status, output_summary from model_calls where purpose = 'extract' and target_id = ? order by rowid`).all(docId)
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') throw new Error('Run the server in meta mode against scripts/meta-fake.mjs (see the header).')
+if (health.model !== 'live') throw new Error('Run the server in live mode against scripts/meta-fake.mjs (see the header).')
 await fetch(`${fake}/_requests`)
 await fetch(`${fake}/_queue`, { method: 'DELETE' })
 

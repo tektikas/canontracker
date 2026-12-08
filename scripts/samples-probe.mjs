@@ -1,5 +1,5 @@
 // Sample-load probe against a running server: node scripts/samples-probe.mjs [baseUrl]
-// To exercise overlapping loads (409), also run it against a server with NUXT_MODEL_MODE=meta: extraction then does network I/O.
+// To exercise overlapping loads (409), also run it against a server with NUXT_MODEL_MODE=live: extraction then does network I/O.
 // Throwaway accounts (unique emails per run). Checks that POST /api/demo/load:
 // - preloads Lantern Row's canon as origin 'sample' with no human author or decider and verbatim, verified quotes;
 // - rejects malformed bodies with 400 before any reset, so the project's data stays as it was; an empty body is Broken Tide;
@@ -132,9 +132,9 @@ for (let i = 1; i <= 5; i++) {
   const s = (await a('/api/stats')).data
   check(`broken-tide concurrent trial ${i} (${statuses.join('/')}) leaves a whole demo`, [s.documents, s.pending, s.canon], [13, bt.pending, 0])
 }
-// Recorded mode imports with no I/O between awaits, so requests finish before the next one starts. Against a meta-mode server
+// Recorded mode imports with no I/O between awaits, so requests finish before the next one starts. Against a live-mode server
 // (real network calls during extraction) they do overlap, and this is where the 409 path is exercised.
-if (recorded) console.log(`note: recorded mode, loads did not overlap (${refused} refused); run against a meta-mode server to exercise 409`)
+if (recorded) console.log(`note: recorded mode, loads did not overlap (${refused} refused); run against a live-mode server to exercise 409`)
 else check('overlapping loads were refused at least once', refused > 0, true)
 
 // The Ashbell Pass: 28 documents filed in 8 folders with kinds and tags, preloaded wiki pages, recorded candidates, no canon.

@@ -5,6 +5,7 @@ import { effortFor, modelFor, overrideMark, promptOverride, type ModelPurpose } 
 import { refreshIfUnpriced } from './price-refresh.ts'
 import { caller, estimateTokens, METER_COLUMNS, meterAnsweredModel, meterModel, meterRequest, meterUsage, meterValues, providerTokens, withMeter } from './usage.ts'
 import { holdForCall, settleCall, type Need } from './wallet.ts'
+import { isLiveMode } from './model-mode.ts'
 import { LANGUAGE_RULES, withLanguage } from './language.ts'
 import { liveModelLabel } from '../../shared/utils/model-label.ts'
 import { cleanRewordings } from '../../shared/utils/language.ts'
@@ -13,7 +14,7 @@ import { calendarPrompt, calendarText, DAYS, toDayLabel, type StoryCalendar } fr
 import { cleanEntityFacts, ENTITY_FACTS_PROMPT, entityFactsDropNote, entityFactsUserText, type EntityFactDraft, type EntityFactsInput, type EntityFactsVerify } from '../../shared/utils/entity-facts.ts'
 
 // All model calls go through here. MODEL_MODE=mock replays recorded fixture output;
-// MODEL_MODE=meta calls the Meta Model API (OpenAI-compatible). The key never leaves the server.
+// MODEL_MODE=live (old name: meta, server/utils/model-mode.ts) calls the Meta Model API or aiproxy (OpenAI-compatible). The key never leaves the server.
 // Every call, mock or live, is written to model_calls so the UI can show what the model was asked and with which sources,
 // and what it used and cost, for which studio and person (server/utils/usage.ts). The base URL is NUXT_META_BASE_URL: the
 // Meta Model API directly, or our aiproxy (OpenAI-compatible, same paths) in staging (production once verified).
@@ -42,34 +43,32 @@ export const OTHER_PROMPT_VERSIONS = { reword: 'reword-v1', calendar: 'calendar-
 const sampleReplay = () => { try { return !!useEvent().context.sampleReplay } catch { return false } }
 // purpose: whose model a live call uses (site settings, server/utils/settings.ts; default extraction's, the label /api/me shows).
 export function modelInfo(purpose: ModelPurpose = 'extract') {
-  const { modelMode } = useRuntimeConfig()
-  if (modelMode !== 'meta' || sampleReplay()) return { mode: 'mock', id: 'mock:recorded-fixtures', label: 'AI' }
+  if (!isLiveMode() || sampleReplay()) return { mode: 'mock', id: 'mock:recorded-fixtures', label: 'AI' }
   const modelId = modelFor(purpose)
-  return { mode: 'meta', id: modelId, label: liveModelLabel(modelId) }
+  return { mode: 'live', id: modelId, label: liveModelLabel(modelId) }
 }
 
 // A site admin's system prompt override is used only on live calls (recorded output is what it is), and marks the prompt
 // version "+o<hash8>" so traces, critic opinions, research notes and /metrics never pass an overridden prompt off as the code's.
-const overrideInUse = (purpose: string) => (modelInfo().mode === 'meta' ? promptOverride(purpose) : undefined)
+const overrideInUse = (purpose: string) => (modelInfo().mode === 'live' ? promptOverride(purpose) : undefined)
 // Recorded output (samples, guest demos, gold sets) was made with older prompts and replays as recorded, so a replay never claims
 // the new prompt (c171). A replayed extraction records the version its set's recording names (recordedVersion: the
 // candidates.json note, e.g. Sherlock extract-v4, Oz and Alice extract-v5); a recording that names none falls back to this,
 // the version replays were traced with before extract-v10.
 const RECORDED_VERSIONS: Partial<Record<keyof typeof PROMPT_VERSIONS, string>> = { extract: 'extract-v9' }
 export function promptVersion(purpose: keyof typeof PROMPT_VERSIONS) {
-  if (modelInfo().mode !== 'meta') return RECORDED_VERSIONS[purpose] ?? PROMPT_VERSIONS[purpose]
+  if (modelInfo().mode !== 'live') return RECORDED_VERSIONS[purpose] ?? PROMPT_VERSIONS[purpose]
   const o = overrideInUse(purpose)
   return `${PROMPT_VERSIONS[purpose]}${o ? overrideMark(o) : ''}`
 }
 export const systemPrompt = (purpose: keyof typeof PROMPT_VERSIONS, code: string) => overrideInUse(purpose) ?? code
 /** The reasoning effort a live chat call sends for a purpose (undefined: none, the model's own default). */
-const liveEffort = (purpose: ModelPurpose) => (modelInfo().mode === 'meta' ? effortFor(purpose) || undefined : undefined)
+const liveEffort = (purpose: ModelPurpose) => (modelInfo().mode === 'live' ? effortFor(purpose) || undefined : undefined)
 
 // Images have no recorded fallback: in mock mode there is simply no image model.
 export function imageModelInfo() {
-  const { modelMode } = useRuntimeConfig()
   const imageModelId = modelFor('image')
-  return { live: modelMode === 'meta', id: imageModelId, label: liveModelLabel(imageModelId) }
+  return { live: isLiveMode(), id: imageModelId, label: liveModelLabel(imageModelId) }
 }
 
 async function traced<T>(
@@ -624,7 +623,7 @@ export async function extractEntityFacts(input: EntityFactsInput, verify?: Entit
     verify = (q) => { const hit = findQuotePassage(passages, q); return hit ? { quote: hit.quote, passage_id: hit.passage.id, passage_text: hit.passage.text } : null }
   }
   const check = verify
-  if (modelInfo().mode !== 'meta') throw createError({ statusCode: 409, statusMessage: 'MODEL_OFFLINE', message: 'Reading an entity’s facts runs on the live AI, which this workspace doesn’t use. Nothing was read.' })
+  if (modelInfo().mode !== 'live') throw createError({ statusCode: 409, statusMessage: 'MODEL_OFFLINE', message: 'Reading an entity’s facts runs on the live AI, which this workspace doesn’t use. Nothing was read.' })
   const cal = calendars().forDocument(input.document.id)
   const calendarNote = calendarPrompt(cal)
   const { entity, existing } = input
@@ -711,8 +710,8 @@ export function generateImages(prompt: string, n: number, target: { type: string
 // an option: NUXT_TRANSCRIBE_MODE). Timestamps are per turn; there are no word timestamps.
 // NUXT_TRANSCRIBE_API=openai talks to an OpenAI-style /audio/transcriptions stand-in instead (a test bridge, not Muse).
 export function transcribeModelInfo() {
-  const { modelMode } = useRuntimeConfig()
-  return { live: modelMode === 'meta', id: modelMode === 'meta' ? modelFor('transcribe') : 'mock:recorded-fixtures' }
+  const live = isLiveMode()
+  return { live, id: live ? modelFor('transcribe') : 'mock:recorded-fixtures' }
 }
 
 // Sample recordings with a recorded transcript (server/assets/<set>/recordings.json): the audio's sha256 picks the entry,

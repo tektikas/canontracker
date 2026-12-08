@@ -1,5 +1,5 @@
 // Research's web search through aiproxy's POST /v1/search (card c177b): node scripts/research-search-probe.mjs <app url> <fake url>
-// The app runs in meta mode with NUXT_SEARCH_API=aiproxy, NUXT_META_BASE_URL = the fake's /v1 and a main key; NUXT_SEARCH_BASE_URL
+// The app runs in live mode with NUXT_SEARCH_API=aiproxy, NUXT_META_BASE_URL = the fake's /v1 and a main key; NUXT_SEARCH_BASE_URL
 // points at a closed port (http://localhost:9/v1) with a separate credential, so a run that touched the search connection would fail.
 // The fake (scripts/meta-fake.mjs) replays what the providers really answered: the model's call is Meta's recorded function_call
 // with our tool's name and the probe's query, the search reply is the fixture search-aiproxy (aiproxy's real shape, Brave).
@@ -9,6 +9,9 @@
 // made from it. Only pages a search returned may be cited: a page the model cites that no search returned (also after a failed
 // search, and as a fallback citation written in its text) is dropped before it is fetched, never stored, and named in the trace. A cited page is fetched (checkSources) like any research source: with no network it reads "could not be read", with
 // one the made-up quote is not on the page; either way it is unverified.
+// 5 (c177d): the model opens a searched page with open_page, quotes it, and the answer stays "established" with a verified quote. The
+// server runs with the test seam CANONTRACKER_PROBE_PAGES=<fake>/_pages (+ CANONTRACKER_PROBE=1 on a production build), so page
+// fetches reach the fake's /_pages, where this probe puts its own page; every other page is a 404 there ("could not be read").
 import assert from 'node:assert/strict'
 
 const [base, fake] = [process.argv[2], process.argv[3]]
@@ -41,7 +44,7 @@ const a = client()
 ok(await a('/api/auth/signup', { method: 'POST', body: { name: 'Rosa', email: `rosa-${run}@research-search-probe.test`, password: 'correct horse battery staple' } }), 'sign up')
 const studio = ok(await a('/api/studios', { method: 'POST', body: { name: 'Research Search Studio' } }), 'studio')
 ok(await a('/api/projects', { method: 'POST', body: { name: 'Research search probe', studio_id: studio.id, medium: 'game' } }), 'project')
-check('meta mode', (await a('/api/stats')).data.model.mode, 'meta')
+check('live mode', (await a('/api/stats')).data.model.mode, 'live')
 await fetch(`${fake}/_queue`, { method: 'DELETE' })
 await sent()
 
@@ -112,5 +115,31 @@ await queue([{ fixture: 'responses-stateless-turn1', call: callSearch(QUERY) }, 
 const r4 = ok(await a('/api/research', { method: 'POST', body: { question: 'What is the history of Baker Street in London, a fourth time?' } }), 'research with fallback after a failed search')
 await sent()
 check('after a failed search no fallback citation is stored', r4.notes[0].sources, [])
+
+// 5. Search, open the first result, quote it: established, with the quote verified on the page by the app's own fetch.
+const SENTENCE = 'Baker Street is a street in the Marylebone district of the City of Westminster in London.'
+const PAGE = `<!doctype html><html><head><title>Baker Street - Wikipedia</title></head><body><h1>Baker Street</h1><p>${SENTENCE}</p></body></html>`
+await fetch(`${fake}/_pages`, { method: 'DELETE' })
+assert.equal((await fetch(`${fake}/_pages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: FIRST, body: PAGE }) })).status, 200, 'put the page')
+const established = { kind: 'answer', verdict: 'established', answer: 'Baker Street is a street in Marylebone, London.', why: 'The opened page says so.',
+  claims: [{ text: 'Baker Street is in Marylebone.', basis: 'source', tool: null, sources: [{ url: FIRST, title: 'Baker Street - Wikipedia', quote: SENTENCE }] }] }
+await sent()
+await queue([{ fixture: 'responses-stateless-turn1', call: callSearch(QUERY) }, 'search-aiproxy', { fixture: 'responses-stateless-turn1', call: { name: 'open_page', arguments: JSON.stringify({ url: FIRST }) } },
+  { fixture: 'responses-stateless-turn2', content: JSON.stringify(established) }])
+const r5 = ok(await a('/api/research', { method: 'POST', body: { question: 'Where is Baker Street in London?' } }), 'research that opens a page')
+const seen5 = await sent()
+check('model, search, model (opens), model — the queue drained', [seen5.requests.map(r => r.path), seen5.queued], [['/v1/responses', '/v1/search', '/v1/responses', '/v1/responses'], []])
+check('open_page is offered and the input tells the model to open a result before quoting it', [seen5.requests[0].body.tools.map(t => t.name).includes('open_page'), /open it with open_page/.test(seen5.requests[0].body.input[0].content)], [true, true])
+const pageOut = seen5.requests[3].body.input.filter(i => i.type === 'function_call_output').map(i => JSON.parse(i.output))[1]
+check('the model got the page\'s title and text', [pageOut.url, pageOut.title, pageOut.text.includes(SENTENCE)], [FIRST, 'Baker Street - Wikipedia', true])
+const note5 = r5.notes[0]
+const trace5 = (await a(`/api/research/${note5.id}`)).data.trace
+const open5 = trace5.find(t => t.tool === 'open_page')
+check('the trace has the open as its own step: the URL, the title and size, no text', [open5?.status, open5?.input, open5?.output_summary, open5?.error], ['ok', FIRST, `Baker Street - Wikipedia (${pageOut.text.length} chars)`, null])
+assert.ok(!JSON.stringify(trace5).includes('Marylebone district'), 'no page text in the trace')
+console.log('ok  no page text in the trace')
+check('the quote is verified on the page and the answer stays established', [note5.sources.map(s => [s.url, s.status, s.quote]), note5.verdict, note5.settled], [[[FIRST, 'verified', SENTENCE]], 'established', null])
+check('the page was fetched twice: the open, then the app\'s own check', (await (await fetch(`${fake}/_pages`)).json()).hits, { [FIRST]: 2 })
+await fetch(`${fake}/_pages`, { method: 'DELETE' })
 
 console.log('\nresearch search probe passed')

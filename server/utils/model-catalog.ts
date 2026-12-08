@@ -1,5 +1,6 @@
 import { searchViaAiproxy } from '../../shared/utils/search-api.ts'
 import type { ModelPurpose, Price } from './settings.ts'
+import { isLiveMode } from './model-mode.ts'
 
 // The model catalog: what each AI connection's GET {base}/models says it serves, so a site admin picks a model from a list and a
 // model's price comes from the connection (aiproxy returns OpenRouter-style pricing per allowed model) instead of a table someone
@@ -21,7 +22,7 @@ import type { ModelPurpose, Price } from './settings.ts'
 // model the wallet can't price (price-refresh.ts), and on demand from a live model call the wallet can't price (refreshIfUnpriced,
 // price-refresh.ts: at most once a minute per connection, counted from the last on-demand attempt; 10 s after a failed one;
 // boot, page-open and Refresh checks never hold it back). A body over MAX_BODY (counted while it streams) or an answer with no
-// usable model is a failed fetch: the last good list stays. Only on a live server (NUXT_MODEL_MODE=meta): recorded mode makes no
+// usable model is a failed fetch: the last good list stays. Only on a live server (NUXT_MODEL_MODE=live): recorded mode makes no
 // call. Imports nothing that needs Nitro at load time (scripts import settings.ts, and so this file).
 
 export type ConnectionName = 'main' | 'search' | 'transcribe'
@@ -59,7 +60,7 @@ export const ON_DEMAND_EVERY_MS = 60_000
 export const ON_DEMAND_RETRY_MS = 10_000
 
 const trimBase = (s: unknown) => String(s ?? '').trim().replace(/\/+$/, '')
-const live = () => { try { return useRuntimeConfig().modelMode === 'meta' } catch { return false } }
+const live = isLiveMode
 
 /** The distinct AI connections this server is configured with, main first. */
 export function aiConnections(): Connection[] {

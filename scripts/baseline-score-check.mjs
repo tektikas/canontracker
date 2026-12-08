@@ -1,12 +1,12 @@
 // Offline scoring/validation checks using the complete recorded Ashbell candidate
 // shapes, plus deliberate mutations. These are NOT live provider verification.
 import assert from 'node:assert/strict'
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { z } from 'zod'
 import { score, compare, totals, statementMatch } from './lib/baseline-score.mjs'
+import { removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const root = new URL('../', import.meta.url)
 const json = async path => JSON.parse(await readFile(new URL(path, root), 'utf8'))
@@ -47,7 +47,7 @@ assert.equal(compare(a, b).documents[0].matched_item_agreement, 0.8)
 assert.equal(compare(a, b).documents[0].proposal_jaccard, 0)
 assert.equal(compare(a, b).margin.recall, 0.2)
 
-const dir = await mkdtemp(resolve(tmpdir(), 'ct-baseline-score-'))
+const dir = tempDir('ct-baseline-score-')
 try {
   const bad = structuredClone(key)
   for (const d of bad.documents) d.filename = new URL(d.filename, new URL('docs/baseline/ashbell.draft.json', root)).pathname
@@ -60,4 +60,4 @@ try {
   assert.match(result.stderr, /nonexistent\.db/)
   assert.doesNotMatch(result.stderr, /supports only empty instructions|cannot run a filled instruction/)
   console.log('baseline-score-check: schema, grounded matches, fuzzy guards, visible unjudged, negative priority, unique recall, run comparison, and filled-instruction validation passed (0 failures).')
-} finally { await rm(dir, { recursive: true, force: true }) }
+} finally { removeTempDir(dir) }

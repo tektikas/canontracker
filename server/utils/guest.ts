@@ -1,8 +1,9 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadSample, type SampleSet } from '../api/demo/load.post'
 import { latestReleaseKey } from '../../shared/utils/releases.ts'
-import { COPY_TOKEN, copyIdMapper, copyTablesOf, insertProjectSnapshot, snapshotProject, type ProjectSnapshot } from './project-copy.ts'
+import { COPY_TOKEN, copyIdMapper, copyTablesOf, GUEST_COPY_NEVER, insertProjectSnapshot, snapshotProject, type ProjectSnapshot } from './project-copy.ts'
 
 // The guest demo ("Try the demo", POST /api/auth/guest): its sample projects open with most of the canon in place, so every
 // screen has data at once, while Review keeps a short queue for the visitor to decide themselves. Only the guest flow calls
@@ -90,8 +91,9 @@ export async function guestPayoff(set: string) {
 // ---- Template + copy: "Try the demo" without rebuilding the demo for every visitor ----
 // Building the three demo projects (loadSample + preloadGuestCanon + guestPayoff: ~70 documents, ~700 quotes checked, scans) is
 // over a second of synchronous SQLite work that blocks every other request, and the result is the same for every guest. So it is
-// built once per server process as a hidden template (a guest-like user nobody can sign in as, so it never changes; started by
-// server/plugins/guest-template.ts) and each guest gets a copy with fresh ids. api_tokens and share_links are never copied.
+// built once as a hidden template (a guest-like user nobody can sign in as, so it never changes; started by
+// server/plugins/guest-template.ts, reused by later boots while nothing it is made of changed) and each guest gets a copy with
+// fresh ids. api_tokens, share_links and model_calls are never copied.
 const DEMO_PROJECTS: [SampleSet, string][] = [['broken-tide', 'Broken Tide (demo)'], ['ashbell-pass', 'The Ashbell Pass (demo)'], ['sherlock-holmes', 'Sherlock Holmes (demo)']]
 type Who = { id: string, name: string, email: string }
 type Place = { id: string, name: string }
@@ -127,7 +129,10 @@ interface Template {
   user: string, studio: string, built: number, projects: DemoProject[]
   rows: Map<string, ProjectSnapshot> // per template project: its projects row and each content table, rows in rowid order
   current: Set<string> // critic opinions that read the template's current canon (canon_seen hashes fact ids: re-hashed per copy)
+  content: string // sha256 of rows and project files: what a later boot compares to know the template is intact
 }
+// studios.guest_template, written on the template's studio once its build finished: a crash during the build leaves none.
+type Marker = { key: string, content: string, built: number, projects: DemoProject[] }
 let template: Promise<Template> | undefined
 export function guestTemplate() {
   template ??= buildTemplate().catch((e) => {
@@ -136,7 +141,41 @@ export function guestTemplate() {
   })
   return template
 }
+
+// Reuse across restarts (c196): the newest template is used again when everything it is made of is unchanged (templateKey) and
+// its rows and files are as its build left them (content). Otherwise a new one is built, which becomes the newest. Only the
+// newest is ever reused, so the template in use is always the one ops' remove-test-data.mjs keeps (template_newest).
+async function templateKey() {
+  const assets = useStorage('assets:server')
+  const effort = criticEffort() // the critic's level decides which opinions the template holds
+  const h = createHash('sha256').update(JSON.stringify({
+    code: useRuntimeConfig().guestTemplateCode, schema: SCHEMA_VERSION, release: latestReleaseKey(), node: process.version,
+    critic: effort && { ...effort, reasoning: criticReasoning(effort) },
+  }))
+  for (const [set] of DEMO_PROJECTS) {
+    for (const k of (await assets.getKeys(set)).sort()) {
+      const v = await assets.getItemRaw(k)
+      h.update(`\0${k}\0`).update(typeof v === 'string' || v instanceof Uint8Array ? v : JSON.stringify(v))
+    }
+  }
+  return h.digest('hex')
+}
+async function reusableTemplate(key: string): Promise<Template | null> {
+  const newest = useDb().prepare(`select u.id, u.name, u.email, s.id studio, s.name studio_name, s.guest_template marker from users u
+    join studios s on s.created_by = u.id where u.guest = 1 and u.email glob 'template-*@demo.invalid' order by u.created_at desc, u.rowid desc limit 1`)
+    .get() as { id: string, name: string, email: string, studio: string, studio_name: string, marker: string | null } | undefined
+  const m = newest?.marker ? JSON.parse(newest.marker) as Marker : null
+  if (!newest || !m || m.key !== key) return null
+  const t = await templateOf(newest, { id: newest.studio, name: newest.studio_name }, m.built, m.projects)
+  return t.content === m.content ? t : null
+}
 async function buildTemplate(): Promise<Template> {
+  const key = await templateKey()
+  const reused = await reusableTemplate(key)
+  if (reused) {
+    console.log(`[guest] demo template reused (built ${new Date(reused.built).toISOString()})`)
+    return reused
+  }
   const db = useDb()
   const id = newId('usr')
   const user = { id, name: 'Guest', email: `template-${id.slice(4)}@demo.invalid` }
@@ -147,12 +186,27 @@ async function buildTemplate(): Promise<Template> {
     db.prepare(`insert into memberships values (?, ?, 'owner', ?)`).run(studio.id, id, now())
   })
   const projects = await buildDemoProjects(user, studio)
-  const built = Date.now()
-  const tables = copyTablesOf(db) // every table with a project_id (server/utils/project-copy.ts), timelines included
+  const t = await templateOf(user, studio, Date.now(), projects)
+  const marker: Marker = { key, content: t.content, built: t.built, projects }
+  db.prepare('update studios set guest_template = ? where id = ?').run(JSON.stringify(marker), studio.id)
+  console.log('[guest] demo template built')
+  return t
+}
+// What a guest copies, read from the database: the same for a template just built and one built by an earlier boot.
+async function templateOf(user: Who, studio: Place, built: number, projects: DemoProject[]): Promise<Template> {
+  const db = useDb()
+  const tables = copyTablesOf(db, GUEST_COPY_NEVER) // every table with a project_id (server/utils/project-copy.ts), timelines included
   const rows = new Map<string, ProjectSnapshot>()
   const current = new Set<string>()
+  const content = createHash('sha256')
   for (const p of projects) {
-    rows.set(p.id, snapshotProject(db, p.id, tables))
+    const snap = snapshotProject(db, p.id, tables)
+    rows.set(p.id, snap)
+    content.update(JSON.stringify(snap))
+    for (const dir of FILE_DIRS) {
+      const from = join('.data', dir, p.id)
+      if (existsSync(from)) for (const f of readdirSync(from).sort()) content.update(`\0${dir}/${f}\0`).update(readFileSync(join(from, f)))
+    }
     await inProject({ user, project: projectRow(p.id), studio, role: 'owner' }, () => {
       const near = canonNear()
       const fact = db.prepare('select subject, predicate, object from facts where id = ?')
@@ -163,7 +217,7 @@ async function buildTemplate(): Promise<Template> {
     })
     await nextTurn()
   }
-  return { user: id, studio: studio.id, built, projects, rows, current }
+  return { user: user.id, studio: studio.id, built, projects, rows, current, content: content.digest('hex') }
 }
 
 // Every row id gets a fresh one with the same prefix (the template's user and studio map to the guest's) and every timestamp

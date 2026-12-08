@@ -1,5 +1,5 @@
 // The AI suggests the project calendar on the first import (c145). A suggestion, never a switch; grounded or nothing. Against
-// scripts/meta-fake.mjs (meta mode), on throwaway projects:
+// scripts/meta-fake.mjs (live mode), on throwaway projects:
 //   1. real dates → gregorian, Day 1 = the earliest date the text states, with the lines it read (verified word for word); the
 //      call is calendar-v1, after extraction and the critic, on extraction's model; audited project.calendar_suggested (system);
 //      the calendar is not touched until a person saves; a stale page is refused 409 CALENDAR_CHANGED; confirm sets it, audited
@@ -19,7 +19,7 @@
 // The model's answers are the probe's own text in Meta's recorded reply envelope (meta-fake "content"): they test what the app
 // does with an answer of that shape, not what a model would say.
 //   node scripts/meta-fake.mjs 4931
-//   HOST=localhost PORT=4930 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4930 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4931/v1 NUXT_SITE_ADMINS=<site admin id> \
 //     node .output/server/index.mjs
 //   node scripts/calendar-suggest-probe.mjs http://localhost:4930 http://localhost:4931 <server cwd>/.data/storybible.db
@@ -115,7 +115,7 @@ Three days later, on 15 March 2031, Mira woke in the med bay at 06:40.
 `
 
 // ---------- Recorded mode: no live call, no suggestion ----------
-if (health.model !== 'meta') {
+if (health.model !== 'live') {
   const p = await newProject('Recorded')
   await upload('launch.md', REAL)
   await sleep(1500)

@@ -541,6 +541,9 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   ['model_calls', 'detached_at', 'text'],
   // studios.stripe_customer_id: the studio's Stripe customer (server/utils/billing.ts); null until its owner first opens Checkout.
   ['studios', 'stripe_customer_id', 'text'],
+  // studios.guest_template: on a guest demo template's studio only, written once its build finished (server/utils/guest.ts,
+  // c196): JSON { key, content, built, projects }, so a restart reuses it instead of building another. Null everywhere else.
+  ['studios', 'guest_template', 'text'],
   // subscriptions.addon: a Team subscription's AI limit add-on item as Stripe holds it now (c166, server/utils/billing.ts
   // storeSubscription): 2 | 5, null = none; what renews next. What a period gets is never kept here: it comes from the paid
   // invoice lines in addon_lines (c167, wallet.ts addonMultiplier).
@@ -1041,7 +1044,7 @@ export interface DocumentRow {
 }
 export interface PassageRow { id: string, document_id: string, ordinal: number, start_line: number, end_line: number, text: string, start_ms?: number | null, end_ms?: number | null, speaker?: string | null }
 export interface EvidenceRow {
-  // document_filename: the file's own name; document_folder: the folder it is in now (null: the Library root). document_key: the
+  // document_filename: the file's own name; document_folder: the folder it is in now (null: Unfiled). document_key: the
   // document's identity (documents.filename), for matching only; never shown, since it can carry an older folder.
   id: string, passage_id: string | null, quote: string, verified: number, support: string, document_id: string, document_filename: string
   document_key: string, document_folder: string | null, document_title: string, document_kind: string, document_version: number, latest_version: number, start_line: number | null, end_line: number | null

@@ -1,7 +1,7 @@
 // Metering probe (server/utils/usage.ts): every model call writes a model_calls row with its studio, its person, what it used
 // and what it cost at the site settings' cost-basis prices.
 //   node scripts/meta-fake.mjs 4791
-//   HOST=localhost PORT=4790 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4790 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4791/v1 NUXT_SITE_ADMINS=<id> node .output/server/index.mjs
 //   node scripts/metering-probe.mjs http://localhost:4790 http://localhost:4791 <server cwd>/.data/storybible.db
 // The probe signs up (or logs in as) site-admin@metering-probe.test (another via SITE_ADMIN_EMAIL) to set prices; the server must
@@ -59,7 +59,7 @@ const drained = async (label, n) => {
 const fixture = name => JSON.parse(readFileSync(new URL(`../server/assets/meta-fixtures/${name}.json`, import.meta.url), 'utf8'))
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') throw new Error('Run the server in meta mode against scripts/meta-fake.mjs (see the header).')
+if (health.model !== 'live') throw new Error('Run the server in live mode against scripts/meta-fake.mjs (see the header).')
 await fetch(`${fake}/_requests`) // start clean
 const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 })
 // Rows of the probe studio's projects only: the server builds the guest demo template in the background meanwhile.

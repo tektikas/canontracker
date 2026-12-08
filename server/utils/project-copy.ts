@@ -4,13 +4,16 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 
 // Never copied: a project's API tokens and share links belong to the people who made them.
 export const COPY_NEVER = ['api_tokens', 'share_links']
+// A guest's copy also leaves out the template's model_calls (~260 replay traces a guest per copy, c196): only site admins read
+// traces (Agent activity, Metrics, "How was this made?"), replay costs 0 toward the guest cap and no copied row reads them.
+export const GUEST_COPY_NEVER = [...COPY_NEVER, 'model_calls']
 export type ProjectSnapshot = { table: string, cols: string[], rows: unknown[][] }[]
 
 const columnsOf = (db: DatabaseSync, table: string) => (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map(c => c.name)
-/** The projects row first, then every table with a project_id (timelines, documents, facts…), except COPY_NEVER. */
-export function copyTablesOf(db: DatabaseSync) {
+/** The projects row first, then every table with a project_id (timelines, documents, facts…), except `never`. */
+export function copyTablesOf(db: DatabaseSync, never = COPY_NEVER) {
   return ['projects', ...(db.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as { name: string }[])
-    .map(t => t.name).filter(t => !COPY_NEVER.includes(t) && columnsOf(db, t).includes('project_id'))]
+    .map(t => t.name).filter(t => !never.includes(t) && columnsOf(db, t).includes('project_id'))]
 }
 /** Every row of one project, per table in rowid order. */
 export function snapshotProject(db: DatabaseSync, projectId: string, tables = copyTablesOf(db)): ProjectSnapshot {

@@ -296,7 +296,7 @@ async function recordedPhase() {
   const written = await call('ct_document', { action: 'write', title: 'Probe written reference', content: 'Written notes about the harbour wall and its bell.' })
   check('ct_document write of a new document is Notes', [written.isError, written.data.type, written.data.role, written.data.extraction], [false, 'notes', 'reference', null])
 
-  // 5. Search, Add fact (Research's reference tool: meta mode).
+  // 5. Search, Add fact (Research's reference tool: live mode).
   const found = ok(await a('/api/search?q=tide bell'), 'search').documents
   check('the palette search marks a reference document', found.find(d => d.title === 'Tide notes')?.role, 'reference')
   const added = ok(await a('/api/facts', { method: 'POST', body: { document_id: n2.document_id, quote: 'The bell is bronze.', statement: 'The tide bell is bronze.', kind: 'claim', subject: 'tide bell', predicate: 'is_made_of', object: 'bronze', to: 'review' } }), 'add fact on reference')
@@ -463,7 +463,7 @@ async function metaPhase() {
   await fetch(`${fake}/_queue`, { method: 'DELETE' })
 }
 
-// Restart, part A (meta mode): three blockers fill the extraction slots (their replies held two minutes), then the target is
+// Restart, part A (live mode): three blockers fill the extraction slots (their replies held two minutes), then the target is
 // switched back to a canon source: its job is queued and never starts. The runner then restarts the server (c168r round 2).
 async function restartA() {
   const queue = entries => fetch(`${fake}/_queue`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fixtures: entries }) }).then(r => r.json())

@@ -2,7 +2,7 @@
 // 2026-11-02 against api.meta.ai with ids, encrypted reasoning and signed URLs redacted). Nothing here is invented: each
 // answer is the status and body Meta actually returned for the request stored next to it in the fixture.
 //   node scripts/meta-fake.mjs 4281
-//   NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
+//   NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 // The test decides what comes next: POST /_queue {"fixtures":["chat-json-schema", …]} appends to a queue, and each API
 // request takes the next one. The fixture must be for the same endpoint (POST /chat/completions, GET /responses/{id}, …) or
 // the fake answers 500, so a probe can't pass on the wrong code path. An empty queue is a 500 too. A queue entry may be
@@ -19,6 +19,10 @@
 // like the others (scripts/research-search-probe.mjs). DELETE /_queue empties the queue (a probe starting after another left replies).
 // A queue entry may also set "model": "<id>" to exercise a gateway reporting its answering model (metadata only;
 // never a claim about which model produced the recorded content). Omit it to preserve the recorded envelope, or strip model.
+// Pages (research's open_page and source check, c177d): the app's test seam CANONTRACKER_PROBE_PAGES=<fake>/_pages sends a fetch of
+// https://<host><path> to GET /_pages/<host><path>. A probe puts the page it wants there first: POST /_pages {"url","body","type"?,
+// "status"?} (the probe's own page, never a claim about the real site); an unknown page is a 404. GET /_pages says how often each
+// address was fetched; DELETE /_pages forgets pages and counts. Page fetches are not in /_requests.
 // GET /_requests returns
 // (and clears) what the app sent: method, path, whether it sent a Bearer key (never the key) and the JSON body.
 // GET /models (the model list, server/utils/model-catalog.ts) is answered outside the queue and is not in /_requests: the app
@@ -39,6 +43,8 @@ const queue = []
 let received = []
 let models = { fixture: 'models-list', status: null, without: [], strip_pricing: {} }
 let modelsServed = 0
+let pages = new Map() // url → { body, type, status }
+let pageHits = {}
 
 // "/v1/responses/resp_x/cancel" and "/responses/resp_y/cancel" are the same endpoint.
 const endpoint = (method, path) => `${method} ${path.replace(/^\/v1/, '').replace(/\/(resp_|file-)[^/]+/, '/{id}')}`
@@ -74,6 +80,25 @@ createServer(async (req, res) => {
     const out = received
     received = []
     return send(res, 200, { requests: out, queued: queue.map(e => e.fixture) })
+  }
+  if (path === '/_pages' && req.method === 'POST') {
+    if (typeof body?.url !== 'string' || !body.url.startsWith('https://') || typeof body.body !== 'string') return fail(res, 'a page needs an https url and a string body')
+    pages.set(body.url, { body: body.body, type: typeof body.type === 'string' ? body.type : 'text/html; charset=utf-8', status: Number.isInteger(body.status) ? body.status : 200 })
+    return send(res, 200, { pages: pages.size })
+  }
+  if (path === '/_pages' && req.method === 'DELETE') {
+    pages = new Map()
+    pageHits = {}
+    return send(res, 200, { pages: 0 })
+  }
+  if (path === '/_pages') return send(res, 200, { hits: pageHits })
+  if (path.startsWith('/_pages/')) {
+    const url = `https://${req.url.slice('/_pages/'.length)}`
+    pageHits[url] = (pageHits[url] ?? 0) + 1
+    const page = pages.get(url)
+    if (!page) return send(res, 404, { error: 'meta-fake: no page put at this address' })
+    res.writeHead(page.status, { 'content-type': page.type })
+    return res.end(page.body)
   }
   if (path === '/_fixtures') return send(res, 200, Object.keys(fixtures))
   if (path === '/_models' && req.method === 'POST') {

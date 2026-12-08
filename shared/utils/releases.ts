@@ -25,6 +25,14 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.1',
+    date: '2026-12-08',
+    items: [
+      { title: 'Library by type', text: 'The Library’s side panel is now Works, World, Research and Notes, with your folders inside each and Works split by state.' },
+      { title: 'Research quotes the page', text: 'Research opens the pages its search finds, so an answer can quote a source and be checked against it.' },
+    ],
+  },
+  {
     version: '1.1.0',
     date: '2026-12-07',
     items: [

@@ -5,12 +5,12 @@
 // site admin so the runner can raise the Free plan's seat limit (the Team page then shows the invite form), runs scripts/shots/run.mjs
 // against it, then stops the server and deletes the temp directory. Real data is never touched; the runner itself refuses any host but localhost.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { prepareAdmin } from './states.mjs'
+import { killOnExit, tempDir } from '../lib/temp-dir.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const entry = join(ROOT, '.output/server/index.mjs')
@@ -21,13 +21,13 @@ const port = await new Promise((ok, fail) => {
   const s = createServer().once('error', fail).listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => ok(p)) })
 })
 const base = `http://localhost:${port}`
-const data = mkdtempSync(join(tmpdir(), 'canontracker-shots-data-'))
+const data = tempDir('canontracker-shots-data-')
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NUXT_|STRIPE_|NITRO_)/.test(k)))
 const password = randomBytes(24).toString('hex')
 
 let server = null
 const start = async (extra = {}) => {
-  server = spawn(process.execPath, [entry], { cwd: data, env: { ...env, HOST: 'localhost', PORT: String(port), NUXT_SESSION_PASSWORD: password, NUXT_MODEL_MODE: 'mock', ...extra }, stdio: 'ignore' })
+  server = killOnExit(spawn(process.execPath, [entry], { cwd: data, env: { ...env, HOST: 'localhost', PORT: String(port), NUXT_SESSION_PASSWORD: password, NUXT_MODEL_MODE: 'mock', ...extra }, stdio: 'ignore' }))
   for (let i = 0; i < 300; i++) {
     if (server.exitCode !== null) throw new Error(`the server exited early (code ${server.exitCode})`)
     try { if ((await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) return } catch {}
@@ -49,13 +49,12 @@ try {
   await start({ NUXT_SITE_ADMINS: admin })
   console.log(`local server ${base} (empty data in ${data}), shots admin ${admin}`)
   status = await new Promise((done) => {
-    const run = spawn(process.execPath, [join(ROOT, 'scripts/shots/run.mjs'), base, ...process.argv.slice(2)], { stdio: 'inherit', env: process.env })
+    const run = killOnExit(spawn(process.execPath, [join(ROOT, 'scripts/shots/run.mjs'), base, ...process.argv.slice(2)], { stdio: 'inherit', env: process.env }), 'SIGTERM') // run.mjs removes its own temp folder
     run.on('exit', code => done(code ?? 1))
   })
 }
 catch (e) { console.error(e.message) }
 finally {
   await stop()
-  rmSync(data, { recursive: true, force: true })
 }
 process.exit(status)

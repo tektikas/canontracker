@@ -10,10 +10,10 @@
 // person (dictation, recordings) and per project. Needs ffmpeg on the probe's machine too (to make the compressed files).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { tempDir } from './lib/temp-dir.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -92,14 +92,13 @@ function wavOf(data) {
   return Buffer.concat([h, data])
 }
 // 31 minutes of silence, compressed (ffmpeg): a FLAC that states its length, and a live WebM that states none.
-const tmp = mkdtempSync(join(tmpdir(), 'voice-probe-'))
+const tmp = tempDir('voice-probe-')
 const silence = (name, args) => {
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '1860', ...args, join(tmp, name)])
   return readFileSync(join(tmp, name))
 }
 const LONG_FLAC = silence('long.flac', ['-c:a', 'flac'])
 const LONG_WEBM = silence('long.webm', ['-c:a', 'libopus', '-live', '1', '-f', 'webm'])
-rmSync(tmp, { recursive: true, force: true })
 
 const a = await account('Ada', true)
 const studio = (await a('/api/studios', { method: 'POST', body: { name: 'Voice Studio' } })).data

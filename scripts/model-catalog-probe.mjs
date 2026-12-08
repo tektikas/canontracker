@@ -2,7 +2,7 @@
 // AI connection's GET /models, a site admin's price.<id> is only an override, so a newly allowed model or a /models outage never
 // pauses AI. Two phases on one database, with a restart between them while the fake's /models is down:
 //   node scripts/meta-fake.mjs 4821
-//   HOST=localhost PORT=4820 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4820 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4821/v1 NUXT_SITE_ADMINS=<id> node .output/server/index.mjs
 //   node scripts/model-catalog-probe.mjs http://localhost:4820 http://localhost:4821 <server cwd>/.data/storybible.db
 //   (stop the server, start it again the same way, same directory)
@@ -70,7 +70,7 @@ const listed = id => proxyBody.data.find(m => m.id === id)
 const perM = s => Math.round(Number(s) * 1e6 * 1e6) / 1e6
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') throw new Error('Run the server in meta mode against scripts/meta-fake.mjs (see the header).')
+if (health.model !== 'live') throw new Error('Run the server in live mode against scripts/meta-fake.mjs (see the header).')
 await fetch(`${fake}/_queue`, { method: 'DELETE' })
 await requests()
 const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 })

@@ -1,10 +1,10 @@
 // AI wallet probe (server/utils/wallet.ts): node scripts/wallet-probe.mjs <url> <fake url> <db>
 //   node scripts/meta-fake.mjs 4811
-//   HOST=localhost PORT=4810 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4810 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4811/v1 NUXT_SITE_ADMINS=<id> NUXT_STRIPE_SECRET_KEY=sk_test_unused \
 //     NUXT_STRIPE_WEBHOOK_SECRET=<secret> NUXT_STRIPE_NAMESPACE=wallet_probe node .output/server/index.mjs
 //   STRIPE_WEBHOOK_SECRET=<same secret> node scripts/wallet-probe.mjs http://localhost:4810 http://localhost:4811 <server cwd>/.data/storybible.db
-// The server runs in meta mode against scripts/meta-fake.mjs (live calls that cost something; usage set per reply), in mail log
+// The server runs in live mode against scripts/meta-fake.mjs (live calls that cost something; usage set per reply), in mail log
 // mode (the confirmation link is read from <server cwd>/.data/mail), with a webhook secret the probe also has, so it signs
 // top-up events exactly as Stripe does. No Stripe API call is made: Checkout itself isn't opened (no keys here); a top-up is
 // proven with its signed checkout.session.completed event. Its site admin (SITE_ADMIN_EMAIL, default
@@ -89,7 +89,7 @@ const costOf = (i, o) => (i * IN + o * OUT) / 1e6
 const credits = c => c * (1 + MARGIN / 100)
 
 const health = await (await fetch(`${base}/api/health`)).json()
-if (health.model !== 'meta') throw new Error('Run the server in meta mode against scripts/meta-fake.mjs (see the header).')
+if (health.model !== 'live') throw new Error('Run the server in live mode against scripts/meta-fake.mjs (see the header).')
 await fetch(`${fake}/_queue`, { method: 'DELETE' }) // replies another run left behind would be spent here
 await requests()
 const db = new DatabaseSync(dbPath, { timeout: 5000 })

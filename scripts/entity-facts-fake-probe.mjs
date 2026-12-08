@@ -7,13 +7,13 @@
 //   node scripts/entity-facts-fake-probe.mjs http://localhost:4281
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const fake = process.argv[2] ?? 'http://localhost:4281'
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label}`) }
-const dir = mkdtempSync(join(tmpdir(), 'entity-facts-fake-'))
+const dir = tempDir('entity-facts-fake-')
 try {
   const doc = join(dir, 'ines.md')
   writeFileSync(doc, 'Ines Calder is the master glassblower of Lantern Row.\n\nIn the spring Ines married Tobin at the Bell Tower.\n\nInes turned 41 on Day 3.\n')
@@ -51,6 +51,6 @@ try {
   check('refused, counted: "900 years old" (as attribute, sentence and claim) and "taught Mara" on quotes that do not state them', [result.summary.dropped.unsupported, result.summary.dropped_note], [4, '4 whose quote does not state it'])
   check('no 900 anywhere in what is kept', result.facts.some(f => /900/.test(JSON.stringify(f))), false)
 } finally {
-  rmSync(dir, { recursive: true, force: true })
+  removeTempDir(dir)
 }
 console.log('entity-facts-fake-probe: ok')

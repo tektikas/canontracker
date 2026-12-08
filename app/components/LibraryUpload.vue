@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Drop files anywhere on the page (or pick them) to add them to the Library. One request per file, in order, so each row
 // shows its own progress and result; one bad file never stops the others. Editors only: the parent leaves it out for viewers.
-// `folder`: where the files land (null: the Library root). A file is a new version of the document with its exact name in that
+// `folder`: where the files land (null: Unfiled). A file is a new version of the document with its exact name in that
 // folder, and only there: a file with the same name elsewhere stays a separate document.
 // Each request asks for background extraction: the file is stored and answered at once, and the row then follows the AI
 // reading it (ExtractionStatus, polled while it runs), so a long chapter never holds a request open.
@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('drop', onDrop)
 })
 
-const place = (folder?: string | null) => (folder ? `“${folder}”` : 'the Library root')
+const place = (folder?: string | null) => (folder ? `“${folder}”` : 'Unfiled')
 const kb = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 const done = computed(() => items.value.filter(i => i.state === 'done' || i.state === 'error').length)
 const summary = computed(() => {
@@ -185,7 +185,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
       <div class="drop-card">
         <UiIcon name="upload" :size="28" />
         <b>Drop to add {{ folder ? `to ${folder.label}` : 'to the Library' }}</b>
-        <span>Markdown, plain text, Fountain, Yarn, ink, CSV, TSV, JSON or Word (.docx) up to 4 MB, or audio up to 30 minutes (transcribed into a read-only transcript). A file with the same name as one {{ folder ? `in ${folder.label}` : 'in the Library root' }} becomes its next version.</span>
+        <span>Markdown, plain text, Fountain, Yarn, ink, CSV, TSV, JSON or Word (.docx) up to 4 MB, or audio up to 30 minutes (transcribed into a read-only transcript). A file with the same name as one {{ folder ? `in ${folder.label}` : 'in Unfiled' }} becomes its next version.</span>
       </div>
     </div>
   </Teleport>
@@ -241,7 +241,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
             </template>
             <template v-else-if="i.result">
               <b>{{ i.result.version === 1 ? `Added to ${place(i.result.folder)}` : `New version v${i.result.version} of ${i.name} in ${place(i.result.folder)}` }}</b>
-              <template v-if="i.result.same_name_in"> · a separate document: the {{ i.name }} {{ i.result.same_name_in.folder ? `in ${i.result.same_name_in.folder}` : 'in the Library root' }} is unchanged</template>
+              <template v-if="i.result.same_name_in"> · a separate document: the {{ i.name }} {{ i.result.same_name_in.folder ? `in ${i.result.same_name_in.folder}` : 'in Unfiled' }} is unchanged</template>
               <template v-if="i.result.duration_ms != null"> · {{ clockMs(i.result.duration_ms) }} transcribed</template>
               · {{ counted(i.result.passages ?? 0, i.result.duration_ms != null ? 'timed passage' : 'passage') }}
               <template v-if="i.result.type">· filed as {{ documentTypeText(i.result.type, i.result.work_state) }}</template>

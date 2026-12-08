@@ -25,7 +25,7 @@ const fold = n => n.trim().toLowerCase()
 const names = [...pages].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())).map(e => [...new Map([e.name, ...e.aliases ?? [], e.analysis_name ?? e.name].map(n => [fold(n), n])).values()].join(' = '))
 const calls = []
 Object.assign(globalThis, storyTime, {
-  useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId, metaApiKey: key, modelMode: 'meta', extractReasoningEffort: process.env.SB_EFFORT ?? '' }),
+  useRuntimeConfig: () => ({ metaBaseUrl: baseUrl, modelId, metaApiKey: key, modelMode: 'live', extractReasoningEffort: process.env.SB_EFFORT ?? '' }),
   useDb: () => ({ prepare: () => ({ all: () => [], get: () => undefined, run: (...a) => calls.push({ target: a[5], status: a[8], ms: a[9], summary: a[10], error: a[11] }) }) }),
   pid: () => 'record', newId: p => `${p}_${calls.length}`, now: () => new Date().toISOString(), projectCalendar: () => ({ kind: 'days' }), // samples stay on story days
   createError: o => Object.assign(new Error(o.message), o),

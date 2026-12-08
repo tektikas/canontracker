@@ -1,5 +1,5 @@
 // Review re-run crash-window probe (c139): node scripts/rerun-review-crash-probe.mjs <port> <fake url>
-// Needs `pnpm build` and scripts/meta-fake.mjs running at <fake url>. Starts its own server (meta mode against the fake, a throwaway
+// Needs `pnpm build` and scripts/meta-fake.mjs running at <fake url>. Starts its own server (live mode against the fake, a throwaway
 // cwd and session secret) on <port>, so it can kill it. A re-run stores a document's candidates in one transaction and then waits
 // for the AI critic; the server is killed exactly there (the critic's reply is held by the fake's delay_ms), restarted on the same
 // database, and the run resumed. The document's counts were written with its candidates (review_rerun_docs, extractInto onStored),
@@ -10,28 +10,27 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const [portArg, fake] = process.argv.slice(2)
 const port = Number(portArg)
 if (!port || !fake) throw new Error('usage: node scripts/rerun-review-crash-probe.mjs <port> <fake url>')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const base = `http://localhost:${port}`
-const dir = mkdtempSync(join(tmpdir(), 'sb-rerun-crash-'))
+const dir = tempDir('sb-rerun-crash-')
 const secret = randomBytes(24).toString('hex')
 const check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); console.log(`ok  ${label} (${JSON.stringify(actual).slice(0, 120)})`) }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 let server = null
 async function start() {
-  server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore', env: {
-    ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: secret, NUXT_MODEL_MODE: 'meta', NUXT_META_API_KEY: 'fixture',
+  server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore', env: {
+    ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: secret, NUXT_MODEL_MODE: 'live', NUXT_META_API_KEY: 'fixture',
     NUXT_META_BASE_URL: `${fake}/v1`, NUXT_CRITIC_EFFORT: 'low', NUXT_SIGNUP_OPEN: 'true',
-  } })
+  } }))
   for (let i = 0; ; i++) {
     try { if ((await fetch(`${base}/api/health`)).ok) return } catch {}
     if (i > 300) throw new Error('server did not start')
@@ -137,5 +136,4 @@ try {
   console.log('\nrerun-review-crash-probe: all checks passed')
 } finally {
   if (server) await kill().catch(() => {})
-  rmSync(dir, { recursive: true, force: true })
 }

@@ -19,14 +19,14 @@
 //    runs at open) links every fact again to the same identities; a second run does nothing. Then only the object links removed
 //    (what the first attempt's order-dependent linking could leave): the backfill finds them missing and puts them back.
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { backfillFactLinks, missingLinks, unlinkedFacts } from '../server/utils/fact-links-core.ts'
 import { normName } from '../shared/utils/entities.ts'
+import { tempDir } from './lib/temp-dir.mjs'
 
 const base = process.argv[2]
 const dbPath = process.argv[3]
@@ -221,7 +221,7 @@ check('the rejected candidate is linked again (to a new stub)', [after.length, a
 check('Broken Tide after every path: no expected link missing, zero unlinked', (({ unlinked, missing, wrong_subject }) => ({ unlinked, missing, wrong_subject }))(linkState(bt)), { unlinked: 0, missing: 0, wrong_subject: 0 })
 
 // 4. The database-open backfill, on a copy of these real rows.
-const copyPath = join(tmpdir(), `fact-links-probe-${run}.db`)
+const copyPath = join(tempDir('fact-links-probe-'), 'copy.db')
 db.exec(`vacuum into '${copyPath.replaceAll("'", "''")}'`)
 const copy = new DatabaseSync(copyPath)
 try {
@@ -249,7 +249,6 @@ try {
   check('backfill puts every object link back, filing no stub', [third.links, third.stubs, missingLinks(copy).length, [...before].filter(k => !identity().has(k)).length], [objects, 0, 0, 0])
 } finally {
   copy.close()
-  rmSync(copyPath, { force: true })
 }
 db.close()
 console.log('fact-links-probe: all checks passed')

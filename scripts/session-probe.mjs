@@ -15,13 +15,13 @@
 // 4. Log-out clears the cookie.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const port = Number(process.argv[2])
 if (!port) { console.error('usage: node scripts/session-probe.mjs <port>'); process.exit(2) }
@@ -36,12 +36,12 @@ const authUtils = realpathSync(join(root, 'node_modules/nuxt-auth-utils'))
 const h3Dir = realpathSync(join(authUtils, '..', 'h3'))
 const iron = await import(pathToFileURL(createRequire(join(h3Dir, 'dist/index.mjs')).resolve('iron-webcrypto')).href)
 
-const cwd = mkdtempSync(join(tmpdir(), 'session-probe-'))
+const cwd = tempDir('session-probe-')
 const P1 = randomBytes(24).toString('hex')
 let server
 async function start(password) {
-  server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd, stdio: ['ignore', 'ignore', 'inherit'],
-    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('NUXT_'))), PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: password, NUXT_MODEL_MODE: 'mock' } })
+  server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('NUXT_'))), PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: password, NUXT_MODEL_MODE: 'mock' } }))
   for (let i = 0; i < 300; i++) {
     try { if ((await fetch(`${base}/api/health`)).ok) return } catch {}
     await delay(100)
@@ -178,5 +178,4 @@ try {
   ok('log-out clears the session')
 } finally {
   await stop()
-  rmSync(cwd, { recursive: true, force: true })
 }

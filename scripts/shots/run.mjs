@@ -11,10 +11,10 @@
 // `playwright-cli`; session `PLAYWRIGHT_SESSION`, default `shots`) and writes WebP with ffmpeg. `--out` writes the same tree under a scratch
 // directory instead of public/ (mobile or experimental runs); `--viewport` / `--theme` narrow the manifest's lists.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { assertLocalBase, createWorld, openFreeSeats, prepareAdmin } from './states.mjs'
+import { tempDir } from '../lib/temp-dir.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'))
@@ -168,7 +168,7 @@ const step = (s) => {
 }
 
 const world = createWorld(base)
-const tmp = mkdtempSync(join(tmpdir(), 'canontracker-shots-'))
+const tmp = tempDir('canontracker-shots-')
 const outputPath = rel => outDir ? join(outDir, rel) : join(ROOT, rel)
 
 /** PNG → WebP with ffmpeg (no ImageMagick needed), scaled to `width` unless native. */
@@ -275,7 +275,6 @@ catch (e) {
 finally {
   if (world.cookie && world.projects.ashbell) await world.switchTo('ashbell').catch(() => {})
   try { browser('close') } catch {}
-  rmSync(tmp, { recursive: true, force: true })
 }
 
 console.log(`\n${written.length} files written${outDir ? ` under ${outDir}` : ''}, ${failures.length} failure(s)`)

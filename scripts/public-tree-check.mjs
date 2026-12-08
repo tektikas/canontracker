@@ -2,16 +2,16 @@
 // existing public history, tags it, is repeatable, and never moves a tag. Publishes to a throwaway local bare repository.
 // Needs the private redaction list (scripts/public-redactions.txt); the public copy of the repo doesn't have it, so it skips there.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildPublicTree, parseRules } from './public-tree.mjs'
+import { removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 if (!existsSync('scripts/public-redactions.txt')) { console.log('public-tree-check: no redaction list in this checkout, skipped'); process.exit(0) }
 
 const fail = (m) => { console.error(`public-tree-check: ${m}`); process.exit(1) }
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-const work = mkdtempSync(join(tmpdir(), 'public-tree-check-'))
+const work = tempDir('public-tree-check-')
 try {
   // 1. the tree: nothing from the list, nothing internal
   const out = join(work, 'tree')
@@ -62,5 +62,5 @@ try {
   if (!refused || git(remote, 'rev-parse', 'v9.0.2') !== before) fail('an existing tag at another commit was not refused')
   console.log('public-tree-check: ok')
 } finally {
-  rmSync(work, { recursive: true, force: true })
+  removeTempDir(work)
 }

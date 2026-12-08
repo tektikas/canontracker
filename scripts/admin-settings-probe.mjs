@@ -12,7 +12,7 @@
 // 3. Invalid values (empty or spaced model id, negative price, margin over 500, fractional seats, empty prompt, unrecognised setting key,
 //    a non-boolean) are 400 BAD_SETTING and change nothing, log included.
 // 4. Model calls: on a mock server (no fake url) an Ask after a prompt override still records the plain prompt version
-//    (recorded output never used the override). With <fake url> (the server in meta mode against scripts/meta-fake.mjs), the
+//    (recorded output never used the override). With <fake url> (the server in live mode against scripts/meta-fake.mjs), the
 //    live call sends the saved model and the override as its system prompt and records prompt_version "answer-v5+o<hash8>";
 //    after a reset it sends the code's prompt and records "answer-v5" again.
 // Everything the probe changed is reset at the end, so the server is left at its defaults.
@@ -42,8 +42,8 @@ function client() {
 const ok = (r, label) => { assert.ok(r.status >= 200 && r.status < 300, `${label}: ${r.status} ${JSON.stringify(r.data).slice(0, 300)}`); return r.data }
 
 const health = await (await fetch(`${base}/api/health`)).json()
-const live = health.model === 'meta'
-if (live && !fake) throw new Error('The server runs in meta mode: pass the meta-fake url as the second argument.')
+const live = health.model === 'live'
+if (live && !fake) throw new Error('The server runs in live mode: pass the meta-fake url as the second argument.')
 
 // ---------- 1. Not an admin: 404 everywhere ----------
 const ROUTES = [

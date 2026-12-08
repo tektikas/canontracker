@@ -91,7 +91,7 @@ Alternatif Thomas never visits.
 `
 
 // ---------- Recorded mode: refused, nothing stored ----------
-if (health.model !== 'meta') {
+if (health.model !== 'live') {
   const p = await newProject(owner, studio.id, 'Recorded')
   const doc = await upload(owner, 'lore.md', LORE)
   const r = await owner(`/api/documents/${doc.document_id}/entities`, { method: 'POST', body: {} })

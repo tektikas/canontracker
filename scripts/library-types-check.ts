@@ -6,12 +6,12 @@
 // counts); a second open changes nothing and writes no second event; stray untyped rows added later are mapped without one.
 // Run: node scripts/library-types-check.ts
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { comparePrecedence, precedenceRank, prevailing } from '../shared/utils/precedence.ts'
 import { defaultDocumentType, documentTypeText, roleOfType, workStateFor } from '../shared/utils/document-type.ts'
+import { tempDir } from './lib/temp-dir.mjs'
 
 // 1. Precedence: published > finished > draft Works > World > Notes; Research has no rank and is never a conflict.
 const pub = { type: 'works', work_state: 'published' } as const
@@ -62,7 +62,7 @@ assert.deepEqual([documentTypeText('works', 'finished'), documentTypeText('world
 console.log('ok  default type: reference = notes, scene / recording / chapter = works, anything else world; roles and states follow')
 
 // 3. The existing-data mapping, on a database file from before documents.type (useDb opens ./.data/storybible.db).
-const dir = mkdtempSync(join(tmpdir(), 'library-types-check-'))
+const dir = tempDir('library-types-check-')
 mkdirSync(join(dir, '.data'))
 process.chdir(dir)
 Object.assign(globalThis, { INTERRUPTED: 'Interrupted by a restart' }) // a Nitro auto-import db.ts reads

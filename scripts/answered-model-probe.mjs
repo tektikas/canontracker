@@ -43,7 +43,7 @@ const sent = async (path, models) => {
     assert.match(requests[0].body, /name="audio"/)
   }
 }
-assert.equal((await api('/api/health')).model, 'meta')
+assert.equal((await api('/api/health')).model, 'live')
 await api('/api/auth/login', { method: 'POST', body: { email: EMAIL, password: PASSWORD } })
 assert.equal((await api('/api/me')).user.site_admin, true)
 const before = await api('/api/admin/settings')

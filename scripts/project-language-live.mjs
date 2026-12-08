@@ -1,5 +1,5 @@
 // LIVE check of the project language (c138), manual, not part of `pnpm check`: it calls the real model through the server and
-// costs a few cents. Run it against staging (or a local server in meta mode with a real key), never production data:
+// costs a few cents. Run it against staging (or a local server in live mode with a real key), never production data:
 //   node scripts/project-language-live.mjs https://canontracker.trythis.work
 //   LIVE_EMAIL=… LIVE_PASSWORD=… [LIVE_STUDIO=<studio id>] node scripts/project-language-live.mjs <url>   (an existing account,
 //   e.g. one whose e-mail is confirmed when the wallet is on; a new studio unless LIVE_STUDIO names one)
@@ -48,7 +48,7 @@ Production note: on day 4 at dusk the alignment ends and the gate closes until t
 
 const started = new Date().toISOString()
 const health = await api('/api/health')
-if (health.model !== 'meta') throw new Error(`${base} runs recorded output (model: ${health.model}); this check needs the live model.`)
+if (health.model !== 'live') throw new Error(`${base} runs recorded output (model: ${health.model}); this check needs the live model.`)
 if (process.env.LIVE_EMAIL) await api('/api/auth/login', { method: 'POST', body: { email: process.env.LIVE_EMAIL, password: process.env.LIVE_PASSWORD } })
 else await api('/api/auth/signup', { method: 'POST', body: { name: 'Language Live', email: `lang-live-${Date.now().toString(36)}@project-language-live.test`, password: 'correct horse battery staple' } })
 const studioId = process.env.LIVE_STUDIO || (await api('/api/studios', { method: 'POST', body: { name: 'Language live check' } })).id

@@ -4,7 +4,7 @@
 // tool call, so the answer waited on the model. Now the version is stored, the call answers, and extraction runs in the
 // background; ct_document status reports it.
 //   node scripts/meta-fake.mjs 4281
-//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=meta NUXT_META_API_KEY=fixture \
+//   HOST=localhost PORT=4280 NUXT_SESSION_PASSWORD=<32+ chars> NUXT_MODEL_MODE=live NUXT_META_API_KEY=fixture \
 //     NUXT_META_BASE_URL=http://localhost:4281/v1 node .output/server/index.mjs
 //   node scripts/mcp-write-latency-probe.mjs http://localhost:4280 http://localhost:4281
 // The fake answers every model call 31 s late (just past the agent client's 30 s limit). Each write must answer in < 2 s,

@@ -3,5 +3,5 @@
 export default defineEventHandler(async (event) => {
   await requireSiteAdmin(event)
   await refreshCatalogs({ timeoutMs: 15_000 })
-  return { catalogs: catalogViews(), live: useRuntimeConfig().modelMode === 'meta' }
+  return { catalogs: catalogViews(), live: isLiveMode() }
 })

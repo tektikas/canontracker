@@ -133,10 +133,10 @@ export default [
     title: 'Library',
     summary: 'Every source document at its latest version: upload, organise into folders and tags, choose which documents AI review reads, and see which canon cites each one.',
     where: 'Sidebar → **Library**',
-    shot: { name: 'library', alt: 'The Library in The Ashbell Pass sample: folders and tags on the left, the document table with folder, last change, citations and re-check counts on the right.' },
+    shot: { name: 'library', alt: 'The Library in The Ashbell Pass sample: the document table with folder, last change, citations and re-check counts, and the sidebar grouped by Works, World, Research and Notes with the folders inside each type.' },
     see: [
       { label: 'Header', text: 'Document and version counts, a link to canon with outdated evidence when there is any, and **Write a document** and **Upload files** for editors.' },
-      { label: 'Folders', text: '**All documents**, **Library root** and your folders, two levels deep, each with its count.' },
+      { label: 'Types and folders', text: '**All documents**, then the four types in this order, each with its count: **Works** (with **Draft**, **Finished** and **Published**), **World**, **Research** and **Notes**. An empty type stays in the list with one line on what goes there. Inside each type are your folders, two levels deep, counted for that type, and **Unfiled** for its documents outside any folder. Folders have no type: a folder holding Works and Notes shows under both, each time with that type’s count. A folder with no documents shows once, under **Empty folders**. Click a type, a state or a folder under a type to list exactly those documents; the address keeps the choice. On a narrow screen this list sits below the documents, and **Filter** offers the same choices in one list.' },
       { label: 'Tags', text: 'Coloured labels that cut across folders. Click one to show only its documents.' },
       { label: 'Toolbar', text: 'Search titles and file names; on a phone the other filters sit behind one **Filter** button (it shows how many are on), so the documents come first. Filter by kind (**All kinds**) and by type (**All types**, or one of **Works**, **World**, **Research**, **Notes**, or Works in one state), **To re-check only**, and **Archived** once a document is archived. In a project with branches, **All timelines** shows the documents on one timeline.' },
       { label: 'Table', text: '**Title** with the kind icon, file name, its type (**Works · draft**, **World**, **Research**, **Notes**; click it to open **Change type**), a **Create entity** button (on a phone too) and tags; **Folder**; **Last change** (version, date and who); **Cited** (canon facts citing it); **Re-check** (canon citing an older version). Click a column to sort; titles sort with their numbers in order (Episode 2 before Episode 10).' },
@@ -158,9 +158,9 @@ export default [
       {
         title: 'Organise with folders and tags',
         steps: [
-          'Press **New folder** (the plus next to **Folders**) and type a name; use a folder’s menu for **New subfolder**, **Rename** or **Delete folder**.',
+          'Press **New folder** (the plus next to **Types and folders**) and type a name: it shows under **Empty folders** until a document is in it. Use a folder’s menu for **New subfolder**, **Rename** or **Delete folder**; a folder that shows under two types is the same folder in both.',
           'Press **New tag** (the plus next to **Tags**), name it, pick a colour and press **Add tag**.',
-          'Tick documents in the table, then use **Move to**, **Tag** or **Kind** in the bar that appears.',
+          'Tick documents in the table, then use **Move to**, **Tag** or **Kind** in the bar that appears. **Move to** › **Unfiled** takes them out of every folder; deleting a folder moves its documents to the folder above it, or to **Unfiled**.',
           'Use a row’s menu to **Create entity from this document** (see [Reader](/help/reader)), **Open** it, see its **History**, **Edit text** or **Rename** it. The row also has a visible **Create entity** button, on a phone too.',
           'In a project with branches, use **Put on timeline** in the bar (or a row’s **Timeline** menu) to move documents to a timeline. See [Timelines](/help/timelines).',
         ],
@@ -170,11 +170,11 @@ export default [
         steps: [
           'Every document has one type, set by a person: **Works** (the story’s own text, in one state: Draft, Finished or Published), **World** (the world’s rules and history), **Research** (real-world knowledge) or **Notes** (information, not facts). Nothing else changes a type: not the AI, not an agent, not a new version, a folder or a rename.',
           'Works and World are read by the AI, which proposes candidates for Review. Research and Notes are searchable and nothing from them is sent to Review; only Notes are also read when you use Research in Ask, and Research documents are not. Neither is ever treated as canon.',
-          'Click the type badge on a row (for example **Works · draft**), or open its menu and choose **Change type…**, or tick documents and use **Type** in the bar that appears. On a document’s page, click the type badge or **Change type** next to it. Pick the type (and the state for Works): the dialog says what will happen before anything changes, and the confirm button names the new type. The row stays in the list afterwards: if a type filter would have hidden it, the filter is cleared and the status line says so.',
+          'Click the type badge on a row (for example **Works · draft**), or open its menu and choose **Change type…**, or tick documents and use **Type** in the bar that appears. On a document’s page, click the type badge or **Change type** next to it. Pick the type (and the state for Works): the dialog says what will happen before anything changes, and the confirm button names the new type. The document moves to its new type under **Types and folders** and the counts follow. The row stays in the list afterwards: if a type filter would have hidden it, the filter is cleared and the status line says so.',
           'Works ↔ World, or a new state: the AI’s reading doesn’t change. Waiting candidates stay in Review and canon doesn’t change.',
           'To **Research** or **Notes**: the AI stops reading them, and candidates from those documents still waiting in Review are closed, with a reason that names you and the date. They stay in history, and **Reopen** in [Review](/help/review) brings one back. A candidate another source also backs stays, and canon citing the document stays canon.',
           'Back to **Works** or **World**: the AI reads the latest version again in the background, as a re-extract does, and its row shows the progress. This uses AI on your plan. Candidates the change closed come back; facts already in canon and candidates someone rejected are not proposed again.',
-          'To list one type, or only the Works in one state, use **All types** in the toolbar. On a phone, press **Filter** first: the search stays on top, and the other filters open under it.',
+          'To list one type, or only the Works in one state, click it under **Types and folders**, or use **All types** in the toolbar. On a phone, press **Filter** first: the search stays on top, and the other filters open under it.',
           'You can still add a fact from words you select in a Research or Notes document. Only the AI’s automatic review skips it.',
         ],
       },

@@ -5,19 +5,19 @@
 // One optional public smoke test runs at the end and is skipped when offline.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { connect as netConnect } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const require = createRequire(import.meta.url)
 const child = process.argv[2] === 'proxy-child'
 
 // --- fixture: self-signed cert for the fake names, TLS server on loopback -----------------------------------------
-const dir = child ? process.env.PROBE_DIR : mkdtempSync(join(tmpdir(), 'c15-probe-'))
+const dir = child ? process.env.PROBE_DIR : tempDir('c15-probe-')
 if (!child) {
   try { execFileSync('openssl', ['version'], { stdio: 'ignore' }) } catch { console.error('image-fetch-probe needs the `openssl` command (it makes the throwaway TLS certificate). Install it and run again.'); process.exit(1) }
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=img.test',
@@ -175,15 +175,14 @@ const proxy = createHttpServer().on('connect', (req, sock) => {
 await new Promise(r => proxy.once('listening', r))
 const proxyUrl = `http://127.0.0.1:${proxy.address().port}`
 const code = await new Promise((resolve) => {
-  spawn(process.execPath, [process.argv[1], 'proxy-child'], {
+  killOnExit(spawn(process.execPath, [process.argv[1], 'proxy-child'], {
     stdio: 'inherit',
     env: { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, NO_PROXY: '', no_proxy: '', PROBE_DIR: dir, PROBE_PORT: String(fixturePort) },
-  }).on('exit', resolve)
+  })).on('exit', resolve)
 })
 check(`[proxy env] child passed and the proxy saw ${tunnels} tunnels`, code === 0 && tunnels === 0)
 proxy.close()
 fixture.close()
-rmSync(dir, { recursive: true })
 
 // API side: the configured endpoint is trusted, but its body is still bounded in size and time.
 const server = createHttpServer((req, res) => {

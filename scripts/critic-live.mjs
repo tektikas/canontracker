@@ -1,6 +1,6 @@
 // Live AI critic run (not in the gate): node scripts/critic-live.mjs <recorded-mode base> <live base> [set] [--record]
 // Two servers on the same database: the first runs MODEL_MODE=mock (loads the sample, so the candidates are the recorded
-// extraction), the second NUXT_MODEL_MODE=meta (asks the Critic). Prints how many candidates the Critic flags, its verdicts on
+// extraction), the second NUXT_MODEL_MODE=live (asks the Critic). Prints how many candidates the Critic flags, its verdicts on
 // the planted beats, and latency, then runs the quality gate (scripts/critic-gold.mjs: every planted verified fact kept,
 // figurative rejected, hallucinated blocked); exits 1 when it fails. --record writes the opinions to
 // server/assets/<set>/critic.json (the file recorded mode replays, keyed by statement), and only from a run that passes.

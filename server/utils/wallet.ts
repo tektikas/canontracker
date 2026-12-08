@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { getSetting } from './settings.ts'
+import { isLiveMode } from './model-mode.ts'
 import { caller, costOf, estimateTokens, type Usage } from './usage.ts'
 
 // The AI wallet, per studio. Every live model call a studio makes is paid from it, in this order: the plan's included allowance
@@ -127,7 +128,7 @@ const usd = (key: string) => Number(getSetting<number>(key)) || 0
 export const marginPct = () => usd('credits.margin_pct')
 /** The wallet gates and settles live calls unless a site admin switched it off (self-hosted servers). */
 export const walletOn = () => getSetting<boolean>('wallet.enforced') === true
-const liveServer = () => { try { return useRuntimeConfig().modelMode === 'meta' } catch { return false } }
+const liveServer = isLiveMode
 /** Team's AI limit add-ons a site admin priced (plan.team.addon_<n>x_usd; unset = not offered), lowest first. */
 export function teamAddonPrices() {
   return ([2, 5] as const).flatMap((level) => {

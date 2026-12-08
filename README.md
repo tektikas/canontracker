@@ -77,9 +77,9 @@ The production server does not load `.env` itself; Node's `--env-file` supplies 
 ## Recorded mode and live mode
 
 - **Recorded (default, `NUXT_MODEL_MODE=mock`)**: model steps replay stored output only for matching sample text. Lantern Row preloads explicitly marked sample canon instead of extracting it. Your own files import but get no extraction output; add facts by hand from their text.
-- **Live (`NUXT_MODEL_MODE=meta`)**: calls the Meta Model API with your key. A live failure (no key, 401, 402, timeout, invalid JSON) is shown and logged, and never falls back to recorded output.
+- **Live (`NUXT_MODEL_MODE=live`)**: calls the Meta Model API with your key. A live failure (no key, 401, 402, timeout, invalid JSON) is shown and logged, and never falls back to recorded output.
 
-Set `NUXT_MODEL_MODE=meta` and `NUXT_META_API_KEY` in your local `.env` or server environment. The product UI says “AI”; model IDs and recorded/live provenance stay in the developer trace. Replays log `mock:recorded-fixtures` as the model ID. See the sample provenance below for how those fixtures were made.
+Set `NUXT_MODEL_MODE=live` and `NUXT_META_API_KEY` in your local `.env` or server environment. The product UI says “AI”; model IDs and recorded/live provenance stay in the developer trace. Replays log `mock:recorded-fixtures` as the model ID. See the sample provenance below for how those fixtures were made.
 
 Optional: `NUXT_MODEL_ID` (default `muse-spark-1.3`), `NUXT_CRITIC_MODEL_ID` (empty uses the main model), `NUXT_IMAGE_MODEL_ID` (default `muse-image-1.0`), `NUXT_META_BASE_URL` (default `https://api.meta.ai/v1`), `NUXT_TRANSCRIBE_MODEL_ID` (default `muse-voice-transcribe-1.0`; `NUXT_TRANSCRIBE_BASE_URL` / `NUXT_TRANSCRIBE_API_KEY` default to the Meta ones). Audio conversion uses ffmpeg (the production image installs it). The key is read on the server only and never reaches the browser. Dated live results are in the Meta API notes; local recorded/contract checks do not establish current service availability or billing status.
 

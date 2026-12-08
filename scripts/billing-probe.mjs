@@ -36,13 +36,12 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHmac, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, request } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const port = Number(process.argv[2])
 if (!Number.isInteger(port) || port < 1024) throw new Error('Usage: node scripts/billing-probe.mjs <port>  (uses <port> and <port>+1)')
@@ -343,14 +342,14 @@ assert.deepEqual([S.products.get(`canontracker_${NS}_team`).name, S.products.get
 ok('stripe-setup renames an old namespaced product (dry-run shows it); another namespace’s product keeps its name')
 
 // ---------- The app ----------
-const cwd = mkdtempSync(join(tmpdir(), 'billing-probe-'))
+const cwd = tempDir('billing-probe-')
 const dbFile = join(cwd, '.data/storybible.db')
 let server
 const SESSION = randomBytes(24).toString('hex')
 async function startServer(extra = {}) {
-  server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd, stdio: ['ignore', 'ignore', 'inherit'],
+  server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd, stdio: ['ignore', 'ignore', 'inherit'],
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('NUXT_') && !k.startsWith('STRIPE_'))), PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: SESSION, NUXT_MODEL_MODE: 'mock',
-      NUXT_STRIPE_SECRET_KEY: KEY, NUXT_STRIPE_WEBHOOK_SECRET: SECRET, NUXT_STRIPE_API_BASE: stripeBase, NUXT_STRIPE_NAMESPACE: NS, ...extra } })
+      NUXT_STRIPE_SECRET_KEY: KEY, NUXT_STRIPE_WEBHOOK_SECRET: SECRET, NUXT_STRIPE_API_BASE: stripeBase, NUXT_STRIPE_NAMESPACE: NS, ...extra } }))
   for (let i = 0; i < 200; i++) {
     try { if ((await fetch(`${base}/api/health`)).ok) return } catch {}
     await delay(100)
@@ -1215,6 +1214,5 @@ try {
 } finally {
   await stopServer()
   stripe.close()
-  rmSync(cwd, { recursive: true, force: true })
 }
 console.log('billing probe passed')

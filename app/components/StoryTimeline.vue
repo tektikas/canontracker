@@ -253,8 +253,8 @@ const selected = computed(() => props.facts.find(f => f.id === selectedId.value)
         <div class="lane head" :class="{ read: reading }">
           <div class="label"><span v-if="!reading && lanes.some(l => l.days.length)" class="small faint">{{ tlName(focus ?? 'main') }}</span></div>
           <div v-if="reading" class="track" :style="{ width: `${width}px` }">
-            <div v-for="b in books" :key="b.from" class="book" :style="{ left: `${b.from * COL}px`, width: `${b.n * COL}px` }" :title="b.folder ?? 'No folder'">
-              <span>{{ b.folder ?? 'No folder' }}</span>
+            <div v-for="b in books" :key="b.from" class="book" :style="{ left: `${b.from * COL}px`, width: `${b.n * COL}px` }" :title="b.folder ?? 'Unfiled'">
+              <span>{{ b.folder ?? 'Unfiled' }}</span>
             </div>
             <div v-for="(c, i) in chapters" :key="c.key" class="day chap" :style="{ left: `${i * COL}px`, width: `${COL}px` }" :title="c.title">
               <strong>{{ c.short }}</strong>

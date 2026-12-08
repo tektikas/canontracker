@@ -1,11 +1,11 @@
 // QA ONLY. A local stand-in for POST /images/generations so the success path can be tested without a funded key:
 //   node scripts/image-stub.mjs 3531
-//   NUXT_MODEL_MODE=meta NUXT_META_API_KEY=stub NUXT_META_BASE_URL=http://localhost:3531 pnpm dev
+//   NUXT_MODEL_MODE=live NUXT_META_API_KEY=stub NUXT_META_BASE_URL=http://localhost:3531 pnpm dev
 // Returns obvious test-pattern PNGs (not real model output). Prompt markers: "stub:url" answers with a public https
 // data[].url (httpbingo.org test PNG, needs internet), "stub:loopback" with an https URL on this machine (must be refused),
 // "stub:redirect" with a public redirect to this machine (must be refused), "stub:402" with billing_not_configured,
 // "stub:junk" with a non-image payload, "stub:many" with 6 images whatever n is, "stub:big" with a 30 MB body,
-// "stub:slow" waits 6 s before answering, "stub:trickle" sends headers and then one byte a second for 10 minutes. Chat calls (demo load in meta mode) replay the recorded
+// "stub:slow" waits 6 s before answering, "stub:trickle" sends headers and then one byte a second for 10 minutes. Chat calls (demo load in live mode) replay the recorded
 // Broken Tide extraction so a test project has candidates; rule checks and answers come back empty.
 import { createServer } from 'node:http'
 import { readFileSync, readdirSync } from 'node:fs'

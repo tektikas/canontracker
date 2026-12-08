@@ -21,7 +21,7 @@ Example item (replace with your source):
 {"id":"role", "entity":"Ves Calloway", "aliases":["Ves"], "statement":"Ves Calloway is a caravan scout for the Red Mule Caravan.", "quote":"Ves Calloway is a caravan scout for the Red Mule Caravan"}
 ```
 
-Run on an isolated **local meta-mode server**, with its own temporary working directory/database (never the checkout's application data):
+Run on an isolated **local live-mode server**, with its own temporary working directory/database (never the checkout's application data):
 
 ```sh
 node scripts/baseline.mjs http://localhost:4386 docs/baseline/ashbell.draft.json --db /absolute/path/to/isolated-server/.data/storybible.db --runs 2 --out .orka-evidence/c186/baseline

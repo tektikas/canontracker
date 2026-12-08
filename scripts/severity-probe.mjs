@@ -7,11 +7,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { killOnExit, removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.argv[3] ?? 3999)
@@ -21,7 +21,7 @@ if (mode !== 'migrate' && mode !== 'explicit') { console.log('usage: node script
 const check = (name, got, want) => { assert.deepEqual(got, want, name); console.log(`ok  ${name}`) }
 async function migrate(from, commit) {
 console.log(`-- upgrade from v${from}`)
-const dir = mkdtempSync(join(tmpdir(), 'sb-sev-'))
+const dir = tempDir('sb-sev-')
 const data = join(dir, '.data')
 mkdirSync(data)
 let server
@@ -60,8 +60,8 @@ try {
   db.exec(`create trigger boom before update on conflicts begin select raise(abort, 'injected'); end`)
   db.close()
 
-  server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+  server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
+    env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
   const base = `http://localhost:${port}`
   for (let i = 0; ; i++) {
     try { await fetch(`${base}/api/health`); break } catch {}
@@ -91,7 +91,7 @@ try {
 } finally {
   server?.kill()
   await new Promise(r => setTimeout(r, 300))
-  rmSync(dir, { recursive: true, force: true })
+  removeTempDir(dir)
 }
 }
 if (mode === 'migrate') {
@@ -105,7 +105,7 @@ if (mode === 'migrate') {
 // v16 → v17: the retired AI key columns dropped (none here). Every row and the rest of the schema are kept.
 async function upgrade14() {
   console.log('-- upgrade from v14')
-  const dir = mkdtempSync(join(tmpdir(), 'sb-sev-'))
+  const dir = tempDir('sb-sev-')
   mkdirSync(join(dir, '.data'))
   const file = join(dir, '.data/storybible.db')
   let server
@@ -120,8 +120,8 @@ async function upgrade14() {
     db.prepare(`insert into conflicts (id, left_fact_id, right_fact_id, rule, origin, rationale, confidence, status, pair_hash, created_at, project_id, severity)
       values ('c_m', 'f_l', 'f_r', 'WORLD_RULE_VIOLATION', 'model', 'x', 0.5, 'open', 'h_m', '2026-10-30', 'prj_m', 'hard')`).run()
     db.close()
-    server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+    server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
+      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
     for (let i = 0; ; i++) {
       try { await fetch(`http://localhost:${port}/api/health`); break } catch {}
       if (i > 100) throw new Error('server did not start')
@@ -140,19 +140,19 @@ async function upgrade14() {
   } finally {
     server?.kill()
     await new Promise(r => setTimeout(r, 300))
-    rmSync(dir, { recursive: true, force: true })
+    removeTempDir(dir)
   }
 }
 
 // Project defaults: no override → a travel gap of at least half the trip is soft; an explicit Hard (or Soft) always wins,
 // even when it equals the built-in default. Real server, real scan over canon facts written into the DB.
 async function explicit() {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-sev-'))
+  const dir = tempDir('sb-sev-')
   mkdirSync(join(dir, '.data'))
   let server
   try {
-    server = spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } })
+    server = killOnExit(spawn(process.execPath, [join(root, '.output/server/index.mjs')], { cwd: dir, stdio: 'ignore',
+      env: { ...process.env, PORT: String(port), HOST: 'localhost', NUXT_SESSION_PASSWORD: randomBytes(24).toString('hex'), NUXT_MODEL_MODE: 'mock' } }))
     const base = `http://localhost:${port}`
     for (let i = 0; ; i++) {
       try { await fetch(`${base}/api/health`); break } catch {}
@@ -198,6 +198,6 @@ async function explicit() {
   } finally {
     server?.kill()
     await new Promise(r => setTimeout(r, 300))
-    rmSync(dir, { recursive: true, force: true })
+    removeTempDir(dir)
   }
 }

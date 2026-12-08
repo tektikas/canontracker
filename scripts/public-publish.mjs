@@ -8,10 +8,10 @@
 //   PUBLIC_REDACTIONS     optional path of the redaction list (see public-tree.mjs)
 // Never force-pushes and never rewrites public history: a rejected push fails the run. An existing tag is never moved.
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildPublicTree, parseRules } from './public-tree.mjs'
+import { removeTempDir, tempDir } from './lib/temp-dir.mjs'
 
 const args = process.argv.slice(2)
 const dry = args.includes('--dry-run')
@@ -32,7 +32,7 @@ if (token && /^https:/.test(url)) {
 }
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
-const work = mkdtempSync(join(tmpdir(), 'public-publish-'))
+const work = tempDir('public-publish-')
 try {
   const tree = join(work, 'tree')
   const r = buildPublicTree(tree)
@@ -78,5 +78,5 @@ try {
   console.error(`public-publish: ${String(e.stderr || e.message).split('\n').slice(0, 5).join(' | ')}`)
   process.exitCode = 1
 } finally {
-  rmSync(work, { recursive: true, force: true })
+  removeTempDir(work)
 }

@@ -20,7 +20,7 @@ const q = (v: unknown) => (v ? `“${clip(v)}”` : '')
 const TASK_LABEL: Record<string, string> = { open: 'open', in_progress: 'in progress', done: 'done', wont_fix: 'won’t fix', not_needed: 'not needed' }
 const identity = (d: Record<string, any>) => (d.identity ?? []).map((i: any) => `${i.from} saved as ${i.to} (merged page)`).join(', ')
 const SAMPLE_NAME: Record<string, string> = { 'broken-tide': 'the Broken Tide demo', 'lantern-row': 'the Lantern Row sample', 'ashbell-pass': 'the Ashbell Pass demo', 'sherlock-holmes': 'the Sherlock Holmes sample', 'oz': 'the Oz books sample', 'alice': 'the Alice sample' }
-// Audit details carry the file's own name and the folder it was in then (null: the Library root), never the internal key.
+// Audit details carry the file's own name and the folder it was in then (null: Unfiled), never the internal key.
 const inFolder = (d: Record<string, any>) => (d.folder ? ` in ${d.folder}` : '')
 const because = (d: Record<string, any>) => (d.rationale ? `Reason: ${clip(d.rationale, 140)}` : '')
 // A corrected story time (stored as "D<day>"), in the calendar of the event's timeline (calendar_timeline_id: the fact's own
@@ -173,7 +173,7 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'document.kind_detected': return [`The AI read ${d.title} as ${d.to === 'scene' ? 'story text' : 'reference'}`, `Kind ${d.from} → ${d.to} · a kind a person sets is never changed`]
     case 'folder.created': return [`${who} created the folder ${d.parent ? `${d.parent} / ` : ''}${d.name}`, 'Library label · sources unchanged']
     case 'folder.renamed': return [`${who} renamed the folder ${d.from} to ${d.to}`, 'Library label · sources unchanged']
-    case 'folder.deleted': return [`${who} deleted the folder ${d.name}`, `${d.documents ? `${d.documents} document${d.documents === 1 ? '' : 's'} moved to ${d.to ?? 'the Library root'}` : 'It was empty'}${d.subfolders ? ` · ${d.subfolders} subfolder${d.subfolders === 1 ? '' : 's'} moved up` : ''} · nothing deleted`]
+    case 'folder.deleted': return [`${who} deleted the folder ${d.name}`, `${d.documents ? `${d.documents} document${d.documents === 1 ? '' : 's'} moved to ${d.to ?? 'Unfiled'}` : 'It was empty'}${d.subfolders ? ` · ${d.subfolders} subfolder${d.subfolders === 1 ? '' : 's'} moved up` : ''} · nothing deleted`]
     case 'tag.created': return [`${who} created the tag “${d.name}”`, 'Library label · sources unchanged']
     case 'tag.updated': return [d.from?.name !== d.to?.name ? `${who} renamed the tag “${d.from?.name}” to “${d.to?.name}”` : `${who} recoloured the tag “${d.to?.name}”`, 'Library label · sources unchanged']
     case 'tag.deleted': return [`${who} deleted the tag “${d.name}”`, d.documents ? `Removed from ${d.documents} document${d.documents === 1 ? '' : 's'} · nothing deleted` : 'It was on no documents']

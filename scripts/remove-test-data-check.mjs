@@ -19,15 +19,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const tool = join(root, 'scripts/ops/remove-test-data.mjs')
-const dir = mkdtempSync(join(tmpdir(), 'remove-test-data-check-'))
+const dir = tempDir('remove-test-data-check-')
 mkdirSync(join(dir, '.data'))
 process.chdir(dir)
 Object.assign(globalThis, { INTERRUPTED: 'Interrupted by a restart' }) // a Nitro auto-import db.ts reads
@@ -396,7 +396,7 @@ ins('update studios set stripe_customer_id = null where id = ?', smokeR.s)
 // Runs --apply in a child; `onRead(n)` is called each time the child has finished its n-th read (before it takes the lock),
 // `onRetry(n)` each time it rolled back its n-th lock because the database changed (before its next read).
 const racing = (a, onRead, onRetry = () => {}) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [tool, '--db', file, ...a], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = killOnExit(spawn(process.execPath, [tool, '--db', file, ...a], { stdio: ['ignore', 'pipe', 'pipe'] }))
   let out = '', reads = 0, retries = 0
   child.stdout.on('data', (c) => {
     out += c
@@ -563,6 +563,5 @@ assert.ok(templateOld.projects.every(p => FILE_SUBS.every(sub => !existsSync(joi
 assert.equal(tpost.rows.admin_audit.length, tpre.rows.admin_audit.length + 1, 'one audit row for the template removal')
 console.log('ok - --groups template_old removed the old template only; the newest kept')
 
-rmSync(dir, { recursive: true, force: true })
 console.log('remove-test-data-check: all ok')
 process.exit(0)
