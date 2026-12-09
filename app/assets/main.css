@@ -61,10 +61,10 @@
   --shadow-pinned: rgb(0 0 0 / 0.35);
 
   /* Type: Literata for headings and the story's words, Figtree for the tool */
-  --font-ui: "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-heading: "Literata", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --font-story: "Literata", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --font-code: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --font-ui: "Figtree", "Figtree Fallback", "Figtree Fallback DejaVu", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-heading: "Literata", "Literata Fallback", "Literata Fallback DejaVu", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-story: "Literata", "Literata Fallback", "Literata Fallback DejaVu", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-code: "JetBrains Mono", "JetBrains Mono Fallback", "SF Mono", Menlo, Consolas, monospace;
   --text-xs: 0.75rem;   /* 12px: badges, table headers */
   --text-sm: 0.8125rem; /* 13px: secondary text */
   --text-base: 0.875rem;/* 14px: UI body */

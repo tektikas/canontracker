@@ -349,4 +349,119 @@ assert.equal(count(projMd, LAMP_STMT), 1, 'project md holds lamp once')
 assert.equal(count(projMd, STORM_STMT), 1, 'project md holds storm once')
 ok('project export: each fact once, under its keeping page')
 
+// Book print anchors (c215): every id on a print page is unique; each #F<n> lands on the keeper's copy (else the first);
+// a no-link project's book print is byte-identical to master's.
+function checkAnchors(html, label) {
+  const markup = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])
+  const counts = new Map()
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
+  const dups = [...counts.entries()].filter(([, n]) => n > 1)
+  assert.deepEqual(dups, [], `${label}: duplicate id(s) ${JSON.stringify(dups)}`)
+  const hrefs = [...markup.matchAll(/\bhref="#([^"]+)"/g)].map(m => m[1])
+  const broken = hrefs.filter(h => !counts.has(h))
+  assert.deepEqual(broken, [], `${label}: broken #href(s) ${JSON.stringify(broken)}`)
+  return { markup, counts, hrefs }
+}
+const articleHtml = (markup, id) => {
+  const m = markup.match(new RegExp(`<article id="${id}"[^>]*>[\\s\\S]*?<\\/article>`))
+  assert.ok(m, `article #${id} present`)
+  return m[0]
+}
+const factPara = (html, n) => {
+  const m = html.match(new RegExp(`<p id="${n}"[^>]*>[\\s\\S]*?<\\/p>`))
+  assert.ok(m, `fact anchor #${n} present`)
+  return m[0]
+}
+
+// Add a reverse-order linked fact (kept on Saltgate [Locations, ch2], linked to Lena [Characters, ch1]) and link storm
+// (kept on Tobin, out of scope) to Lena as well, so [Lena, Saltgate] exercises keeper-first, keeper-second and two-linked copies.
+const BELL_Q = 'The Saltgate bell rings twice whenever the winter tide turns.'
+const BELL_STMT = 'The Saltgate bell rings twice at the turn of the winter tide.'
+const bf = new FormData()
+bf.append('files', new Blob([`# Bell\n\n${BELL_Q}\n`], { type: 'text/markdown' }), 'bell.md')
+assert.equal((await dan('/api/documents', { method: 'POST', form: bf })).status, 200)
+const bdoc = (await dan('/api/documents')).data.find(d => d.filename === 'bell.md')
+const bell = (await dan('/api/facts', { method: 'POST', body: { to: 'canon', document_id: bdoc.id, kind: 'sentence', subject: 'Saltgate', predicate: 'statement', statement: BELL_STMT, quote: BELL_Q } })).data
+assert.ok(bell.id, 'reverse-order canon fact authored')
+insertTwin.run(bell.id, lena.id, 'participant', dProj.id, saltgate.id)
+insertTwin.run(storm.id, lena.id, 'participant', dProj.id, tobin.id)
+
+const ab3Json = (await dan(`/api/export/bible?format=json&scope=entities&entity_ids=${lena.id},${saltgate.id}`)).data
+const lampN = ab3Json.facts.find(f => f.statement === LAMP_STMT).n
+const stormN = ab3Json.facts.find(f => f.statement === STORM_STMT).n
+const bellN = ab3Json.facts.find(f => f.statement === BELL_STMT).n
+
+const abBook = await dan(`/export/print?book=bible&scope=entities&entity_ids=${lena.id},${saltgate.id}`)
+assert.equal(abBook.status, 200)
+const abBookCheck = checkAnchors(abBook.data, 'several-page book print')
+assert.ok(abBookCheck.markup.indexOf('id="e-lena"') < abBookCheck.markup.indexOf('id="e-saltgate"'), 'Lena renders before Saltgate')
+const lenaArt = articleHtml(abBookCheck.markup, 'e-lena')
+const saltArt = articleHtml(abBookCheck.markup, 'e-saltgate')
+// lamp: kept on Lena (first), linked to Saltgate -> #lampN on Lena's unmarked copy.
+assert.ok(!factPara(lenaArt, lampN).includes('Linked from'), 'book print: lamp anchor is on Lena (keeper, unmarked)')
+assert.ok(saltArt.includes(LAMP_STMT) && saltArt.includes('Linked from Lena') && !saltArt.includes(`id="${lampN}"`), 'book print: Saltgate copy of lamp has no duplicate id')
+// bell: kept on Saltgate (second in DOM), linked to Lena (first in DOM) -> #bellN on Saltgate's keeper copy, not Lena's.
+assert.ok(!factPara(saltArt, bellN).includes('Linked from'), 'book print: bell anchor is on Saltgate (keeper, unmarked)')
+assert.ok(lenaArt.includes(BELL_STMT) && lenaArt.includes('Linked from Saltgate') && !lenaArt.includes(`id="${bellN}"`), 'book print: Lena linked copy of bell has no id')
+// storm: keeper Tobin is out of scope, linked on both Lena and Saltgate -> #stormN on Lena (first copy).
+assert.ok(factPara(lenaArt, stormN).includes('Linked from Tobin'), 'book print: storm anchor falls back to first copy (Lena)')
+assert.ok(saltArt.includes(STORM_STMT) && saltArt.includes('Linked from Tobin') && !saltArt.includes(`id="${stormN}"`), 'book print: second linked copy of storm has no duplicate id')
+ok('several-page ?book=bible print: unique ids, anchors on keeper (else first)', `${lampN}→Lena ${bellN}→Saltgate ${stormN}→Lena`)
+
+// Standard BibleView print for the same scope: every #F<n> link (Sources) resolves to the same keeper/first copy.
+const abBible = await dan(`/export/print?scope=entities&entity_ids=${lena.id},${saltgate.id}`)
+assert.equal(abBible.status, 200)
+const abBibleCheck = checkAnchors(abBible.data, 'several-page BibleView print')
+for (const n of [lampN, stormN, bellN]) assert.ok(abBibleCheck.hrefs.includes(n), `BibleView links to #${n}`)
+const canonGroup = (markup, key) => {
+  const m = markup.match(new RegExp(`<div id="${key}-canon"[^>]*>[\\s\\S]*?<\\/div>(?=<div id=|<\\/section>)`))
+  assert.ok(m, `canon group #${key}-canon present`)
+  return m[0]
+}
+assert.ok(canonGroup(abBibleCheck.markup, 'e-lena').includes(`id="${lampN}"`), 'BibleView #lampN resolves to Lena (keeper)')
+assert.ok(canonGroup(abBibleCheck.markup, 'e-saltgate').includes(`id="${bellN}"`), 'BibleView #bellN resolves to Saltgate (keeper)')
+assert.ok(canonGroup(abBibleCheck.markup, 'e-lena').includes(`id="${stormN}"`), 'BibleView #stormN resolves to Lena (first)')
+ok('several-page BibleView print: #F<n> links resolve to keeper (else first)')
+
+// Ada's Broken Tide book print (has timed facts in Timeline): no duplicate ids across chapters either.
+const adaBook = await ada('/export/print?book=bible')
+assert.equal(adaBook.status, 200)
+checkAnchors(adaBook.data, 'Broken Tide book print')
+ok('Broken Tide ?book=bible print: unique ids across chapters and Timeline')
+
+// No-link project: book print markup is byte-identical to master's.
+const nlProj = (await dan('/api/projects', { method: 'POST', body: { auto_extract: false, name: 'Quiet Cove', studio_id: dStudio.id } })).data
+assert.ok(nlProj.id, 'no-link project created')
+const COVE_Q = 'Mara tends the brass beacon above Quiet Cove.'
+const COVE_STMT = 'Mara tends the brass beacon above Quiet Cove.'
+const cf = new FormData()
+cf.append('files', new Blob([`# Cove\n\n${COVE_Q}\n`], { type: 'text/markdown' }), 'cove.md')
+assert.equal((await dan('/api/documents', { method: 'POST', form: cf })).status, 200)
+const cdoc = (await dan('/api/documents')).data.find(d => d.filename === 'cove.md')
+await dan('/api/entities', { method: 'POST', body: { name: 'Mara', kind: 'character' } })
+const coveFact = (await dan('/api/facts', { method: 'POST', body: { to: 'canon', document_id: cdoc.id, kind: 'sentence', subject: 'Mara', predicate: 'statement', statement: COVE_STMT, quote: COVE_Q } })).data
+assert.ok(coveFact.id, 'no-link canon fact authored')
+const nlBook = await dan('/export/print?book=bible&scope=project')
+assert.equal(nlBook.status, 200)
+const nlCheck = checkAnchors(nlBook.data, 'no-link book print')
+const nlBookDiv = nlCheck.markup.match(/<div class="book"[^>]*>[\s\S]*<\/div>(?=<\/main>)/)?.[0]
+assert.ok(nlBookDiv, 'no-link book container present')
+const normBook = nlBookDiv
+  .replace(/ data-v-[0-9a-f]+/g, '')
+  .replaceAll(run, '<RUN>')
+  .replace(/generated \d+ [A-Z][a-z]+ \d{4}/g, 'generated <DATE>')
+const EXPECTED_NOLINK_BOOK = [
+  '<div class="book">',
+  '<section class="cover"><!----><div class="cover-text"><p class="kicker">Story bible</p><h1>Quiet Cove</h1><p class="studio">Linked <RUN></p></div></section>',
+  '<section class="titlepage"><p class="kicker">Story bible</p><h1>Quiet Cove</h1><p class="studio">Linked <RUN></p><p class="line">Whole project · generated <DATE></p><p class="line">Made with CanonTracker</p></section>',
+  '<nav class="toc" aria-label="Contents"><h2>Contents</h2><ol><!--[--><li><a href="#ch-overview"><span class="t"><!--[--><!--[--><!--[-->Overview<!--]--><!--]--><!--]--></span></a></li><li><a href="#ch-kind-character"><span class="t"><!--[--><!--[--><!--[-->Characters<!--]--><!--]--><!--]--></span></a></li><li><a href="#ch-conflicts"><span class="t"><!--[--><!--[--><!--[-->Open conflicts (not canon)<!--]--><!--]--><!--]--></span></a></li><li><a href="#ch-sources"><span class="t"><!--[--><!--[--><!--[-->Sources<!--]--><!--]--><!--]--></span></a></li><!--]--></ol></nav>',
+  '<!--[--><section id="ch-overview" class="chapter" style="page:ch0;"><h2><!--[--><!--[--><!--[-->Overview<!--]--><!--]--><!--]--></h2><!----><!--[--><article id="overview-body" class="sec"><!----><!----><!----><!--[--><!--[--><p class=""><!--[--><!--[--><!--[-->1 canon fact · 1 entity · 1 source document<!--]--><!--]--><!--]--></p><!--]--><!--[--><p class="small"><!--[--><!--[--><!--[-->Scope: Whole project. Medium: Novel or prose.<!--]--><!--]--><!--]--></p><!--]--><!--[--><p class=""><!--[--><!--[--><!--[-->Only accepted canon. Every fact carries the exact words of the source it rests on, as a numbered note at the end of its chapter.<!--]--><!--]--><!--]--></p><!--]--><!--]--><!--[--><!--]--></article><!--]--><!----></section>',
+  '<section id="ch-kind-character" class="chapter" style="page:ch1;"><h2><!--[--><!--[--><!--[-->Characters<!--]--><!--]--><!--]--></h2><!----><!--[--><article id="e-mara" class="sec"><!----><h3>Mara</h3><!----><!--[--><!--]--><!--[--><p id="F1" class="fact"><span class="n">F1</span><!---->Mara tends the brass beacon above Quiet Cove.<!----><!----><!--[--><sup class="ref"><a href="#fn-kind-character-1">1</a></sup><!--]--></p><!--]--></article><!--]--><ol class="notes" aria-label="Notes"><!--[--><li id="fn-kind-character-1" value="1">F1: “Mara tends the brass beacon above Quiet Cove.” Cove (cove.md), v1, line 3</li><!--]--></ol></section>',
+  '<section id="ch-conflicts" class="chapter" style="page:ch2;"><h2><!--[--><!--[--><!--[-->Open conflicts (not canon)<!--]--><!--]--><!--]--></h2><p class="intro">No open conflicts in this scope.</p><!--[--><!--]--><!----></section>',
+  '<section id="ch-sources" class="chapter" style="page:ch3;"><h2><!--[--><!--[--><!--[-->Sources<!--]--><!--]--><!--]--></h2><p class="intro">Every document a fact cites, at the version it cites. Sources are kept read-only.</p><!--[--><article id="source-0" class="sec"><!----><h3>Cove</h3><p class="sub">cove.md · scene · v1 · sha256 526395ff9a1d…</p><!--[--><!--[--><p class="small"><!--[--><!--[--><!--[-->F1, line 3: “Mara tends the brass beacon above Quiet Cove.”<!--]--><!--]--><!--]--></p><!--]--><!--]--><!--[--><!--]--></article><!--]--><!----></section><!--]--></div>',
+].join('')
+assert.equal(normBook, EXPECTED_NOLINK_BOOK, 'no-link project book print is byte-identical to master')
+ok('no-link project ?book=bible print: byte-identical to master')
+
 console.log('share probe passed')

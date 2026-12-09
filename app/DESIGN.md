@@ -43,7 +43,7 @@ All colours are CSS variables with a light set and a dark set (`prefers-color-sc
 | Elevation | `--elev-panel`: a hair of warm shadow under sheets in light (none in dark). `--elev-overlay` only for things that float (menus, dialogs, drawer, Ask button). `--scrim` behind modal sheets and the drawer. |
 | Motion | `--dur-1` 120ms (hover), `--dur-2` 220ms (drawer), `--ease`. Motion only answers a user action; `prefers-reduced-motion` turns it off. |
 
-Fonts load from Google Fonts in `nuxt.config.ts` (Figtree 400–700 with italics, Literata 400–700 with optical sizes, JetBrains Mono 400/500).
+Fonts are self-hosted as variable WOFF2 files in `public/fonts/` and declared with `font-display: swap` in `app/assets/fonts.css` (Figtree 400–700 with italics, Literata 400–800 upright and 400–700 italic with optical sizes `7..72`, JetBrains Mono 400–500; SIL Open Font License 1.1 in `public/fonts/OFL.txt`), with metric-adjusted system fallbacks in `main.css`. No font request leaves for Google Fonts.
 
 ### Colour palettes (c149)
 

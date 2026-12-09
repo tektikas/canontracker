@@ -9,9 +9,6 @@
 useHead({
   htmlAttrs: { lang: 'en' },
   link: [
-    { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-    { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-    { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400..700;1,400..700&family=Literata:ital,opsz,wght@0,7..72,400..800;1,7..72,400..700&display=swap' },
     { rel: 'preload', as: 'image', href: '/landing/story-world-1200.webp', imagesrcset: '/landing/story-world-720.webp 720w, /landing/story-world-1200.webp 1200w', imagesizes: '(min-width: 900px) 54vw, 100vw', fetchpriority: 'high' },
   ],
 })

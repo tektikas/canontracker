@@ -2,15 +2,12 @@
 // Landing direction 3: Illustrated. The page travels through a painted story world; each section opens on its own
 // scene (art: scripts/brand/preview-prompts-3.json) and the real app appears as artefacts in that world (public/shots).
 definePageMeta({ layout: false })
-usePreviewPage('Landing direction 3')
+usePreviewPage('Landing direction 3', 'https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,700;0,800;1,400;1,500&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap')
 useSeoMeta({
   description: 'CanonTracker keeps the canon of your story world: every fact cited to its source passage and approved by a person, contradictions caught, and the impact of a change shown before you build.',
 })
 useHead({
   link: [
-    { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-    { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-    { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,700;0,800;1,400;1,500&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap' },
     { rel: 'preload', as: 'image', href: '/preview/landing-3/world-1536.webp', imagesrcset: '/preview/landing-3/world-720.webp 720w, /preview/landing-3/world-1080.webp 1080w, /preview/landing-3/world-1536.webp 1536w', imagesizes: '100vw' },
   ],
 })

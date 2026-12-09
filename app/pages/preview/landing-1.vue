@@ -2,15 +2,8 @@
 // Landing direction 1, editorial: the landing set like an annotated story bible in print. Paper and iron-gall ink, one
 // blue-pencil accent (the editor's mark), Alegreya + Alegreya SC (OFL). Light only, like a printed page.
 definePageMeta({ layout: false })
-usePreviewPage('Landing direction 1')
+usePreviewPage('Landing direction 1', 'https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@400;500;700&family=Alegreya:ital,wght@0,400;0,500;0,700;1,400;1,500&display=swap')
 useSeoMeta({ description: 'CanonTracker keeps a story world’s canon like an annotated manuscript: every fact cited to its passage, contradictions marked, and the reach of a change shown before you make it.' })
-useHead({
-  link: [
-    { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-    { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-    { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@400;500;700&family=Alegreya:ital,wght@0,400;0,500;0,700;1,400;1,500&display=swap' },
-  ],
-})
 </script>
 
 <template>

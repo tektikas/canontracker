@@ -3,16 +3,13 @@
 // cuts in, an edit timeline for the workflow and the human gate as the one big line. Dark only. Art: Codex-generated stills
 // (scripts/brand/preview-prompts-4.json); product: the real dark screenshots in public/shots.
 definePageMeta({ layout: false })
-usePreviewPage('Landing direction 4')
+usePreviewPage('Landing direction 4', 'https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=Big+Shoulders+Display:wght@700;800;900&family=Courier+Prime:wght@400;700&display=swap')
 useSeoMeta({
   description: 'CanonTracker keeps the canon of series, games and novels: every fact cited word for word, contradictions caught by rules, and every change traced two steps deep. A person decides what becomes canon.',
 })
 useHead({
   htmlAttrs: { lang: 'en' },
   link: [
-    { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-    { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-    { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=Big+Shoulders+Display:wght@700;800;900&family=Courier+Prime:wght@400;700&display=swap' },
     { rel: 'preload', as: 'image', href: '/preview/landing-4/cold-open-1600.webp', imagesrcset: '/preview/landing-4/cold-open-800.webp 800w, /preview/landing-4/cold-open-1600.webp 1600w', imagesizes: '100vw', fetchpriority: 'high' },
   ],
 })

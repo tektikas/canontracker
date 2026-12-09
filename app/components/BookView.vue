@@ -15,6 +15,17 @@ const pages = computed(() => [
 ].join('\n'))
 useHead(() => ({ style: [{ key: 'book-pages', innerHTML: pages.value }] }))
 const portrait = (s: BookSection) => (s.portrait ? s.portrait : null)
+// Only one copy of each fact owns id="F<n>": the keeping copy (unlinked, outside Timeline), else the first copy (same rule as BibleView).
+const anchorOf = computed(() => {
+  const m = new Map<string, string>()
+  for (const c of b.value.chapters) {
+    if (c.id === 'timeline') continue
+    for (const s of c.sections) for (const f of s.facts) if (!f.linked_from && !m.has(f.n)) m.set(f.n, `${c.id}\0${s.id}`)
+  }
+  for (const c of b.value.chapters)
+    for (const s of c.sections) for (const f of s.facts) if (!m.has(f.n)) m.set(f.n, `${c.id}\0${s.id}`)
+  return m
+})
 </script>
 
 <template>
@@ -54,7 +65,7 @@ const portrait = (s: BookSection) => (s.portrait ? s.portrait : null)
           <h4 v-if="p.kind === 'h'"><EmText :text="p.text" /></h4>
           <p v-else :class="p.kind"><EmText :text="p.text" /></p>
         </template>
-        <p v-for="f in s.facts" :id="f.n" :key="f.n" class="fact">
+        <p v-for="f in s.facts" :id="anchorOf.get(f.n) === `${c.id}\0${s.id}` ? f.n : undefined" :key="f.n" class="fact">
           <span class="n">{{ f.n }}</span><span v-if="f.label" class="lab" :class="{ approx: f.approx }">{{ f.label }}</span>{{ f.statement }}<em v-if="f.sample" class="sample"> (sample canon)</em><em v-if="f.linked_from" class="linked"> (Linked from {{ f.linked_from }})</em><sup v-for="k in f.notes" :key="k" class="ref"><a :href="`#fn-${c.id}-${k}`">{{ k }}</a></sup>
         </p>
       </article>

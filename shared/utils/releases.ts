@@ -25,6 +25,14 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.6',
+    date: '2026-12-09',
+    items: [
+      { title: 'Pages open without waiting on fonts', text: 'CanonTracker now serves its own fonts, so a slow or blocked font service no longer holds a page back.' },
+      { title: 'Book print links land once', text: 'In a printed book, a fact listed on two pages has one link target, so links to it always land on the same place.' },
+    ],
+  },
+  {
     version: '1.1.5',
     date: '2026-12-08',
     items: [

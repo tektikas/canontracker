@@ -41,7 +41,7 @@ export default defineNuxtConfig({
   sourcemap: { client: 'hidden' },
   // Lets server utils (audit, scoped queries) read the request's user and project without threading the event through.
   nitro: { experimental: { asyncContext: true } },
-  css: ['~/assets/main.css', '~/assets/palettes.css'],
+  css: ['~/assets/fonts.css', '~/assets/main.css', '~/assets/palettes.css'],
   hooks: {
     // Every page needs an entry in the help table (app/help/routes.ts) and every entry a page: the ? button can't miss one.
     'pages:extend'(pages) {
@@ -80,9 +80,6 @@ export default defineNuxtConfig({
       // set to that theme's paper once the head is parsed. No saved choice: CSS follows prefers-color-scheme, light without one.
       script: [{ innerHTML: THEME_SCRIPT }],
       link: [
-        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&display=swap' },
         { rel: 'icon', href: '/favicon.ico', sizes: '16x16 32x32', type: 'image/x-icon' },
         { rel: 'icon', href: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' },
         { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' },
@@ -90,8 +87,9 @@ export default defineNuxtConfig({
       ],
     },
   },
+  // Self-hosted fonts carry their upstream version in the filename (public/fonts/); cache immutably.
   // Share pages carry a secret in the URL: never cached, indexed or sent on as a referrer.
-  routeRules: { '/preview/**': { headers: { 'x-robots-tag': 'noindex, nofollow', 'cache-control': 'no-store' } }, '/share/**': { headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer' } } },
+  routeRules: { '/fonts/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } }, '/preview/**': { headers: { 'x-robots-tag': 'noindex, nofollow', 'cache-control': 'no-store' } }, '/share/**': { headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer' } } },
   runtimeConfig: {
     // The sign-in cookie lasts 30 days from the last page load (shared/utils/session.ts); without maxAge it ended with the browser.
     // Max-Age on the cookie, not session.maxAge: h3's maxAge also refuses any session whose first createdAt is older, which signed
