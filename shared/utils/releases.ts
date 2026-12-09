@@ -25,6 +25,13 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.7',
+    date: '2026-12-09',
+    items: [
+      { title: 'Open tabs recover after an update', text: 'If CanonTracker was updated while your tab was open, the page now reloads once by itself instead of failing to open a screen or dialog.' },
+    ],
+  },
+  {
     version: '1.1.6',
     date: '2026-12-09',
     items: [

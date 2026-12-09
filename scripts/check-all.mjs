@@ -157,7 +157,7 @@ try {
   // listed in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL). Probes that invite use the seats admin (already a site admin there); the others get
   // their own, signed up before a restart with its id.
   const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'versions-keep-work-probe.mjs', 'voice-probe.mjs'])
-  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'guest-template-reuse-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs', 'baseline-context-ab-probe.mjs'])
+  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'guest-template-reuse-probe.mjs', 'chunk-reload-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs', 'baseline-context-ab-probe.mjs'])
   const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs'])
   for (const script of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s))) {
     // Restart for each probe so per-process rate limits cannot leak between suites.
@@ -270,6 +270,9 @@ try {
   // The guest demo's template is reused across restarts while nothing it is made of changed (starts its own server, six boots).
   await free(port)
   await run('guest-template-reuse-probe.mjs', process.execPath, ['scripts/guest-template-reuse-probe.mjs', String(port)])
+  // Stale-bundle chunk errors outside navigation (lazy components, dynamic imports, CSS preloads) reload once and never loop (c216).
+  await free(port)
+  await run('chunk-reload-probe.mjs', process.execPath, ['scripts/chunk-reload-probe.mjs', String(port)])
   await run('image-fetch-probe.mjs', process.execPath, ['scripts/image-fetch-probe.mjs'])
   await free(port + 1)
   const fixture = launch(process.execPath, ['scripts/meta-fake.mjs', String(port + 1)], root, {}, join(logs, 'meta-fake.log'))
