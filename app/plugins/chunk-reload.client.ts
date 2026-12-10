@@ -3,48 +3,15 @@
 // router.onError). Navigation JS chunk errors stay with Nuxt's built-in chunk-reload plugin so we never duplicate
 // or race its handling. Shares Nuxt's `nuxt:reload` sessionStorage guard (keyed on the target path with a TTL
 // window): a repeat chunk error within the window is left to fail normally so a missing chunk can never loop.
-const RELOAD_KEY = 'nuxt:reload'
-const RELOAD_TTL_MS = 30_000
-
-interface ReloadGuard {
-  path?: unknown
-  expires?: unknown
-}
-
-function targetPath(baseURL: string, fullPath: string): string {
-  const withoutHash = fullPath.split('#')[0] || '/'
-  const base = baseURL.replace(/\/+$/, '')
-  return `${base}/${withoutHash.replace(/^\/+/, '')}`
-}
-
-function isCssPreloadError(error: unknown): boolean {
-  const message = typeof error === 'object' && error !== null && 'message' in error
-    ? String((error as { message?: unknown }).message ?? '')
-    : typeof error === 'string'
-      ? error
-      : ''
-  return message.includes('Unable to preload CSS')
-}
-
-function canReload(path: string): boolean {
-  try {
-    const raw = sessionStorage.getItem(RELOAD_KEY)
-    if (raw) {
-      const entry = JSON.parse(raw) as ReloadGuard
-      if (entry?.path === path && typeof entry.expires === 'number' && entry.expires > Date.now()) {
-        return false
-      }
-    }
-    // Verify sessionStorage is writable before reloading: reloadNuxtApp swallows storage write errors,
-    // which would otherwise loop when sessionStorage is blocked.
-    const probe = '__ct_chunk_reload__'
-    sessionStorage.setItem(probe, '1')
-    sessionStorage.removeItem(probe)
-    return true
-  } catch {
-    return false
-  }
-}
+import {
+  RELOAD_TTL_MS,
+  canReload,
+  clearChunkReloadFailed,
+  isCssPreloadError,
+  markChunkReloadFailed,
+  markChunkReloading,
+  targetPath,
+} from '#shared/utils/chunk-reload'
 
 export default defineNuxtPlugin({
   name: 'app:chunk-reload',
@@ -59,9 +26,11 @@ export default defineNuxtPlugin({
 
     router.beforeEach((to) => {
       navigatingTo = to.fullPath
+      clearChunkReloadFailed()
     })
     router.afterEach(() => {
       navigatingTo = null
+      clearChunkReloadFailed()
     })
     router.onError((error) => {
       routerHandled.add(error)
@@ -72,8 +41,12 @@ export default defineNuxtPlugin({
     function reloadOnce(destination: string): boolean {
       if (reloading) return true
       const path = targetPath(config.app.baseURL, destination)
-      if (!canReload(path)) return false
+      if (!canReload(path)) {
+        markChunkReloadFailed(path)
+        return false
+      }
       reloading = true
+      markChunkReloading()
       reloadNuxtApp({ path, persistState: true, ttl: RELOAD_TTL_MS })
       return true
     }
@@ -97,6 +70,9 @@ export default defineNuxtPlugin({
       // router.onError) or if a non-route dynamic import failed during navigation without hitting router.onError.
       if (inNavigation !== null && !isCssPreloadError(error)) {
         const fallbackTarget = inNavigation
+        const path = targetPath(config.app.baseURL, fallbackTarget)
+        if (canReload(path)) markChunkReloading()
+        else markChunkReloadFailed(path)
         setTimeout(() => {
           if (!routerHandled.has(error)) reloadOnce(fallbackTarget)
         }, 0)

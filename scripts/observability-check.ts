@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { BROWSER_DSN, DATA_COLLECTION, isClientError, isConfigState, scrubBreadcrumb, scrubError, scrubEvent, scrubTokenPaths, scrubUrl, sentryEnvironment, sentryOptions } from '../shared/utils/observability.ts'
+import { CHUNK_ERROR_MESSAGES, RELOAD_KEY, RELOAD_TTL_MS, targetPath, type StorageLike } from '../shared/utils/chunk-reload.ts'
+import { BROWSER_DSN, DATA_COLLECTION, isClientError, isConfigState, isRecoverableChunkError, scrubBreadcrumb, scrubError, scrubEvent, scrubTokenPaths, scrubUrl, sentryEnvironment, sentryOptions } from '../shared/utils/observability.ts'
 
 // 1. Environment
 assert.equal(sentryEnvironment('production'), 'production')
@@ -92,3 +93,87 @@ const opts = sentryOptions('staging', BROWSER_DSN)
 assert.equal(opts.tracesSampleRate, 0.1); assert.equal(opts.sampleRate, 1); assert.equal(opts.traceLifecycle, 'static')
 for (const k of ['replaysSessionSampleRate', 'replaysOnErrorSampleRate', 'profilesSampleRate', 'sendDefaultPii']) assert.ok(!(k in opts), `${k} must not be set`)
 console.log(`ok  data collection: ${known.length} categories off, no replay or profiling`)
+
+// 6. Stale-bundle chunk errors (c216b): dropped while recovery can happen, sent when recovery failed or storage is blocked.
+{
+  assert.equal(RELOAD_KEY, 'nuxt:reload')
+  assert.equal(RELOAD_TTL_MS, 30_000)
+  assert.equal(targetPath('/', '/settings/profile#top'), '/settings/profile')
+  assert.equal(targetPath('/app/', '/settings/profile?x=1#top'), '/app/settings/profile?x=1')
+
+  const makeStorage = (initial: Record<string, string> = {}): StorageLike => {
+    const map = new Map(Object.entries(initial))
+    return {
+      getItem: k => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v) },
+      removeItem: (k) => { map.delete(k) },
+    }
+  }
+  const throwingReadStorage: StorageLike = {
+    getItem: () => { throw new Error('SecurityError') },
+    setItem: () => {},
+    removeItem: () => {},
+  }
+  const throwingWriteStorage: StorageLike = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError') },
+    removeItem: () => {},
+  }
+
+  const now = 1_700_000_000_000
+  const path = '/library'
+  const shapes: Array<{ label: string, err: Error }> = [
+    { label: 'chromium dynamic import', err: new TypeError('Failed to fetch dynamically imported module: https://canontracker.com/_nuxt/C0mweYGA.js') },
+    { label: 'webkit module script', err: new TypeError('Importing a module script failed.') },
+    { label: 'firefox dynamic import', err: new TypeError('error loading dynamically imported module: https://canontracker.com/_nuxt/C0mweYGA.js') },
+    { label: 'vite css preload', err: new Error('Unable to preload CSS for https://canontracker.com/_nuxt/plan.css') },
+  ]
+  assert.equal(shapes.length, CHUNK_ERROR_MESSAGES.length)
+
+  const guardCases: Array<{ label: string, storage: StorageLike, drop: boolean }> = [
+    { label: 'guard empty', storage: makeStorage(), drop: true },
+    { label: 'guard set for path and unexpired', storage: makeStorage({ [RELOAD_KEY]: JSON.stringify({ path, expires: now + 10_000 }) }), drop: false },
+    { label: 'guard expired (past)', storage: makeStorage({ [RELOAD_KEY]: JSON.stringify({ path, expires: now - 1 }) }), drop: true },
+    { label: 'guard expired (boundary)', storage: makeStorage({ [RELOAD_KEY]: JSON.stringify({ path, expires: now }) }), drop: true },
+    { label: 'storage throws on read', storage: throwingReadStorage, drop: false },
+    { label: 'storage throws on write', storage: throwingWriteStorage, drop: false },
+    { label: 'another path guard', storage: makeStorage({ [RELOAD_KEY]: JSON.stringify({ path: '/settings/profile', expires: now + 10_000 }) }), drop: true },
+  ]
+
+  for (const { label: shapeLabel, err } of shapes) {
+    for (const { label: guardLabel, storage, drop } of guardCases) {
+      const ctx = { path, storage, now }
+      // Via originalException
+      const ev = { request: { url: '/share/tok?x=1' } }
+      assert.equal(isRecoverableChunkError(ev, { originalException: err }, ctx), drop, `${shapeLabel} × ${guardLabel}`)
+      const out = scrubError(ev, { originalException: err }, ctx)
+      if (drop) assert.equal(out, null, `scrubError drops ${shapeLabel} × ${guardLabel}`)
+      else assert.deepEqual(out, { request: { url: '/share/[token]' } }, `scrubError keeps & scrubs ${shapeLabel} × ${guardLabel}`)
+
+      // Via serialized event.exception.values without originalException
+      const evSerialized = { exception: { values: [{ type: err.name, value: err.message }] } }
+      assert.equal(isRecoverableChunkError(evSerialized, undefined, ctx), drop, `serialized ${shapeLabel} × ${guardLabel}`)
+    }
+
+    // Same-document reload in progress drops even after nuxt:reload was synchronously written for the same path.
+    const sameDocGuard = makeStorage({ [RELOAD_KEY]: JSON.stringify({ path, expires: now + 10_000 }) })
+    assert.equal(isRecoverableChunkError({}, { originalException: err }, { path, storage: sameDocGuard, now, reloading: true }), true, `${shapeLabel} × reloading in progress`)
+    assert.equal(scrubError({}, { originalException: err }, { path, storage: sameDocGuard, now, reloading: true }), null)
+
+    // Server events (no chunk recovery context) are never dropped.
+    assert.equal(isRecoverableChunkError({}, { originalException: err }), false, `server ${shapeLabel}`)
+    assert.deepEqual(scrubError({ request: { url: '/share/t?q=1' } }, { originalException: err }), { request: { url: '/share/[token]' } }, `server keeps ${shapeLabel}`)
+  }
+
+  // Event message alone (captureMessage) is matched too.
+  assert.equal(isRecoverableChunkError({ message: 'Unable to preload CSS for /_nuxt/a.css' }, undefined, { path, storage: makeStorage(), now }), true)
+
+  // Non-chunk client errors pass through regardless of guard state or reloading flag.
+  for (const err of [new Error('boom'), new TypeError('Cannot read properties of undefined (reading "x")')]) {
+    for (const ctx of [{ path, storage: makeStorage(), now }, { path, storage: makeStorage(), now, reloading: true }]) {
+      assert.equal(isRecoverableChunkError({ request: { url: '/share/t?q=1' } }, { originalException: err }, ctx), false, `non-chunk passes through: ${err.message}`)
+      assert.deepEqual(scrubError({ request: { url: '/share/t?q=1' } }, { originalException: err }, ctx), { request: { url: '/share/[token]' } })
+    }
+  }
+  console.log(`ok  chunk errors: ${shapes.length} message shapes × ${guardCases.length} guard states, reloading, server and non-chunk pass-through`)
+}

@@ -1,4 +1,5 @@
 import type { init } from '@sentry/nuxt'
+import { canReload, isChunkLoadError, type StorageLike } from './chunk-reload.ts'
 
 // Error tracking (Sentry SDK → GlitchTip): the rules both sides share, so browser and server send the same, and nothing personal.
 // Used by sentry.client.config.ts and sentry.server.config.ts; checked by scripts/observability-check.ts.
@@ -44,6 +45,8 @@ export function scrubBreadcrumb<T extends Crumb>(crumb: T): T | null {
 
 interface SpanLike { description?: string, data?: Record<string, unknown> }
 interface ScrubbableEvent {
+  message?: string
+  exception?: { values?: Array<{ type?: string, value?: string }> }
   transaction?: string
   request?: { url?: string, query_string?: unknown, cookies?: unknown, data?: unknown }
   user?: { id?: unknown }
@@ -97,8 +100,41 @@ export function isConfigState(err: unknown): boolean {
   return [e.statusMessage, e.data?.code, e.data?.statusMessage].some(c => typeof c === 'string' && CONFIG_STATES.includes(c))
 }
 
-export function scrubError<T extends ScrubbableEvent>(event: T, hint?: { originalException?: unknown }): T | null {
-  return isClientError(hint?.originalException) || isConfigState(hint?.originalException) ? null : scrubEvent(event)
+export interface ChunkRecoveryContext {
+  path: string
+  storage?: StorageLike
+  now?: number
+  reloading?: boolean
+}
+
+function hasChunkLoadError(event: ScrubbableEvent, originalException?: unknown): boolean {
+  if (isChunkLoadError(originalException)) return true
+  if (isChunkLoadError(event.message)) return true
+  return Boolean(event.exception?.values?.some(v => isChunkLoadError(v?.value)))
+}
+
+// A stale-bundle chunk-load error is dropped on the client while recovery can still happen (a reload is in progress,
+// or the shared nuxt:reload guard has no unexpired entry for that path and sessionStorage is usable — which also covers
+// a transient 404 whose retry succeeds without reloading). It is sent when recovery failed (repeat inside the guard
+// window after reload, or sessionStorage blocked). Server events pass no context and are unchanged.
+export function isRecoverableChunkError(
+  event: ScrubbableEvent,
+  hint?: { originalException?: unknown },
+  ctx?: ChunkRecoveryContext,
+): boolean {
+  if (!ctx) return false
+  if (!hasChunkLoadError(event, hint?.originalException)) return false
+  if (ctx.reloading) return true
+  return canReload(ctx.path, ctx.storage, ctx.now)
+}
+
+export function scrubError<T extends ScrubbableEvent>(
+  event: T,
+  hint?: { originalException?: unknown },
+  chunkCtx?: ChunkRecoveryContext,
+): T | null {
+  if (isClientError(hint?.originalException) || isConfigState(hint?.originalException) || isRecoverableChunkError(event, hint, chunkCtx)) return null
+  return scrubEvent(event)
 }
 
 // Sentry JS v11 collects user info, cookies, headers, bodies, query strings and frame variables unless told not to.

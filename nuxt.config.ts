@@ -98,7 +98,8 @@ export default defineNuxtConfig({
     // the idle check (server/middleware/0.session-age.ts) reads only the cookie (review s1r r2).
     session: { password: '', cookie: { sameSite: 'lax', maxAge: SESSION_MAX_AGE }, sessionHeader: false }, // password: NUXT_SESSION_PASSWORD
     // NUXT_PUBLIC_SENTRY_ENVIRONMENT=staging | production, set per stack by the deploy; anything else sends no errors.
-    public: { sentryEnvironment: '' },
+    // NUXT_PUBLIC_SENTRY_DSN overrides the default browser DSN (used by local probes with a dummy DSN; never GlitchTip).
+    public: { sentryEnvironment: '', sentryDsn: '' },
     modelMode: 'mock', // NUXT_MODEL_MODE=live calls the AI provider (meta still accepted: server/utils/model-mode.ts)
     modelId: 'muse-spark-1.3', // NUXT_MODEL_ID
     imageModelId: 'muse-image-1.0', // NUXT_IMAGE_MODEL_ID
