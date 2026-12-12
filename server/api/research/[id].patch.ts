@@ -21,7 +21,7 @@ export default defineEventHandler(async (event) => {
   const passages = (db.prepare('select id, text from passages where document_id = ? order by ordinal').all(doc.id) as { id: string, text: string }[])
     .filter(p => !passageId || p.id === passageId)
   const match = findQuotePassage(passages, typeof pin.quote === 'string' ? pin.quote : '')
-  if (!match) throw createError({ statusCode: 422, statusMessage: 'BAD_PASSAGE', message: `Those words are not in ${passageId ? 'that passage' : 'the document'}. Copy a phrase (at least ${MIN_QUOTE_CHARS} characters) from the passage the note is about.` })
+  if (!match) throw createError({ statusCode: 422, statusMessage: 'BAD_PASSAGE', message: `Copy the exact words from ${passageId ? 'that passage' : 'the document'}. If a short quote repeats, include more of the sentence.` })
   const { passage, quote: stored } = match
   tx(() => {
     db.prepare('update research_notes set pin_document_id = ?, pin_passage_id = ?, pin_quote = ?, pinned_by = ?, pinned_at = ? where id = ?')

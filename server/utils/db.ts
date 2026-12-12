@@ -7,6 +7,7 @@ import type { RecheckState, StaleCitation } from './recheck'
 import { latestReleaseKey, previousReleaseKey } from '../../shared/utils/releases.ts'
 import { detectLanguage } from '../../shared/utils/language.ts'
 import { backfillFactLinks } from './fact-links-core.ts'
+import { quoteAttempts, quoteHits } from './quote.ts'
 import { defaultDocumentType, isDocumentType, isWorkState, roleOfType, workStateFor, type LibraryType, type WorkState } from '../../shared/utils/document-type.ts'
 
 // Bump when the schema changes; a mismatched local demo DB is rebuilt (it holds demo data only).
@@ -707,6 +708,7 @@ export function useDb() {
     }
     // Document metadata is normalised first; fact-link backfill then runs against a fully migrated library.
     migrateDocumentTypes(conn)
+    verifyPendingQuotes(conn)
     // Every fact belongs to entities (c184, fact_entities): facts from before the table, and any a crash left without one, are
     // linked by name here (a name-only stub page where no page has the subject's identity). Idempotent: once linked, nothing to do.
     {
@@ -925,6 +927,46 @@ function migrateDocumentTypes(conn: DatabaseSync) {
   }
 }
 
+// Revisit blocked evidence with the current matcher, on its cited version only. A hit never decides the candidate.
+function verifyPendingQuotes(conn: DatabaseSync) {
+  conn.exec('begin immediate')
+  try {
+    const rows = conn.prepare(`select e.id, e.project_id, e.fact_id, e.document_id, e.quote from evidence e
+      join facts f on f.id = e.fact_id and f.project_id = e.project_id
+      join documents d on d.id = e.document_id and d.project_id = e.project_id
+      where f.status = 'pending' and e.verified = 0 order by e.document_id, e.rowid`).all() as
+      { id: string, project_id: string, fact_id: string, document_id: string, quote: string }[]
+    const read = conn.prepare('select id, text from passages where document_id = ? and project_id = ? order by ordinal')
+    const verify = conn.prepare('update evidence set verified = 1, passage_id = ?, quote = ? where id = ?')
+    const audit = conn.prepare('insert into audit_events values (?, ?, ?, ?, ?, ?, ?, ?)')
+    type Change = { evidence_id: string, old_quote: string, new_quote: string }
+    const changed = new Map<string, { project: string, changes: Change[] }>()
+    let version: string | undefined
+    let passages: { id: string, text: string }[] = []
+    for (const row of rows) {
+      if (version !== row.document_id) {
+        version = row.document_id
+        passages = read.all(version, row.project_id) as typeof passages
+      }
+      const hit = findQuotePassage(passages, row.quote)
+      if (!hit) continue
+      verify.run(hit.passage.id, hit.quote, row.id)
+      if (!changed.has(row.fact_id)) changed.set(row.fact_id, { project: row.project_id, changes: [] })
+      changed.get(row.fact_id)!.changes.push({ evidence_id: row.id, old_quote: row.quote, new_quote: hit.quote })
+    }
+    for (const [id, { project, changes }] of changed) {
+      const [first, ...additional] = changes
+      const detail = additional.length ? { ...first, additional } : first
+      audit.run(newId('aud'), 'candidate.quote_verified', 'fact', id, SYSTEM_ACTOR, JSON.stringify(detail), now(), project)
+    }
+    conn.exec('commit')
+    if (changed.size) console.log(`[db] quotes: ${changed.size} pending candidates verified`)
+  } catch (e) {
+    conn.exec('rollback')
+    throw e
+  }
+}
+
 // A review re-run (server/utils/rerun-review.ts) still running when the database opens was cut by a restart. Defined here, not
 // there, so db.ts needs no other module to open (scripts/whats-new-check.ts opens it outside Nitro).
 export const RERUN_INTERRUPTED = 'Interrupted by a restart. Resume to read the rest.'
@@ -1088,35 +1130,55 @@ export function getFact(id: string) {
   return fact
 }
 
-// Facts with their evidence resolved to document + line range, for the UI.
-// latest_version > document_version means the citation points at an older version of the source (stale).
-export const MIN_QUOTE_CHARS = 8
-/** The raw quote check on a stored string: non-blank (>= MIN_QUOTE_CHARS non-space chars) and verbatim in a passage. */
+/** A stored quote already has a passage. Re-check the actual characters, including punctuation and case. */
 export function isVerbatimQuote(text: string, quote: string | null | undefined): boolean {
-  return !!quote && quote === quote.trim() && quote.replace(/\s/g, '').length >= MIN_QUOTE_CHARS && text.includes(quote)
+  return !!quote && quote === quote.trim() && text.includes(quote)
 }
+
+// Yield only the first spelling that matched, even if it is ambiguous. A looser retry must not rescue a repeated quote.
+// Version re-checks count all hits, while placement can stop at the first (long) or second (short).
+export function* passageQuoteHits<T extends { text: string }>(passages: T[], quote: string, options: {
+  recheck?: boolean, fold?: (p: T) => ReturnType<typeof foldQuoteText>, accept?: (text: string, quote: string) => boolean, selection?: boolean
+} = {}) {
+  for (const attempt of quoteAttempts(quote, options.recheck)) {
+    let matched = false
+    for (const passage of passages) {
+      for (const words of attempt.words) {
+        for (const hit of quoteHits(passage.text, words, options.fold?.(passage), { ...attempt, selection: options.selection })) {
+          if (!isVerbatimQuote(passage.text, hit) || (options.accept && !options.accept(passage.text, hit))) continue
+          matched = true
+          yield { passage, quote: hit, short: attempt.short }
+        }
+      }
+    }
+    if (matched) return
+  }
+}
+
 /** Returns the matched passage and the quote exactly as that passage writes it; callers must store that string, not the input.
  * Matching folds typography (smart quotes, dashes, …, line breaks, Markdown emphasis: see quoteMatches), and the result still
  * passes isVerbatimQuote against the raw passage. A quote must sit inside one passage (a paragraph or heading): one that runs
  * across a blank line is refused, the same as the reader refusing a selection over two passages.
- * `prefer`: the passage the quote was selected in, checked first so a phrase that repeats is cited where it was picked. */
-export function findQuotePassage<T extends { text: string, id?: string }>(passages: T[], quote: string | null | undefined, prefer?: string | null): { passage: T, quote: string } | undefined {
+ * Short quotes must match whole words exactly once in this version, or once in the passage a person selected (`prefer`). */
+export function findQuotePassage<T extends { text: string, id?: string }>(passages: T[], quote: string | null | undefined, prefer?: string | null, accept?: (text: string, quote: string) => boolean): { passage: T, quote: string } | undefined {
   const q = quote?.trim()
-  // The minimum counts the submitted words (folded, recomposed to NFC so é / 한 count once), so Markdown marks taken in around a short quote cannot pad it.
-  if (!q || foldQuoteText(q).str.normalize('NFC').replace(/\s/g, '').length < MIN_QUOTE_CHARS) return undefined
-  // A model quoting part of a sentence tends to capitalise its first letter ("His judgement…" for "…his judgement…") and end it
-  // with a full stop ("…does not let go." for "…does not let go, and…"). Only those two may differ, and only when the quote as
-  // given is nowhere; the hit is still the source's own characters. A changed edge must sit on a word boundary in the source,
-  // so "Pass near the edge." never cites "pass near the edge" inside "compass near the edge".
-  const starts = [{ q, start: false }, ...(/^\p{Lu}/u.test(q) ? [{ q: q.charAt(0).toLowerCase() + q.slice(1), start: true }] : [])]
-  const tries = [...starts.map(s => ({ ...s, end: false })), ...starts.filter(s => s.q.endsWith('.') && !s.q.endsWith('..')).map(s => ({ q: s.q.slice(0, -1), start: s.start, end: true }))]
-  for (const attempt of tries) {
-    for (const passage of [...passages.filter(p => prefer && p.id === prefer), ...passages]) {
-      for (const hit of quoteHits(passage.text, attempt.q, undefined, attempt)) if (isVerbatimQuote(passage.text, hit)) return { passage, quote: hit }
-    }
+  if (!q) return
+  // A person's selection (`prefer`) is tried alone first: a short quote there needs only to be once in that passage, and
+  // need not be a whole utterance (the person picked those words). Anything else is placed across the whole version.
+  const selected = prefer ? passages.find(p => p.id === prefer) : undefined
+  if (selected) {
+    const own = passageQuoteHits([selected], q, { accept, selection: true })
+    const mine = own.next().value
+    if (mine) return mine.short && own.next().value ? undefined : { passage: selected, quote: mine.quote }
   }
+  const hits = passageQuoteHits(passages, q, { accept })
+  const first = hits.next().value
+  if (!first || (first.short && hits.next().value)) return
+  return { passage: first.passage, quote: first.quote }
 }
 
+// Facts with their evidence resolved to document + line range, for the UI.
+// latest_version > document_version means the citation points at an older version of the source (stale).
 export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
   const d = useDb()
   const facts = d.prepare(`select f.*, (select name from users u where u.id = f.decided_by) decided_by_name,

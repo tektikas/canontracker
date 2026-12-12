@@ -86,6 +86,9 @@ Against your own disposable production instance, replace `<url>`, `<cwd>` and `<
 
 ```sh
 node scripts/samples-probe.mjs <url>
+node scripts/quote-check.ts
+node scripts/quote-probe.mjs <url>
+node scripts/short-quote-probe.mjs <port>   # after pnpm build, starts its own server, see below
 node scripts/guest-probe.mjs <url>
 node scripts/guest-clone-probe.mjs <url> <db>
 node scripts/isolation-probe.mjs <url> <cwd>/.data
@@ -117,6 +120,7 @@ The remaining normal HTTP probes take just `<url>`. `image-fetch-probe.mjs` take
 Common targeted regressions (HTTP probes take `<url>`):
 
 - `review-probe.mjs`: verified acceptance, blocked quotes, fingerprints and repeat requests.
+- `short-quote-probe.mjs` restarts an isolated server with blocked Turkish dialogue in its database. It checks that only pending evidence with a unique match is repaired and audited once, that Review accepts it and refuses an absent quote, and that **Add fact** can cite one of two matching paragraphs.
 - `save-drain-probe.mjs`: autosave/drain ordering, failure recovery and real draft writes through a VM seam; no browser.
 - `profile-probe.mjs`: profile/password changes, isolation and audit.
 - `tasks-probe.mjs`: review tasks, state transitions and audit.

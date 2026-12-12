@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
   if (!quote) throw fail(422, 'QUOTE_REQUIRED', 'Select the words in the source that say this.')
   const passages = db.prepare('select * from passages where document_id = ? order by ordinal').all(doc.id) as unknown as PassageRow[]
   const match = findQuotePassage(passages, quote, run?.passage_id ?? (typeof b.passage_id === 'string' ? b.passage_id : null))
-  if (!match) throw fail(422, 'UNVERIFIED_EVIDENCE', `The quote must be words from one paragraph of the source (curly quotes, dashes and line breaks may differ) and at least ${MIN_QUOTE_CHARS} characters, so it can back a fact.`)
+  if (!match) throw fail(422, 'UNVERIFIED_EVIDENCE', 'Select the exact words from one paragraph. If a short quote appears more than once there, select a longer phrase.')
   if (run && (run.document_id !== doc.id || !run.findings.some(f => f.kind === 'new' && norm(f.sentence) === norm(match.quote))))
     throw fail(422, 'NOT_A_NEW_FINDING', 'Only a “new” finding of that continuity check can go to review, quoting its sentence from the document it checked.')
   const passage = match.passage

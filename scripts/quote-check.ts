@@ -1,7 +1,8 @@
 // Self-check for quote folding (server/utils/quote.ts). Run: node scripts/quote-check.ts
 // Every hit must be the source's exact raw substring; absent quotes must find nothing.
 import assert from 'node:assert/strict'
-import { foldQuoteText, quoteHits, quoteMatches } from '../server/utils/quote.ts'
+import { foldQuoteText, quoteMatches } from '../server/utils/quote.ts'
+import { findQuotePassage, isVerbatimQuote } from '../server/utils/db.ts'
 import { emphasisRuns } from '../shared/utils/emphasis.ts'
 
 const one = (text: string, quote: string, want: string) => {
@@ -65,7 +66,7 @@ one('An escaped \\\\*real* pair still folds.', 'escaped \\\\real pair', 'escaped
 // A closing run adjoining the next word still closes the pair.
 one('*Bright*star shines all night.', 'Brightstar shines all night', '*Bright*star shines all night')
 one('__Old__ keeper waits at dawn.', 'Old keeper waits', '__Old__ keeper waits')
-// Marks taken in do not count toward the 8-char minimum (findQuotePassage counts the folded submitted quote): '**Arin**' is 4.
+// Marks taken in do not count toward the short-quote threshold: '**Arin**' is 4.
 assert.deepEqual(quoteMatches('**Arin** waits at sea.', 'Arin'), ['**Arin**'])
 assert.equal(foldQuoteText('Arin').str.replace(/\s/g, '').length, 4)
 // Dash runs: consecutive dashes are one run; two runs apart stay two tokens.
@@ -113,8 +114,6 @@ assert.deepEqual(quoteMatches('the compass near the edge', 'pass near the edge',
 assert.deepEqual(quoteMatches('let goats roam', 'let go', undefined, { end: true }), [])
 assert.deepEqual(quoteMatches('😀pass near 𝔸', 'pass near', undefined, { start: true, end: true }), ['pass near'])
 assert.deepEqual(quoteMatches('𝔸pass near', 'pass near', undefined, { start: true }), [], 'a letter outside the BMP is a word char')
-Object.assign(globalThis, { foldQuoteText, quoteHits, quoteMatches }) // db.ts reaches them as Nitro auto-imports
-const { findQuotePassage } = await import('../server/utils/db.ts')
 const harbor = [{ text: 'They dropped the compass near the edge of the harbor and let goats roam.' }]
 assert.equal(findQuotePassage(harbor, 'Pass near the edge.'), undefined, 'a lowered first letter must not land inside "compass"')
 assert.equal(findQuotePassage(harbor, 'Pass near the edge'), undefined)
@@ -122,6 +121,42 @@ assert.equal(findQuotePassage(harbor, 'The harbor and let go.'), undefined, 'a d
 assert.equal(findQuotePassage(harbor, 'Compass near the edge.')?.quote, 'compass near the edge')
 assert.equal(findQuotePassage([{ text: 'He said nobody would let go, and left.' }], 'Nobody would let go.')?.quote, 'nobody would let go')
 assert.equal(findQuotePassage([{ text: 'He said *nobody* would let go.' }], 'Nobody would let go.')?.quote, '*nobody* would let go.')
+// Short dialogue can ground a fact only where the words locate a single occurrence.
+const reply = { id: 'first', text: '— Evet.' }
+const twice = [reply, { ...reply, id: 'second' }]
+assert.equal(findQuotePassage([reply], 'Evet.')?.quote, 'Evet.')
+assert.equal(isVerbatimQuote(reply.text, 'Evet.'), true)
+assert.equal(isVerbatimQuote(reply.text, ' Evet.'), false)
+assert.equal(isVerbatimQuote(reply.text, ''), false)
+for (const q of ['"Evet."', '“Evet.”', '«Evet.»', "'Evet.'", '‘Evet.’'])
+  assert.equal(findQuotePassage([reply], q)?.quote, 'Evet.', q)
+for (const text of ['“Evet.”', '«Evet.»', '„Evet.‟', '- Evet.'])
+  assert.equal(findQuotePassage([{ text }], 'Evet.')?.quote, 'Evet.')
+one('«Evet.»', '"Evet."', '«Evet.»')
+one('‹Evet.›', "'Evet.'", '‹Evet.›')
+assert.equal(findQuotePassage([reply, { text: '«Evet.»' }], '"Evet."')?.quote, '«Evet.»', 'prefer the wrapped hit')
+assert.equal(findQuotePassage([reply], '“Evet.»'), undefined, 'never strip mismatched marks')
+assert.equal(findQuotePassage(twice, 'Evet.'), undefined)
+assert.equal(findQuotePassage(twice, '"Evet."'), undefined)
+assert.equal(findQuotePassage(twice, 'Evet.', 'second')?.passage.id, 'second')
+assert.equal(findQuotePassage([{ id: 'one', text: 'Evet. Evet.' }], 'Evet.', 'one'), undefined)
+assert.equal(findQuotePassage([{ text: 'Evet. Evet. evet.' }], 'Evet.'), undefined, 'an ambiguous hit must stop retries')
+for (const text of ['Hevet.', 'HEvet.', '5Evet.', 'H*Evet.*', '*HEvet.*', 'Evet.5', 'Evet.a'])
+  assert.equal(findQuotePassage([{ text }], 'Evet.'), undefined, text)
+assert.equal(findQuotePassage([{ text: 'Evet2' }], 'Evet'), undefined)
+// A short quote is a whole utterance, never a scrap of a sentence (mcp-probe's "It is" from a lore line).
+for (const [text, q] of [['It is the oldest faction.', 'It is'], ['Thomas says it is fine.', 'it is'], ['The bell rang twice.', 'rang'], ['Evet dedi ve gitti.', 'Evet']])
+  assert.equal(findQuotePassage([{ text }], q), undefined, `scrap: ${q}`)
+for (const [text, q, want] of [['Muhabir sordu. — Evet. Hepsi güvende.', 'Evet.', 'Evet.'], ['“Shan’t,” said Alice.', 'Shan’t,', 'Shan’t,'], ['— Evet — dedi Thomas.', 'Evet', 'Evet'], ['Peaugh!', 'Peaugh!', 'Peaugh!']])
+  assert.equal(findQuotePassage([{ text }], q)?.quote, want, `utterance: ${text}`)
+assert.equal(findQuotePassage([reply], 'Hayır.'), undefined)
+assert.equal(findQuotePassage([reply], 'Kimse gelmedi.'), undefined)
+assert.equal(findQuotePassage([{ text: '… insanlar …' }], 'İnsanlar')?.quote, 'insanlar')
+assert.equal(findQuotePassage([{ text: 'insanla insanla' }], 'İnsanla'), undefined, 'lowercasing İ cannot pad a short quote')
+assert.equal(findQuotePassage([{ text: '… ışık söndü …' }], 'Işık söndü')?.quote, 'ışık söndü')
+assert.equal(findQuotePassage([{ text: '… insanlar …' }], 'Insanlar')?.quote, 'insanlar')
+assert.equal(findQuotePassage([{ text: 'ılık ilık' }], 'Ilık'), undefined, 'both lower-case readings count')
+console.log('ok  short quotes: unique whole words, preferred passage, matching wrappers and Turkish initials')
 // A quote that cuts an emphasis pair (selected from inside the italics on past them) cites the whole emphasised words, so the
 // stored quote never holds a lone delimiter and re-folds to the source on every later check.
 const memoir = '_Being a reprint from the Reminiscences of_ JOHN H. WATSON, M.D.'

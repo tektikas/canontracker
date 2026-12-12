@@ -92,8 +92,16 @@ assert.equal(r5.status, 200, JSON.stringify(r5.data))
 assert.equal((await evidenceOf(r5.data.id)).quote, 'The `*never*` flag stays disabled')
 ok('Add fact: * inside a code span is typed as is', 'The `*never*` flag stays disabled')
 
-// Unpaired marks and code-span marks are text, the minimum counts the typed words, and separate dash runs stay separate.
-for (const [label, passage, quote] of [['unpaired * typed without it', star, '2 3 equals six today'], ['4-char quote padded by ** marks', bold, 'Arin'], ['two dash runs typed as one', dashes, '2-3 equals five today'], ['code-span * typed without it', code, 'The `never` flag stays disabled all night']]) {
+// Emphasis cannot pad a short name past the uniqueness check. A selection identifies the intended occurrence.
+const name = fact({ quote: 'Arin', subject: 'Arin', statement: 'Arin waits at sea.' })
+assert.equal((await a('/api/facts', { method: 'POST', body: name })).status, 422)
+const selected = await a('/api/facts', { method: 'POST', body: { ...name, passage_id: bold.id } })
+assert.equal(selected.status, 200)
+assert.equal((await evidenceOf(selected.data.id)).quote, '**Arin**')
+ok('Add fact: the selected short name keeps the source emphasis')
+
+// Unpaired marks and code-span marks are text, and separate dash runs stay separate.
+for (const [label, passage, quote] of [['unpaired * typed without it', star, '2 3 equals six today'], ['two dash runs typed as one', dashes, '2-3 equals five today'], ['code-span * typed without it', code, 'The `never` flag stays disabled all night']]) {
   const r = await a('/api/facts', { method: 'POST', body: fact({ passage_id: passage.id, quote, statement: `Refused ${label}.` }) })
   assert.equal(r.status, 422, `${label}: ${JSON.stringify(r.data)}`)
   ok(`Add fact: ${label} is refused`, r.status)

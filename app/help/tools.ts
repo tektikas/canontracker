@@ -273,6 +273,7 @@ export default [
         title: 'What it records',
         points: [
           'Every event is kept; nothing is changed or removed, and superseded facts stay in history.',
+          'When CanonTracker finds a previously blocked quote in its source, the log records the match. The candidate still needs a decision in **Review**.',
           'Actions done through an agent token are still the person’s own, marked with "via agent" and the token’s name. Agents never make canon decisions; older decisions made through an agent keep their mark.',
           'Things the system does for you are kept too: a candidate rejected automatically because its source got a new version (**Rejected automatically**, decided by no person), candidates an owner’s review re-run closed, and every reopening. Language changes (the project’s language, re-phrased candidates, translated canon), story calendar changes and timeline changes are kept with who made them.',
           'Loading a sample clears the project but keeps its trail; links to things the reset removed say "(removed by reset)".',

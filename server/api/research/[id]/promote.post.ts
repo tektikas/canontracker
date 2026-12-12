@@ -74,7 +74,7 @@ export default defineEventHandler(async (event) => {
     const passages = db.prepare('select id, text from passages where document_id = ? order by ordinal').all(docId) as { id: string, text: string }[]
     const match = findQuotePassage(passages, quote)
     // Throwing rolls the transaction back, so a refused promote leaves no basis document behind either.
-    if (!match) throw fail(422, 'UNVERIFIED_EVIDENCE', `The quote must be words from the research note (its answer, a claim or a source quote), at least ${MIN_QUOTE_CHARS} characters, within one paragraph.`)
+    if (!match) throw fail(422, 'UNVERIFIED_EVIDENCE', 'Copy the exact words from one paragraph of the research note. If a short quote repeats, include more of the sentence.')
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
       origin, model_id, created_at, created_by, project_id, speaker) values (?, ?, ?, ?, ?, null, ?, ?, ?, ?, ?, 'pending', null, ?, ?, ?, ?, ?, ?)`)
       .run(factId, kind, subject, predicate, object, statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision, `research:${note.id}`, note.model_id, now(), access().user.id, pid(), speaker)

@@ -60,11 +60,8 @@ export async function suggestCalendar(projectId: string) {
     const passages = db.prepare('select id, text from passages where document_id = ? and project_id = ? order by ordinal').all(doc.id, projectId) as { id: string, text: string }[]
     const r = await suggestCalendarFromText({ id: doc.id, title: doc.title, text: doc.content }, (quote) => {
       // Word for word, and on word edges: a quote cut inside a word or a number ("2 March 2031" of "12 March 2031") is none.
-      for (const passage of passages) {
-        const hit = findQuotePassage([passage], quote)
-        if (hit && quoteAtWordEdges(passage.text, hit.quote)) return { quote: hit.quote, document_id: doc.id, passage_id: passage.id }
-      }
-      return null
+      const hit = findQuotePassage(passages, quote, null, quoteAtWordEdges)
+      return hit ? { quote: hit.quote, document_id: doc.id, passage_id: hit.passage.id } : null
     }, p.language)
     tx(() => {
       // No suggestion, or its document was set to reference while the AI was reading (checked in this transaction): none.

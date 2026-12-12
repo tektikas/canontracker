@@ -68,7 +68,8 @@ export default [
         title: 'What may differ',
         text: 'Writers retype quotes, and editors change typography, so the check ignores a few things. The citation always stores the source\'s exact characters, not the ones you typed.',
         points: [
-          'Curly and straight quote marks.',
+          'Curly quotes, straight quotes and guillemets. If the words have matching quotation marks around them, they can also match dialogue introduced by a dash.',
+          'A capital letter at the start of a quote can match a lowercase letter in the source, including Turkish İ and I.',
           'Dashes: an em dash, an en dash and `--` all match, with or without spaces around them.',
           'An ellipsis character and three dots.',
           'Line breaks and runs of spaces.',
@@ -80,7 +81,7 @@ export default [
         points: [
           'A quote that isn\'t in the passage, with any other word changed, added or missing.',
           'A quote that crosses a blank line: it must come from one paragraph.',
-          'A quote shorter than 8 characters, which is too short to back a fact.',
+          'A quote under 8 characters must match whole words exactly once in that version. With **Add fact**, it only needs to appear once in the paragraph you selected. If it repeats there, select a longer phrase.',
         ],
       },
       {

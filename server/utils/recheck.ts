@@ -25,13 +25,13 @@ export interface StaleCitation {
  * still verbatim in its passage), and, when that is exactly once, the passage and the quote as that passage writes it.
  * `fold`: the caller's folds of the passages (each folded once, however many quotes are looked up). */
 export function quoteOccurrences<T extends { text: string }>(passages: T[], quote: string, fold?: (p: T) => ReturnType<typeof foldQuoteText>): { count: number, passage?: T, quote?: string } {
-  const q = foldQuoteText(quote).str
-  const hits = passages.flatMap((p) => {
-    const t = fold?.(p)
-    if (t && !t.str.includes(q)) return []
-    return quoteMatches(p.text, quote, t).filter(m => isVerbatimQuote(p.text, m)).map(m => ({ p, q: m }))
-  })
-  return hits.length === 1 ? { count: 1, passage: hits[0]!.p, quote: hits[0]!.q } : { count: hits.length }
+  let count = 0
+  let found: { passage: T, quote: string } | undefined
+  for (const hit of passageQuoteHits(passages, quote, { recheck: true, fold })) {
+    count++
+    found ??= { passage: hit.passage, quote: hit.quote }
+  }
+  return count === 1 ? { count, ...found } : { count }
 }
 
 // A document version is immutable (new text = new id), so where a quote sits in it never changes: remembered per

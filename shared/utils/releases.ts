@@ -25,6 +25,13 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.9',
+    date: '2026-12-12',
+    items: [
+      { title: 'Short quotes can be accepted', text: 'A candidate that quotes a short line, such as a one-word answer in dialogue, can now be accepted when that line appears once in its source.' },
+    ],
+  },
+  {
     version: '1.1.7',
     date: '2026-12-09',
     items: [

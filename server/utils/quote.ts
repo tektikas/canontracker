@@ -7,7 +7,10 @@
 
 import { emphasisPairs } from '../../shared/utils/emphasis.ts'
 
-const FOLD: Record<string, string> = { '‘': '\'', '’': '\'', '‚': '\'', '‛': '\'', '“': '"', '”': '"', '„': '"', '‟': '"', '…': '...' }
+const FOLD: Record<string, string> = {
+  '‘': "'", '’': "'", '‚': "'", '‛': "'", '‹': "'", '›': "'",
+  '“': '"', '”': '"', '„': '"', '‟': '"', '«': '"', '»': '"', '…': '...',
+}
 const DASH = /[-‐‑‒–—―−]/
 const DROP = /[­​﻿]/
 
@@ -64,9 +67,52 @@ const folded = (raw: string) => {
   return f
 }
 
+// Count the characters as submitted (NFC so é / 한 count once). Emphasis added back around a hit cannot pad it.
+const MIN_QUOTE_CHARS = 8
+export const isShortQuote = (q: string) => folded(q).str.normalize('NFC').replace(/\s/g, '').length < MIN_QUOTE_CHARS
+
+// In a new version, dialogue in quotation marks may be written with a dash. Only drop one matching outer pair.
+const PAIRS: Record<string, string> = { '"': '"', '“': '”', '«': '»', "'": "'", '‘': '’' }
+export function quoteForms(quote: string) {
+  const inner = PAIRS[quote[0]!] === quote.at(-1) ? quote.slice(1, -1).trim() : ''
+  return inner ? [quote, inner] : [quote]
+}
+
+// Try a model's capitalised first letter and added full stop only after the given words have no hit.
+// The two lower-case readings of I have equal priority. Re-checking an existing citation only allows typography changes.
+export function* quoteAttempts(quote: string, recheck = false) {
+  for (const original of quoteForms(quote)) {
+    const forms = [original]
+    if (!recheck && original.length > 1 && original.endsWith('.') && !original.endsWith('..')) forms.push(original.slice(0, -1))
+    for (const q of forms) {
+      const short = isShortQuote(q)
+      const droppedStop = q !== original
+      const edges = { short, droppedStop, end: short || droppedStop }
+      yield { ...edges, words: [q], start: short }
+      if (recheck) continue
+      const first = q.match(/^\p{Lu}/u)?.[0]
+      if (first) {
+        const initials = new Set([first.toLowerCase(), first.toLocaleLowerCase('tr')])
+        yield { ...edges, words: [...initials].map(c => c + q.slice(first.length)), start: true }
+      }
+    }
+  }
+}
+
 // A letter, digit, mark or _ just before / after a hit (two UTF-16 units read, so a neighbour outside the BMP is one code point).
 const WORD_BEFORE = /[\p{L}\p{N}\p{M}_]$/u
 const WORD_AFTER = /^[\p{L}\p{N}\p{M}_]/u
+interface QuoteEdges { start?: boolean, end?: boolean, droppedStop?: boolean, short?: boolean, selection?: boolean }
+
+// On folded text (quote marks are " or ', dashes -, whitespace one space). Opens: the passage start, or after sentence
+// punctuation, an opening quote mark, bracket or dash. Closes: ends with sentence punctuation, or is followed by a closing
+// quote mark or bracket (a comma may sit before it), a dash, or the passage end.
+const UTTERANCE_OPEN = /(?:^|[.!?:;"'([-])[ "'([-]*$/
+const UTTERANCE_CLOSE = /^(?:[.!?,;:]?["')\]]| ?-| *$)/
+function wholeUtterance(str: string, from: number, to: number): boolean {
+  return UTTERANCE_OPEN.test(str.slice(0, from))
+    &&(/[.!?]$/.test(str.slice(from, to)) || UTTERANCE_CLOSE.test(str.slice(to, to + 4)))
+}
 
 /**
  * Every place `quote` occurs in `text` under folding, as the exact raw substring of `text` (overlapping hits counted).
@@ -74,7 +120,7 @@ const WORD_AFTER = /^[\p{L}\p{N}\p{M}_]/u
  * `t`: `text` already folded (foldQuoteText), for a caller that keeps its own folds.
  * `edges`: a hit must start (start) / end (end) at a word boundary in `text`, so a retried quote cannot land inside a word.
  */
-export function quoteMatches(text: string, quote: string, t: Folded = folded(text), edges?: { start?: boolean, end?: boolean }): string[] {
+export function quoteMatches(text: string, quote: string, t: Folded = folded(text), edges?: QuoteEdges): string[] {
   return [...quoteHits(text, quote, t, edges)]
 }
 
@@ -92,12 +138,19 @@ function widen(text: string, t: Folded, s: number, e: number, q: string): readon
 }
 
 /** quoteMatches one hit at a time, for a caller that stops at the first it can use (repetitive text has a hit per word). */
-export function* quoteHits(text: string, quote: string, t: Folded = folded(text), edges?: { start?: boolean, end?: boolean }): Generator<string> {
+export function* quoteHits(text: string, quote: string, t: Folded = folded(text), edges?: QuoteEdges): Generator<string> {
   const q = folded(quote).str // once per quote, not once per passage tried (extraction: candidates × passages)
   if (!q) return
   for (let i = t.str.indexOf(q); i !== -1; i = t.str.indexOf(q, i + 1)) {
     const s0 = t.start[i]!
     const e0 = t.end[i + q.length - 1]!
+    // Test the actual hit before widening. Italics around a phrase cannot turn part of a word into a whole word.
+    if (edges?.start && WORD_BEFORE.test(t.str.slice(Math.max(0, i - 2), i))) continue
+    if (edges?.end && WORD_AFTER.test(t.str.slice(i + q.length, i + q.length + 2))) continue
+    // A real full stop already had its turn. Dropping it must not evade the edge check in "Evet.5".
+    if (edges?.droppedStop && t.str[i + q.length] === '.') continue
+    // A short quote must be a whole utterance ("— Evet.", "“Shan't,” said…"), never a scrap cut from a sentence ("It is").
+    if (edges?.short && !edges.selection && !wholeUtterance(t.str, i, i + q.length)) continue
     let s = s0
     let e = e0
     // Emphasis marks hugging the hit are taken in, so "Lantern is" cites "*Lantern* is", not "Lantern* is".

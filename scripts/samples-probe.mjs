@@ -155,7 +155,8 @@ check('Broken Tide project untouched', [btRow.documents, btRow.pending, btRow.ca
 // candidates (recorded mode); accept every verified one and scan. Expected counts come from the set's own files, and in
 // recorded mode the review queue and the scan's rule-based conflicts are fixed by the recording (OUTCOME).
 const asset = (set, f) => JSON.parse(readFileSync(new URL(`../server/assets/${set}/${f}`, import.meta.url), 'utf8'))
-const OUTCOME = { oz: { pending: 859, unverified: 3, conflicts: 0 }, alice: { pending: 245, unverified: 1, conflicts: 0 } }
+// Unique replies ("Peaugh!", "Shan’t,") and the two Oz lines with added quotation marks now verify.
+const OUTCOME = { oz: { pending: 859, unverified: 0, conflicts: 0 }, alice: { pending: 245, unverified: 0, conflicts: 0 } }
 for (const [set, name] of [['oz', 'The Oz books (sample)'], ['alice', 'Alice (sample)']]) {
   const manifest = asset(set, 'manifest.json')
   const pages = asset(set, 'entities.json')

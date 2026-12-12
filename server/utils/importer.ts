@@ -379,7 +379,9 @@ function judgePendingCandidates(key: string, documentId: string, version: number
     const o = outcome.get(r.fact_id) ?? outcome.set(r.fact_id, { statement: r.statement, supported: false, lost: [] }).get(r.fact_id)!
     const pair = r.verified && r.passage_id ? pairOf(r.document_id, r.passage_id) : undefined
     let hit: { passage?: typeof passages[number], quote?: string } = quoteOccurrences(passages, r.quote)
-    if (!hit.passage && pair?.to) hit = findQuotePassage([pair.to], r.quote) ?? {}
+    // A diff pairing is not a person's selection. It cannot disambiguate a short quote.
+    if (!hit.passage && quoteForms(r.quote).some(isShortQuote)) hit = findQuotePassage(passages, r.quote) ?? {}
+    else if (!hit.passage && pair?.to) hit = findQuotePassage([pair.to], r.quote) ?? {}
     if (hit.passage && hit.quote) {
       move.run(documentId, hit.passage.id, hit.quote, r.id)
       audit('candidate.evidence_moved', 'fact', r.fact_id, {
