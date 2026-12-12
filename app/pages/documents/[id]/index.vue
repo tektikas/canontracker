@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { docKind } = useDocKinds()
+const { label, medium } = useDocumentTypes()
 const route = useRoute()
 const me = useMe()
 const editor = computed(() => canEdit(me.value))
@@ -107,19 +107,19 @@ const generator = ref<{ open: () => void }>()
 // Create entity from this document (c169): the AI's page proposal, sent to Review by the person.
 const fromDoc = ref<{ open: (d: { id: string, title: string }) => void }>()
 // Change type (c190): the same dialog as the Library's. The AI starts reading the document again when it moves back to Works or World.
-const typeDlg = ref<{ open: (d: { id: string, title: string, type: LibraryType, work_state: WorkState | null }[]) => void }>()
-const docType = computed(() => (doc.value?.type ? { type: doc.value.type, state: doc.value.work_state ?? null, text: documentTypeText(doc.value.type, doc.value.work_state) } : null))
+const typeDlg = ref<{ open: (d: { id: string, title: string, kind: string, origin: string, type: LibraryType, work_state: WorkState | null }[]) => void }>()
+const docType = computed(() => (doc.value?.type ? { type: doc.value.type, state: doc.value.work_state ?? null, text: label({ ...doc.value, type: doc.value.type }), icon: typeIcon({ ...doc.value, type: doc.value.type }) } : null))
 const typed = ref<{ ok: string | null, failed: string | null }>()
 // The notice is about the document it was made on: another document (the version picker, a link) starts without it.
 watch(() => route.params.id, () => { typed.value = undefined })
-const changeType = () => { if (doc.value && docType.value) typeDlg.value?.open([{ id: doc.value.latest.id, title: doc.value.title, type: docType.value.type, work_state: docType.value.state }]) }
+const changeType = () => { if (doc.value && docType.value) typeDlg.value?.open([{ id: doc.value.latest.id, title: doc.value.title, kind: doc.value.kind, origin: doc.value.origin, type: docType.value.type, work_state: docType.value.state }]) }
 // What changed here is told to the Library (client-side state): back on a Library still filtered on the old type, it clears the
 // filter and says so rather than hiding the document (library.vue, `movedOnPage`).
 const movedOnPage = useState<{ id: string, title: string, text: string }[]>('library-type-moved', () => [])
 async function typeChanged(r: TypeChange) {
-  movedOnPage.value = r.changed.filter(c => c.outcome !== 'failed').map(c => ({ id: c.id, title: c.title, text: documentTypeText(c.type_to, c.state_to) }))
+  movedOnPage.value = r.changed.filter(c => c.outcome !== 'failed').map(c => ({ id: c.id, title: c.title, text: label({ type: c.type_to, work_state: c.state_to, kind: c.kind_to }) }))
   for (const c of r.changed) if (c.extraction) extractions.track(c.id, c.extraction, { title: c.title })
-  typed.value = typeChangeText(r) // a failed document is said here, with its reason, never closed silently
+  typed.value = typeChangeText(r, medium.value) // a failed document is said here, with its reason, never closed silently
   await Promise.all([refresh(), refreshNuxtData('stats')])
 }
 const undo = ref('')
@@ -277,10 +277,9 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     </nav>
     <UiPageHeader :title="doc.title">
       <span class="meta">
-        <UiBadge><UiIcon :name="docKind(doc.kind).icon" :size="12" />{{ docKind(doc.kind).label }}</UiBadge>
         <template v-if="docType">
-          <button v-if="editor" type="button" class="type-badge" :title="`${docType.text}. Change type`" :aria-label="`${docType.text}. Change type`" data-test="doc-type" @click="changeType"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'">{{ docType.text }}</UiBadge></button>
-          <span v-else data-test="doc-type"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'">{{ docType.text }}</UiBadge></span>
+          <button v-if="editor" type="button" class="type-badge" :title="`${docType.text}. Change type`" :aria-label="`${docType.text}. Change type`" data-test="doc-type" @click="changeType"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'"><UiIcon :name="docType.icon" :size="12" />{{ docType.text }}</UiBadge></button>
+          <span v-else data-test="doc-type"><UiBadge :tone="docType.type === 'works' ? 'accent' : 'neutral'"><UiIcon :name="docType.icon" :size="12" />{{ docType.text }}</UiBadge></span>
           <button v-if="editor" type="button" class="type-change small" data-test="doc-change-type" @click="changeType">Change type</button>
           <UiButton v-if="editor && latest" size="sm" icon="entities" data-test="doc-create-entity" title="The AI lists the entities this document mentions and finds each one’s facts; they go to Review as candidates" @click="fromDoc?.open({ id: doc.latest.id, title: doc.title })">Create entity</UiButton>
         </template>
@@ -418,8 +417,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
     <div class="layout">
       <UiPanel class="doc">
         <ReaderTools :content="doc.content" :passages="doc.passages" :target="readerBox" />
-        <p v-if="annotate" class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="canon" :size="14" />Select words to add a fact, an entity or a note, to research them or to check their continuity. <span class="hide-sm">Then press <kbd>F</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>R</kbd> or <kbd>C</kbd>.</span></p>
-        <p v-else class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="research" :size="14" />Select words to research them or check their continuity. <span class="hide-sm">Then press <kbd>{{ keyLabel('reader.research') }}</kbd> or <kbd>{{ keyLabel('reader.continuity') }}</kbd>.</span></p>
+        <p v-if="annotate" class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="canon" :size="14" />Select words to add a fact, an entity or a note, to research them or to check their continuity. <span class="key-hint">Then press <kbd>F</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>R</kbd> or <kbd>C</kbd>.</span></p>
+        <p v-else class="small faint hint" :class="{ known: doc.facts.length || doc.notes.length }"><UiIcon name="research" :size="14" />Select words to research them or check their continuity. <span class="key-hint">Then press <kbd>{{ keyLabel('reader.research') }}</kbd> or <kbd>{{ keyLabel('reader.continuity') }}</kbd>.</span></p>
         <div ref="readerBox">
           <PassageReader :doc="doc" :active="active" :quote="activeQuote" :also="alsoQuotes" :annotate="annotate" research :notes="doc.notes" @saved="onSaved" @notes="showNotes" />
         </div>

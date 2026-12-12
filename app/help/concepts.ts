@@ -179,7 +179,7 @@ export default [
         title: 'How far impact reaches',
         text: 'Impact stays inside accepted canon and stops at 2 hops.',
         points: [
-          '1 hop: documents of any kind that cite the changed fact, and canon facts that share a name with it. Documents are grouped by kind.',
+          '1 hop: documents that cite the changed fact, and canon facts that share a name with it. Documents are grouped by their Library type.',
           '2 hops: scenes that cite one of those related facts.',
           'Every item shows its path from the changed fact, the evidence it rests on and why it is listed.',
           'An empty result reads "No impact found within 2 hops". That is not a promise that nothing else is affected.',
@@ -374,7 +374,7 @@ export default [
           'Critic: the AI critic, a second AI reading of a candidate, shown in Review as an **AI note** (no issue found, reject or needs edit). Advice, not a check; you decide.',
           'Entity: a page per character, place, item, faction or event, filed for every name in canon or made by hand.',
           'Evidence: the quote and passage a fact cites.',
-          'Folder: a Library label that groups documents, two levels deep. It never changes a document\'s text.',
+          'Folder: a group of documents in the Library. Folders can be two levels deep. Moving a document leaves its text intact.',
         ],
       },
       {
@@ -400,7 +400,7 @@ export default [
           'Story calendar: a project setting that shows and takes story times as real dates, or your world’s own months and years, instead of `D1`, `D2`. It only changes how times read. See [Projects](/help/projects).',
           'Story time: when something happens in the story, as `D3 14:00` or day-only `D3`. Days can be 0 or negative for backstory. A story calendar shows them as dates instead.',
           'Superseded: an older version of a canon fact that an applied change replaced. Kept, never deleted.',
-          'Tag: a coloured Library label on documents. It never changes a document\'s text.',
+          'Tag: a way to group documents across folders in the Library. Adding a tag leaves the text intact.',
           'Translate canon: the AI proposes new wording for canon facts that aren’t in the project’s language; each fact changes only when a person confirms it, as a new version of that fact. See [Projects](/help/projects).',
           'Task: a document to re-read after a change was applied, with an owner and a status.',
           'Timeline: the main story or a branch of it. A project without branches has only the **Main timeline**. See [Timelines](/help/timelines).',

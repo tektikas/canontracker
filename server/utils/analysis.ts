@@ -263,6 +263,21 @@ export function parseImpact(raw: string | null): ImpactItem[] {
     .map(i => (i.target_type === 'scene' ? { ...i, target_type: 'document' as const, kind: i.kind ?? 'scene' } : i as ImpactItem))
 }
 
+// A proposal keeps its original paths and evidence. Resolve the labels at read time so a type change
+// also updates old proposals, including impacts stored before the Library had types.
+export function impactReader() {
+  const find = useDb().prepare('select type, work_state, kind from documents where project_id = ? and id = ?')
+  type Source = Pick<DocumentRow, 'kind'> & DocumentTypeInfo
+  const sources = new Map<string, Source>()
+  return (raw: string | null) => parseImpact(raw).map(item => {
+    if (item.target_type !== 'document') return item
+    const source = sources.get(item.target_id) ?? find.get(pid(), item.target_id) as unknown as Source | undefined
+    if (!source) return item
+    sources.set(item.target_id, source)
+    return { ...item, ...source }
+  })
+}
+
 // Bounded impact: accepted canon only, max 2 hops (changed fact -> fact sharing an entity -> document citing it). Every
 // document kind counts (scenes, lore, quests, dialogue, recordings…), one item per document (by file, not per version).
 // Documents come first, grouped by kind in DOCUMENT_KINDS order (story text first), then the related facts.

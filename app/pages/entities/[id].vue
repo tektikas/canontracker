@@ -274,7 +274,7 @@ const ago = (iso: string) => {
   return mins < 60 ? rtf.format(-mins, 'minute') : mins < 1440 ? rtf.format(-Math.round(mins / 60), 'hour') : rtf.format(-Math.round(mins / 1440), 'day')
 }
 const calendar = useStoryCalendar() // the timeline's axis note and its times
-const { docKind } = useDocKinds() // "Chapter" in a prose project, as the Library says
+const { standing: sourceLabel } = useDocumentTypes()
 // The details card: with nothing filled in, one line instead of a column of dashes (c191f).
 const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.value!.fields[k]?.trim()))
 </script>
@@ -560,8 +560,7 @@ const fieldsEmpty = computed(() => !!e.value && fieldKeys.value.every(k => !e.va
           <header class="app-head">
             <UiIcon name="file" :size="16" />
             <NuxtLink :to="`/documents/${d.id}`" class="app-title">{{ d.title }}</NuxtLink>
-            <UiBadge>{{ docKind(d.kind).label }}</UiBadge>
-            <UiBadge class="standing" :title="`${d.title}: ${sourceStandingText(d.type, d.work_state)} in the Library.`">{{ sourceStandingText(d.type, d.work_state) }}</UiBadge>
+            <UiBadge class="standing" :title="`${d.title}: ${sourceLabel(d)} in the Library.`"><UiIcon :name="typeIcon(d)" :size="12" />{{ sourceLabel(d) }}</UiBadge>
             <span class="small faint">{{ counted(d.passages.length, 'passage') }}</span>
           </header>
           <ol class="passages">

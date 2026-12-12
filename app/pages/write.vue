@@ -6,12 +6,13 @@ useHead({ title: 'Write · CanonTracker' })
 const route = useRoute()
 const router = useRouter()
 const editor = computed(() => canEdit(useMe().value))
-const KINDS = [['scene', 'Scene'], ['lore', 'Lore'], ['character', 'Character'], ['location', 'Location'], ['quest', 'Quest'], ['dialogue', 'Dialogue'], ['other', 'Other']] as const
+const choice = reactive<{ type: LibraryType, state: WorkState, kind: WorldKind | null }>({ type: 'works', state: 'draft', kind: null })
+const me = useMe()
 
 const f = reactive({ title: '', kind: 'scene', content: '' })
 const draftId = ref<string | null>(null)
 // base: the version the text came from (null = unknown, an older draft); latest: the newest version now.
-const editing = ref<{ id: string, title: string, base: number | null, baseId: string | null, latest: number } | null>(null)
+const editing = ref<{ id: string, title: string, base: number | null, baseId: string | null, latest: number, source: DocumentTypeInfo } | null>(null)
 const stale = computed(() => !!editing.value && editing.value.base !== editing.value.latest)
 const loading = ref(true)
 const loadError = ref('')
@@ -34,7 +35,13 @@ onMounted(async () => {
       if (q.draft !== d.id) router.replace({ query: { draft: d.id } })
       if (d.filename) {
         const full = await $fetch(`/api/drafts/${d.id}`)
-        if (full.document) editing.value = { id: full.document.id, title: full.document.title, base: full.base?.version ?? null, baseId: full.base?.id ?? null, latest: full.document.version }
+        if (full.document) editing.value = { source: full.document, id: full.document.id, title: full.document.title, base: full.base?.version ?? null, baseId: full.base?.id ?? null, latest: full.document.version }
+      } else {
+        // Drafts predate Type. Restore the choice in this tab, or start from the draft’s existing label.
+        const [type, state] = (sessionStorage.getItem(`draft-type:${d.id}`) ?? '').split(':')
+        choice.type = isDocumentType(type) ? type : defaultDocumentType(null, d.kind)
+        choice.state = isWorkState(state) ? state : 'draft'
+        choice.kind = isWorldKind(d.kind) ? d.kind : null
       }
     }
   } catch (e) {
@@ -46,6 +53,12 @@ onMounted(async () => {
   await nextTick()
   body.value?.focus()
 })
+
+watch([choice, draftId], () => {
+  if (loading.value || editing.value) return
+  f.kind = choice.type === 'world' && choice.kind ? choice.kind : 'scene'
+  if (draftId.value) sessionStorage.setItem(`draft-type:${draftId.value}`, `${choice.type}:${choice.state}`)
+}, { flush: 'sync' })
 
 // Autosave is one drain: one request at a time, and changes made while it runs are saved right after. persist() returns
 // that drain, which resolves only once nothing is in flight and nothing is unsaved, or rejects when a save fails.
@@ -135,7 +148,8 @@ async function saveToStory(anyway: true | undefined = undefined) {
     await persist()
     // Never save an older copy of the text than the one on screen.
     if (!draftId.value || dirty) throw new Error(saveError.value || 'The draft could not be saved.')
-    const r = await $fetch(`/api/drafts/${draftId.value}/save`, { method: 'POST', body: anyway && editing.value ? { overwrite_base: editing.value.id } : undefined })
+    const r = await $fetch(`/api/drafts/${draftId.value}/save`, { method: 'POST', body: editing.value ? (anyway ? { overwrite_base: editing.value.id } : undefined) : typeFields(choice) })
+    sessionStorage.removeItem(`draft-type:${draftId.value}`)
     draftId.value = null
     await refreshNuxtData('stats')
     // Replace: Back from the saved document shouldn't land on a draft that no longer exists.
@@ -177,6 +191,7 @@ async function discard() {
   dirty = false
   leaving = true
   if (draftId.value) await $fetch(`/api/drafts/${draftId.value}`, { method: 'DELETE' }).catch(() => {})
+  if (draftId.value) sessionStorage.removeItem(`draft-type:${draftId.value}`)
   await navigateTo(editing.value ? `/documents/${editing.value.id}` : '/library', { replace: true })
 }
 function keys(e: KeyboardEvent) {
@@ -456,17 +471,17 @@ const time = (iso: string) => clock(iso).slice(0, 5)
         <span class="sr-only">Title</span>
         <input v-model="f.title" type="text" class="title-input" maxlength="120" placeholder="Untitled" :disabled="loading">
       </label>
-      <div class="kinds" role="radiogroup" aria-label="Kind">
-        <label v-for="[k, label] in KINDS" :key="k" class="kind" :class="{ on: f.kind === k }">
-          <input v-model="f.kind" type="radio" name="kind" :value="k" :disabled="loading">{{ label }}
-        </label>
+      <div v-if="editing" class="row">
+        <UiBadge data-test="write-type"><UiIcon :name="typeIcon(editing.source)" :size="12" />{{ typeLabel(editing.source, me?.current?.project.medium) }}</UiBadge>
+        <span class="small muted">Use Change type in the Library to change this.</span>
       </div>
+      <LibraryTypePick v-else-if="!loading" v-model:type="choice.type" v-model:state="choice.state" v-model:kind="choice.kind" compact name="write" legend="Type" />
     </div>
 
     <UiPanel class="sheet">
       <textarea
         ref="body" v-model="f.content" class="body-input" :disabled="loading" aria-label="Text"
-        :placeholder="loading ? 'Opening…' : 'Write or paste a scene. A blank line starts a new passage.'"
+        :placeholder="loading ? 'Opening…' : 'Write or paste your text. A blank line starts a new passage.'"
         @input="grow(); caretSoon(); readSelection()" @keydown="onType" @keyup="caretSoon(); readSelection()" @click="caretSoon" @select="readSelection" @mouseup="readSelection"
       />
     </UiPanel>
@@ -539,11 +554,6 @@ const time = (iso: string) => clock(iso).slice(0, 5)
 .title-field { display: block; }
 .title-input.title-input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 4px 0 8px; font-family: var(--font-heading); font-size: var(--text-2xl); font-weight: 600; color: var(--ink); box-shadow: none; }
 .title-input.title-input:focus-visible { outline: none; border-bottom-color: var(--action-edge); box-shadow: 0 1px 0 var(--action-edge); }
-.kinds { display: flex; flex-wrap: wrap; gap: 6px; }
-.kind { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raised); color: var(--muted); font-weight: 500; cursor: pointer; }
-.kind input { position: absolute; opacity: 0; pointer-events: none; }
-.kind.on { border-color: var(--action-edge); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
-.kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sheet { padding: var(--s-5) var(--s-6); }
 .body-input.body-input {
   display: block; width: 100%; min-height: 50vh; padding: 0; border: 0; background: none; resize: none; overflow: hidden;
@@ -599,7 +609,6 @@ const time = (iso: string) => clock(iso).slice(0, 5)
 .typing { cursor: none; }
 @media (prefers-reduced-motion: reduce) { .focus-bar, .switch, .switch::after { transition: none; } }
 @media (max-width: 720px) {
-  .kind { min-height: 44px; }
   .write.focusing { padding: 64px var(--s-4) 0; }
   .focusing .body-input.body-input { font-size: var(--text-md); }
   .focus-bar { padding: var(--s-1) var(--s-2) var(--s-1) var(--s-4); background: var(--raised); border-bottom: 1px solid var(--line); }

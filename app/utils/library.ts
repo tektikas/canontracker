@@ -1,32 +1,17 @@
-import type { IconName } from '~/components/ui/Icon.vue'
-
-// Document kinds as the Library shows them. Kept in step with DOCUMENT_KINDS in server/utils/importer.ts.
-export const DOC_KINDS: { value: string, label: string, icon: IconName }[] = [
-  { value: 'scene', label: 'Scene', icon: 'scene' },
-  { value: 'lore', label: 'Lore', icon: 'canon' },
-  { value: 'character', label: 'Character', icon: 'character' },
-  { value: 'location', label: 'Location', icon: 'location' },
-  { value: 'quest', label: 'Quest', icon: 'quest' },
-  { value: 'dialogue', label: 'Dialogue', icon: 'dialogue' },
-  { value: 'recording', label: 'Recording', icon: 'mic' },
-  { value: 'other', label: 'Other', icon: 'file' },
-]
-// Kind 'scene' is the story's own text: shown as "Chapter" in a prose project, "Scene" in a game or screen project.
-export const docKind = (k: string, medium?: string | null) => {
-  const d = DOC_KINDS.find(x => x.value === k) ?? { value: k, label: k, icon: 'file' as IconName }
-  return k === 'scene' && medium === 'prose' ? { ...d, label: 'Chapter' } : d
-}
-export const docKinds = (medium?: string | null) => DOC_KINDS.map(k => docKind(k.value, medium))
-/** The current project's labels: docKind(k) and the word for its story text ("chapter" / "scene", one and many). */
-export function useDocKinds() {
+/** Resolve labels against the active project, including after a project switch. */
+export function useDocumentTypes() {
   const me = useMe()
   const medium = computed(() => me.value?.current?.project.medium)
-  const prose = computed(() => medium.value === 'prose')
-  return {
-    docKind: (k: string) => docKind(k, medium.value),
-    kinds: computed(() => docKinds(medium.value)),
-    scene: computed(() => (prose.value ? { one: 'chapter', many: 'chapters', One: 'Chapter', Many: 'Chapters' } : { one: 'scene', many: 'scenes', One: 'Scene', Many: 'Scenes' })),
-  }
+  const label = (doc: DocumentTypeInfo) => typeLabel(doc, medium.value)
+  const standing = (doc: DocumentTypeInfo) => sourceStandingText(doc, medium.value)
+  const group = (type: LibraryType, work_state?: WorkState | null) =>
+    type === 'works' ? `${label({ type })}s${work_state ? ` · ${work_state}` : ''}` : label({ type })
+  const scene = computed(() => {
+    const One = label({ type: 'works' })
+    const Many = group('works')
+    return { One, Many, one: One.toLowerCase(), many: Many.toLowerCase() }
+  })
+  return { label, standing, group, scene, medium }
 }
 
 // Tag colours are design-token tones (DESIGN.md); the names are the palette's (TYPE_COLORS), what a person picks from.

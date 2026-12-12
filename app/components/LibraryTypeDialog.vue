@@ -1,24 +1,27 @@
 <script setup lang="ts">
 // Change type (card c190): the one place a person changes a document's library type and, for Works, its state
 // (POST /api/library/type, human-only, editor+). Opened from the Library (row menu, bulk bar) and the document page header:
-// `open(docs, preset?)`. The picker starts on what the documents already are (or `preset`), and every pick asks the route for a
+// `open(docs)`. The picker starts on the documents' shared type and state, and every pick asks the route for a
 // PREVIEW (`preview: true`: changing, unchanged, resuming, closing, keeping, canon_citing, reading, not_read) which the dialog words as
 // plain sentences before anything changes. Confirm sends the same body and hands the route's answer to the parent (`changed`),
 // which owns the toasts, the extraction tracking and the refresh.
-interface Doc { id: string, title: string, type: LibraryType, work_state: WorkState | null }
+interface Doc { id: string, title: string, kind: string, origin: string, type: LibraryType, work_state: WorkState | null }
 const emit = defineEmits<{ changed: [r: TypeChange] }>()
 
 const shown = ref(false)
 const docs = ref<Doc[]>([])
 const type = ref<LibraryType>('works')
 const state = ref<WorkState>('draft')
+const kind = ref<WorldKind | null>(null)
+const { label } = useDocumentTypes()
+const recording = computed(() => docs.value.every(d => d.kind === 'recording' || d.origin === 'recording'))
 const preview = ref<TypePreview | null>(null)
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
 let seq = 0
 
-const body = () => ({ document_ids: docs.value.map(d => d.id), type: type.value, ...(type.value === 'works' ? { work_state: state.value } : {}) })
+const body = () => ({ document_ids: docs.value.map(d => d.id), ...typeFields({ type: type.value, state: state.value, kind: kind.value }) })
 
 async function ask() {
   const mine = ++seq
@@ -34,22 +37,29 @@ async function ask() {
   }
 }
 
-function open(list: Doc[], preset?: { type: LibraryType, state?: WorkState | null }) {
+function open(list: Doc[]) {
   docs.value = list
   const first = list[0]
   const same = !!first && list.every(d => d.type === first.type && d.work_state === first.work_state)
-  type.value = preset?.type ?? (same ? first!.type : 'works')
-  state.value = preset ? preset.state ?? 'draft' : same && first!.work_state ? first!.work_state : 'draft'
+  type.value = same ? first!.type : 'works'
+  state.value = same && first!.work_state ? first!.work_state : 'draft'
+  kind.value = first && isWorldKind(first.kind) && list.every(d => d.kind === first.kind) ? first.kind : null
   preview.value = null
   shown.value = true
   void ask()
 }
 defineExpose({ open })
-watch([type, state], () => { if (shown.value) void ask() })
+watch([type, state, kind], () => { if (shown.value) void ask() })
 watch(shown, (v) => { if (!v) seq++ })
 
 const one = computed(() => docs.value.length === 1)
-const target = computed(() => documentTypeText(type.value, type.value === 'works' ? state.value : null))
+const target = computed(() => {
+  const labels = new Set(docs.value.map(d => label({
+    type: type.value, work_state: state.value,
+    kind: type.value === 'works' && d.origin === 'recording' ? 'recording' : type.value === 'world' ? kind.value ?? d.kind : d.kind,
+  })))
+  return labels.size === 1 ? [...labels][0] : type.value === 'world' ? 'World' : [...labels].join(' and ')
+})
 const title = computed(() => (one.value ? `Change type of ${docs.value[0]?.title}` : `Change type of ${counted(docs.value.length, 'document')}`))
 const toRef = computed(() => type.value === 'research' || type.value === 'notes')
 const them = computed(() => ((preview.value?.changing ?? 0) === 1 ? 'it' : 'them'))
@@ -97,8 +107,9 @@ async function confirm() {
 </script>
 
 <template>
-  <UiDialog v-model:open="shown" :title="title" @submit="confirm">
-    <LibraryTypePick v-model:type="type" v-model:state="state" name="change" legend="Type" />
+  <UiDialog v-model:open="shown" class="type-dialog" :title="title" @submit="confirm">
+    <LibraryTypePick v-model:kind="kind" :recording="recording" v-model:type="type" v-model:state="state" name="change" legend="Type" />
+    <p v-if="type === 'world' && !kind && docs.some(d => isWorldKind(d.kind))" class="small muted">“No label” keeps each document’s existing World label.</p>
     <div class="what" role="status" aria-live="polite" data-test="type-preview">
       <p v-if="loading && !preview" class="small faint">Checking what this changes…</p>
       <p v-for="(l, i) in lines" :key="i" class="small" :class="i === 0 ? 'lead' : 'muted'">{{ l }}</p>

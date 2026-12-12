@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { IconName } from '~/components/ui/Icon.vue'
 // Every source document, at its latest version, with the labels a team files them under. Folders, tags, kind and title are
 // editorial: they never touch a document's text or hash (server/api/library/organise.post.ts). Viewers read only.
 useHead({ title: 'Library · CanonTracker' })
@@ -7,7 +6,7 @@ const me = useMe()
 const editor = computed(() => canEdit(me.value))
 // Create entity from this document (row menu, c169): the AI's page proposal, sent to Review by the person.
 const fromDoc = ref<{ open: (d: { id: string, title: string }) => void }>()
-const { docKind, kinds: kindOptions } = useDocKinds()
+const { label, group, medium } = useDocumentTypes()
 const keepWhole = useKeepWhole()
 const route = useRoute()
 const router = useRouter()
@@ -30,7 +29,6 @@ const param = (k: string) => computed<string>({
 })
 const folderSel = param('folder') // '' all · 'none' unfiled · folder id (includes its subfolders)
 const tagSel = param('tag')
-const kindSel = param('kind')
 const tlSel = param('timeline') // '' all · 'main' · branch id (the documents on it, not its shared history)
 const typeSel = param('type') // '' all · 'works' | 'world' | 'research' | 'notes' · 'works:draft' | 'works:finished' | 'works:published' (shared/utils/document-type.ts)
 const staleOnly = computed({ get: () => route.query.stale === '1', set: v => router.replace({ query: { ...route.query, stale: v ? '1' : undefined } }) })
@@ -69,15 +67,14 @@ type Doc = typeof docs.value[number]
 const typeMatches = (d: Doc) => { const [t, st] = typeSel.value.split(':'); return d.type === t && (!st || d.work_state === st) }
 const typeOptions = computed(() => {
   const list = archivedOnly.value ? archivedDocs.value : docs.value // the same list the rows come from (Archived on shows the archived)
-  return DOCUMENT_TYPES.flatMap(t => [{ value: t as string, label: documentTypeText(t, null), n: list.filter(d => d.type === t).length },
-    ...(t === 'works' ? WORK_STATES.map(st => ({ value: `works:${st}`, label: `\u2003${documentTypeText('works', st)}`, n: list.filter(d => d.type === 'works' && d.work_state === st).length })) : [])])
+  return DOCUMENT_TYPES.flatMap(t => [{ value: t as string, label: group(t), n: list.filter(d => d.type === t).length },
+    ...(t === 'works' ? WORK_STATES.map(st => ({ value: `works:${st}`, label: `\u2003${group('works', st)}`, n: list.filter(d => d.type === 'works' && d.work_state === st).length })) : [])])
 })
 const shown = computed(() => {
   const s = q.value.trim().toLowerCase()
   const list = (archivedOnly.value ? archivedDocs : docs).value.filter(d =>
     (!folderSel.value || (folderSel.value === 'none' ? !d.folder_id : inFolder(d.folder_id, folderSel.value)))
     && (!tagSel.value || d.tags.includes(tagSel.value))
-    && (!kindSel.value || d.kind === kindSel.value)
     && (!tlSel.value || d.timeline_id === tlSel.value)
     && (!typeSel.value || typeMatches(d))
     && (!staleOnly.value || d.stale_facts > 0)
@@ -92,9 +89,9 @@ const shown = computed(() => {
 })
 // Phones: the filters other than the search sit behind one Filter button; it says how many are on, and opens by itself when a
 // link arrives already filtered.
-const activeFilters = computed(() => [folderSel.value, tagSel.value, kindSel.value, tlSel.value, typeSel.value, staleOnly.value, archivedOnly.value].filter(Boolean).length)
+const activeFilters = computed(() => [folderSel.value, tagSel.value, tlSel.value, typeSel.value, staleOnly.value, archivedOnly.value].filter(Boolean).length)
 const filtersOpen = ref(activeFilters.value > 0)
-const filtered = computed(() => !!(folderSel.value || tagSel.value || kindSel.value || tlSel.value || typeSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
+const filtered = computed(() => !!(folderSel.value || tagSel.value || tlSel.value || typeSel.value || staleOnly.value || archivedOnly.value || q.value.trim()))
 function clearFilters() {
   q.value = ''
   router.replace({ query: { sort: route.query.sort, dir: route.query.dir } })
@@ -103,7 +100,7 @@ const versionsTotal = computed(() => docs.value.reduce((n, d) => n + d.version, 
 const currentFolder = computed(() => (folderSel.value && folderSel.value !== 'none' && folderById.value.get(folderSel.value) ? { id: folderSel.value, label: folderPath(folderSel.value) } : null))
 const typeSelText = computed(() => {
   const [t, st] = typeSel.value.split(':')
-  return isDocumentType(t) ? documentTypeText(t, isWorkState(st) ? st : null) : ''
+  return isDocumentType(t) ? group(t, isWorkState(st) ? st : null) : ''
 })
 const viewTitle = computed(() => [typeSelText.value, folderSel.value === 'none' ? 'Unfiled' : currentFolder.value?.label ?? ''].filter(Boolean).join(' › ') || 'All documents')
 
@@ -113,7 +110,6 @@ const viewTitle = computed(() => [typeSelText.value, folderSel.value === 'none' 
 // A row is a place (type, Works state, folder): clicking it filters to exactly that through the same ?type= and ?folder= the
 // toolbar uses. Counts come from the list the rows come from (the archived documents with Archived on).
 const listed = computed(() => (archivedOnly.value ? archivedDocs.value : docs.value))
-const TYPE_ICONS: Record<LibraryType, IconName> = { works: 'canon', world: 'location', research: 'research', notes: 'note' }
 const TYPE_HINTS: Record<LibraryType, string> = {
   works: 'Your story’s own text: chapters, scenes, scripts.',
   world: 'The world’s rules and history: lore, characters, places.',
@@ -200,7 +196,6 @@ async function organise(body: Record<string, unknown>, done: string, ids = [...s
 }
 const nDocs = (n = selected.value.size) => counted(n, 'document')
 const moveTo = (id: string | null) => organise({ folder_id: id }, id ? `Moved ${nDocs()} to ${folderPath(id)}.` : `Took ${nDocs()} out of their folders.`)
-const setKind = (k: string) => organise({ kind: k }, `Set ${nDocs()} to ${docKind(k).label.toLowerCase()}.`)
 const tagState = (id: string) => {
   const n = selDocs.value.filter(d => d.tags.includes(id)).length
   return n === 0 ? 'none' : n === selDocs.value.length ? 'all' : 'some'
@@ -229,8 +224,8 @@ async function setTimeline(id: string, ids = [...selected.value]) {
 // Type (server/api/library/type.post.ts, shared/utils/document-type.ts): Works (draft | finished | published), World, Research, Notes.
 // LibraryTypeDialog asks the route for a preview, words it, and confirms; this is what the page does with the route's answer, one
 // line per kind of outcome so a failing document never hides the others.
-const typeDlg = ref<{ open: (d: { id: string, title: string, type: LibraryType, work_state: WorkState | null }[], preset?: { type: LibraryType, state?: WorkState | null }) => void }>()
-const openType = (list: Doc[], preset?: { type: LibraryType, state?: WorkState | null }) => typeDlg.value?.open(list.map(d => ({ id: d.id, title: d.title, type: d.type, work_state: d.work_state })), preset)
+const typeDlg = ref<{ open: (list: Doc[]) => void }>()
+const openType = (list: Doc[]) => typeDlg.value?.open(list)
 // Whether the type filter, as it stands, hides any of these documents in the list the rows come from (the archived ones with
 // Archived on, else the rest): the same list `shown` filters, so an archived row is judged too.
 const typeFilterHides = (ids: string[]) => {
@@ -252,7 +247,7 @@ async function typeChanged(r: TypeChange) {
   actionError.value = ''
   for (const c of r.changed) if (c.extraction) track(c.id, c.extraction, { title: c.title })
   await refreshAll()
-  const t = typeChangeText(r)
+  const t = typeChangeText(r, medium.value)
   // A type filter that no longer fits a document that just changed would hide it under "No documents match", which reads as a
   // failed change: clear the filter and say so, so the changed rows stay on screen.
   const hidden = typeFilterHides(r.changed.filter(c => c.outcome !== 'failed').map(c => c.id))
@@ -345,9 +340,9 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
     <UiPageHeader title="Library">
       <template v-if="docs.length">
         {{ counted(docs.length, 'document') }}, {{ counted(versionsTotal, 'version') }}<template v-if="stats?.recheck_outdated || stats?.recheck_unchanged">, <NuxtLink to="/canon?recheck=1">{{ stats.recheck_outdated ? `${counted(stats.recheck_outdated, 'canon fact')} with outdated evidence` : `${counted(stats.recheck_unchanged, 'unchanged citation')} to confirm` }}</NuxtLink></template>.
-        Sources stay read-only: folders, tags and kinds are labels on top of them.
       </template>
-      <template v-else>Your team’s lore, scenes and character sheets. Sources stay read-only: folders, tags and kinds are labels on top of them.</template>
+      <template v-else>Your team’s lore, scenes and character sheets.</template>
+      Folders, tags and types organise your documents without changing the source text.
       <template v-if="editor" #actions>
         <UiButton icon="review" to="/write">Write a document</UiButton>
         <label class="keep-whole small" title="A whole book in one file is split into one document per chapter unless this is ticked."><input v-model="keepWhole" type="checkbox"> Keep a book as one document</label>
@@ -371,7 +366,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <div v-for="g in typeGroups" :key="g.type" class="type-group" :data-test="`type-group-${g.type}`">
             <div class="side-row">
               <button type="button" class="side-item type-item" :class="{ on: g.on }" :aria-pressed="g.on" :data-place="`${g.type}|`" data-test="type-item" @click="pickType(g.type, g.on)">
-                <UiIcon :name="TYPE_ICONS[g.type]" :size="16" /><span class="name">{{ TYPE_LABELS[g.type] }}</span><span class="n" data-test="n">{{ g.n }}</span>
+                <UiIcon :name="typeIcon({ type: g.type })" :size="16" /><span class="name">{{ group(g.type) }}</span><span class="n" data-test="n">{{ g.n }}</span>
               </button>
               <span v-if="editor" class="menu-slot" />
             </div>
@@ -494,18 +489,14 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
           <!-- Below 900px the sidebar sits under the documents: this one select offers the same places, in the same order. -->
           <select :value="placeValue" class="only-sm" aria-label="Type and folder" data-test="place-filter" @change="e => pickPlace((e.target as HTMLSelectElement).value)">
             <option value="|">All documents ({{ listed.length }})</option>
-            <optgroup v-for="g in typeGroups" :key="g.type" :label="`${TYPE_LABELS[g.type]} (${g.n})`">
-              <option :value="`${g.type}|`">All {{ TYPE_LABELS[g.type] }} ({{ g.n }})</option>
+            <optgroup v-for="g in typeGroups" :key="g.type" :label="`${group(g.type)} (${g.n})`">
+              <option :value="`${g.type}|`">All {{ group(g.type) }} ({{ g.n }})</option>
               <option v-for="r in g.rows.filter(x => x.kind !== 'new-sub')" :key="r.key" :value="`${r.type}|${r.folder}`">{{ r.path }} ({{ r.n }})</option>
             </optgroup>
             <optgroup v-if="emptyRows.some(r => r.kind === 'folder')" label="Empty folders">
               <option v-for="r in emptyRows.filter(x => x.kind === 'folder')" :key="r.key" :value="`|${r.folder}`">{{ r.path }}</option>
             </optgroup>
             <option v-if="!placeKnown" :value="placeValue">{{ viewTitle }}</option>
-          </select>
-          <select v-model="kindSel" aria-label="Kind">
-            <option value="">All kinds</option>
-            <option v-for="k in kindOptions" :key="k.value" :value="k.value">{{ k.label }}</option>
           </select>
           <select v-model="typeSel" aria-label="Type" data-test="type-filter">
             <option value="">All types</option>
@@ -559,12 +550,6 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
               <p v-if="!tags.length" class="menu-label">No tags yet. Create one under Tags.</p>
             </template>
           </UiMenu>
-          <UiMenu label="Set kind" class="bar-menu">
-            <template #trigger><UiIcon name="file" :size="16" />Kind</template>
-            <template #default="{ close }">
-              <button v-for="k in kindOptions" :key="k.value" type="button" class="menu-item" @click="close(); setKind(k.value)"><UiIcon :name="k.icon" :size="16" />{{ k.label }}</button>
-            </template>
-          </UiMenu>
           <UiMenu v-if="branched" label="Put on timeline" class="bar-menu">
             <template #trigger><UiIcon name="branch" :size="16" />Timeline</template>
             <template #default="{ close }">
@@ -572,18 +557,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
               <button v-for="t in timelines" :key="t.id" type="button" class="menu-item" :class="{ indent: t.depth > 0 }" :title="t.name" @click="close(); setTimeline(t.id)"><UiIcon :name="t.id === 'main' ? 'outline' : 'branch'" :size="16" />{{ t.name }}</button>
             </template>
           </UiMenu>
-          <UiMenu label="Set type" class="bar-menu" data-test="type-menu">
-            <template #trigger><UiIcon name="canon" :size="16" />Type</template>
-            <template #default="{ close }">
-              <template v-for="t in DOCUMENT_TYPES" :key="t">
-                <template v-if="t === 'works'">
-                  <button v-for="st in WORK_STATES" :key="st" type="button" class="menu-item" :data-test="`bulk-works-${st}`" @click="close(); openType(selDocs, { type: 'works', state: st })"><UiIcon name="library" :size="16" />{{ documentTypeText('works', st) }}</button>
-                </template>
-                <button v-else type="button" class="menu-item" :data-test="`bulk-${t}`" @click="close(); openType(selDocs, { type: t })"><UiIcon name="library" :size="16" />{{ TYPE_LABELS[t] }}</button>
-              </template>
-              <p class="menu-label menu-help">Works and World are read by the AI. Research and Notes are searchable and never sent to Review. You confirm before anything changes.</p>
-            </template>
-          </UiMenu>
+          <UiButton size="sm" icon="canon" aria-label="Set type" aria-haspopup="dialog" @click="openType(selDocs)">Type</UiButton>
           <UiButton v-if="archivedOnly" size="sm" icon="archive" @click="setArchived(false)">Unarchive</UiButton>
           <UiButton v-else size="sm" icon="archive" @click="setArchived(true)">Archive</UiButton>
           <UiButton size="sm" variant="ghost" @click="selected = new Set()">Clear</UiButton>
@@ -603,7 +577,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
         </UiEmptyState>
         <UiEmptyState v-else-if="!shown.length" icon="search" title="No documents match">
           {{ folderSel && !filtered ? 'This folder is empty.' : 'Nothing here fits these filters.' }}
-          <template v-if="editor && currentFolder && !(tagSel || kindSel || staleOnly || q.trim())">Drop files here to add them to {{ currentFolder.label }}.</template>
+          <template v-if="editor && currentFolder && !(tagSel || staleOnly || q.trim())">Drop files here to add them to {{ currentFolder.label }}.</template>
           <template #actions><UiButton @click="clearFilters">Show all documents</UiButton></template>
         </UiEmptyState>
         <div v-else class="table-wrap">
@@ -624,7 +598,7 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                 <td v-if="editor" class="sel"><label class="sel-hit"><input type="checkbox" :checked="selected.has(d.id)" :aria-label="`Select ${d.title}`" @change="toggle(d.id)"></label></td>
                 <td class="title-cell">
                   <div class="title-line">
-                    <span class="kind" :title="docKind(d.kind).label"><UiIcon :name="docKind(d.kind).icon" :size="16" :label="docKind(d.kind).label" /></span>
+                    <span class="kind" :title="label(d)"><UiIcon :name="typeIcon(d)" :size="16" :label="label(d)" /></span>
                     <form v-if="renaming === d.id" class="rename" @submit.prevent="saveRename(d)">
                       <input v-model="renameText" class="rename-input" type="text" :aria-label="`New title for ${d.title}`" maxlength="120" @keydown.esc="renaming = ''" @blur="saveRename(d)">
                     </form>
@@ -634,8 +608,8 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
                   <div class="sub-line"><div class="runs">
                     <span class="mono faint sep">{{ d.name }}</span>
                     <UiBadge v-if="d.archived_at" tone="pencil">Archived</UiBadge>
-                    <button v-if="editor" type="button" class="tag-btn type-btn" :title="`${documentTypeText(d.type, d.work_state)}. Change type`" :aria-label="`${documentTypeText(d.type, d.work_state)}. Change type of ${d.title}`" data-test="type-chip" @click="openType([d])"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ documentTypeText(d.type, d.work_state) }}</UiBadge></button>
-                    <span v-else data-test="type-chip"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ documentTypeText(d.type, d.work_state) }}</UiBadge></span>
+                    <button v-if="editor" type="button" class="tag-btn type-btn" :title="`${label(d)}. Change type`" :aria-label="`${label(d)}. Change type of ${d.title}`" data-test="type-chip" @click="openType([d])"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ label(d) }}</UiBadge></button>
+                    <span v-else data-test="type-chip"><UiBadge :tone="d.type === 'works' ? 'accent' : 'neutral'" class="tag">{{ label(d) }}</UiBadge></span>
                     <button v-if="editor" type="button" class="row-entity small" data-test="row-create-entity" :aria-label="`Create entity from ${d.title}`" title="The AI lists the entities this document mentions and finds each one’s facts; they go to Review" @click="fromDoc?.open({ id: d.id, title: d.title })"><UiIcon name="entities" :size="14" />Create entity</button>
                     <TimelineChip v-if="branched && d.timeline_id !== 'main'" :id="d.timeline_id" />
                     <span v-if="d.origin === 'written'" class="small faint sep">latest saved here</span>
@@ -778,7 +752,6 @@ const pickTag = (id: string) => { tagSel.value = tagSel.value === id ? '' : id }
 .selbar b { margin-right: var(--s-2); color: var(--accent-strong); }
 .bar-menu :deep(.menu-trigger) { gap: 6px; min-height: 30px; padding: 3px 10px; border: 1px solid var(--line-strong); background: var(--raised); font-size: var(--text-sm); font-weight: 500; }
 .bar-menu :deep(.menu-trigger svg) { color: var(--muted); }
-.lib :deep(.menu-help) { max-width: 260px; white-space: normal; font-weight: 400; }
 .status-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--line); color: var(--good); }
 .status-line.field-error { color: var(--bad); }
 

@@ -167,6 +167,7 @@ try {
       const args = [`scripts/${script}`, base]
       if (dbProbes.has(script) || script === 'unmerge-probe.mjs') args.push(join(cwd, '.data/storybible.db'))
       if (script === 'docx-probe.mjs' || script === 'email-verify-probe.mjs') args.push(cwd)
+      if (script === 'one-type-probe.mjs') args.push(join(logs, 'one-type'))
       if (script === 'isolation-probe.mjs') args.push(join(cwd, '.data'))
       await run(script, process.execPath, args, METRICS.has(script) ? { env: { METRICS_ADMIN_EMAIL: metricsAdmin } } : {})
     } finally { await stop(child) }

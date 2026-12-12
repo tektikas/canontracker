@@ -353,7 +353,7 @@ export default [
         steps: [
           'Open the project’s page and find **Re-run review**. Only studio owners see it.',
           'Read the numbers: sources, about how many words, candidates waiting and canon facts.',
-          'Click **Re-run review…** and read the dialog: waiting candidates are closed first, canon is not changed, and the AI then reads the latest version of every Works and World document (Research and Notes are skipped; see [Library](/help/library)). This is an AI run on your plan.',
+          'Click **Re-run review…** and read the dialog: waiting candidates are closed first, canon is not changed, and the AI then reads the latest version of each chapter, scene, recording and World document (Research and Notes are skipped; see [Library](/help/library)). This is an AI run on your plan.',
           'Confirm with **Re-run review**. Reading goes on in the background and you can leave the page; the bar shows how many sources are read.',
           'When it finishes, click **Go to Review**. If it stopped (for example your AI balance ran out) or a restart cut it off, the page says how far it got and offers **Resume**; open candidates are not closed a second time.',
         ],
@@ -469,6 +469,8 @@ export default [
           'Propose only adds proposals and AI runs, and nothing it does becomes canon: add a candidate to Review, propose a change and re-run its impact, promote a research note to a candidate, start and post in Ask conversations, ask the AI critic, re-extract a document, scan for conflicts, and run a continuity check or research.',
           'A proposed candidate must quote an imported document word for word; it waits in Review marked "Agent proposal".',
           'Full access adds the editorial work your role allows, made as you and shown "via agent" in the audit trail: import and write documents, drafts, notes, tasks, entity pages (not merges), library folders and tags, images, project settings (the language too) and entity types, timelines, share links, and renaming conversations.',
+          'An agent with full access can set a document’s type, choose a chapter or scene’s state and add a World label. Ask it to add a draft to a folder of chapters and it becomes a chapter automatically. With no type given, the agent follows the folder’s shared type or uses Notes if there’s no single type to follow. A new version keeps its type.',
+          'Only you or another editor can make a change that would close candidates waiting in Review. The agent leaves those documents unchanged. See [Set a document’s type](/help/library).',
           'No level decides canon. Agents read canon, check facts and propose; a person decides in CanonTracker: accepting, editing or rejecting candidates, adding a fact straight to canon, deciding and reverting changes, judging conflicts and their severity, re-checking citations and merging entities. An agent that asks for one is refused.',
           'If canon has nothing, the agent is told "unknown"; it never gets invented sources.',
         ],

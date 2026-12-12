@@ -39,9 +39,9 @@ function basisDocument(note: ResearchNote) {
 export default defineEventHandler(async (event) => {
   const note = getResearchNote(getRouterParam(event, 'id')!)
   const b = await readObject<Record<string, unknown>>(event)
-  // The basis document's library type is always research (card c180); an agent's call (MCP ct_research promote) naming a type,
-  // a state or a role is refused 409 TYPE_CHANGE_ON_WEB before anything is stored (MCP refuses it before any tool runs, too).
-  if (event.context.mcpAccess && (b.type != null || b.work_state != null || b.role != null)) throw typeChangeRefusal()
+  // A promotion always creates a Research source. ct_research accepts no document type fields.
+  if (event.context.mcpAccess && b.role != null) throw legacyRoleRefusal()
+  if (event.context.mcpAccess && (b.type != null || b.work_state != null)) throw createError({ statusCode: 400, statusMessage: 'BAD_TYPE', message: 'A promoted research note always uses Research.' })
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
   // Times typed in the calendar the page had (calendar_version): a calendar changed since is refused before the basis document is
   // made. The candidate cites the note's basis document: the main timeline's calendar for a new one, else its document's timeline's.

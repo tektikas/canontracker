@@ -15,8 +15,9 @@ const meta = computed(() => (closed.value ? { label: 'Not needed', tone: 'neutra
 const today = new Date().toISOString().slice(0, 10)
 const overdue = computed(() => !!props.task.due_date && props.task.due_date < today && ['open', 'in_progress'].includes(props.task.status))
 const line = computed(() => (props.task.start_line ? `, line ${props.task.start_line}` : ''))
-const { docKind } = useDocKinds()
-const kinds = computed(() => props.task.path.map((_: string, n: number) => (n === 0 ? 'Changed fact' : n === props.task.path.length - 1 ? docKind(props.task.document_kind ?? 'scene').label : 'Dependent fact')))
+const { label } = useDocumentTypes()
+const source = computed(() => ({ type: props.task.document_type, kind: props.task.document_kind, work_state: props.task.work_state }))
+const kinds = computed(() => props.task.path.map((_: string, n: number) => (n === 0 ? 'Changed fact' : n === props.task.path.length - 1 ? label(source.value) : 'Dependent fact')))
 
 const busy = ref(false)
 const error = ref('')
@@ -45,7 +46,7 @@ const pick = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).va
       <span class="small faint right">{{ task.assignee_name ? `Assigned to ${task.assignee_name}${task.assignee_former ? ' (former member)' : ''}` : 'Unassigned' }}</span>
     </div>
     <NuxtLink :to="`/documents/${task.document_id}${task.passage_id ? `#${task.passage_id}` : ''}`" class="scene">
-      <UiIcon name="file" :size="14" /><span class="doc">{{ task.document_title }}</span> <span class="faint small">v{{ task.document_version }}{{ line }}</span>
+      <UiIcon :name="typeIcon(source)" :size="14" /><span class="doc">{{ task.document_title }}</span> <UiBadge>{{ label(source) }}</UiBadge> <span class="faint small">v{{ task.document_version }}{{ line }}</span>
     </NuxtLink>
     <p class="small muted from">
       From change <NuxtLink to="/changes">“{{ task.change_statement }}”</NuxtLink>

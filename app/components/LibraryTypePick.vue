@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// The library type question (card c190), asked the same way at upload and in Change type: one of four types and, for Works, its
-// state. Labels come from shared/utils/document-type.ts (TYPE_LABELS, WORK_STATE_LABELS); nothing here names a second set.
+// Shared by Change type, Upload and Write.
 // `name` keeps two pickers on one page apart (radio group names).
 const type = defineModel<LibraryType>('type', { required: true })
 const state = defineModel<WorkState>('state', { required: true })
-defineProps<{ name: string, legend: string }>()
+const kind = defineModel<WorldKind | null>('kind', { required: true })
+defineProps<{ name: string, legend: string, recording?: boolean, compact?: boolean }>()
+const { label } = useDocumentTypes()
 
 const HINTS: Record<LibraryType, string> = {
   works: 'Your story’s own text: chapters, scenes, scripts.',
@@ -20,24 +21,40 @@ const STATE_HINTS: Record<WorkState, string> = {
 </script>
 
 <template>
-  <fieldset class="type-pick" data-test="type-pick">
+  <fieldset class="type-pick" :class="{ compact }" data-test="type-pick">
     <legend class="small">{{ legend }}</legend>
-    <label v-for="t in DOCUMENT_TYPES" :key="t" class="type-opt" :class="{ on: type === t }">
-      <input v-model="type" type="radio" :name="`${name}-type`" :value="t" :data-test="`type-${t}`">
-      <span><b>{{ TYPE_LABELS[t] }}</b><span class="small muted">{{ HINTS[t] }}</span></span>
-    </label>
-    <div v-if="type === 'works'" class="state-pick" role="radiogroup" aria-label="State of the Works" data-test="state-pick">
-      <span class="small muted">State</span>
-      <label v-for="s in WORK_STATES" :key="s" class="state-opt" :class="{ on: state === s }" :title="STATE_HINTS[s]">
-        <input v-model="state" type="radio" :name="`${name}-state`" :value="s" :data-test="`state-${s}`">{{ WORK_STATE_LABELS[s] }}
+    <template v-for="t in DOCUMENT_TYPES" :key="t">
+      <label class="type-opt" :class="{ on: type === t }">
+        <input v-model="type" type="radio" :name="`${name}-type`" :value="t" :data-test="`type-${t}`">
+        <span><b>{{ label({ type: t, kind: recording ? 'recording' : null }) }}</b><span v-if="!compact" class="small muted">{{ HINTS[t] }}</span></span>
       </label>
-    </div>
-    <p v-if="type === 'works'" class="small faint state-line" data-test="state-line">Finished or Published: facts from it count as settled once you accept them. Draft: provisional.</p>
+      <template v-if="t === type && t === 'works'">
+        <div class="state-pick" role="radiogroup" aria-label="State" data-test="state-pick">
+          <span class="small muted">State</span>
+          <label v-for="s in WORK_STATES" :key="s" class="state-opt" :class="{ on: state === s }" :title="STATE_HINTS[s]">
+            <input v-model="state" type="radio" :name="`${name}-state`" :value="s" :data-test="`state-${s}`">{{ WORK_STATE_LABELS[s] }}
+          </label>
+        </div>
+        <p class="small faint state-line" data-test="state-line">Finished or Published: facts from it count as settled once you accept them. Draft: provisional.</p>
+      </template>
+      <div v-if="t === type && t === 'world'" class="state-pick" role="radiogroup" aria-label="World label" data-test="world-pick">
+        <span class="small muted label-heading">Label (optional)</span>
+        <label class="state-opt" :class="{ on: !kind }">
+          <input v-model="kind" type="radio" :name="`${name}-label`" :value="null" data-test="world-none">No label
+        </label>
+        <label v-for="k in WORLD_KINDS" :key="k" class="state-opt" :class="{ on: kind === k }">
+          <input v-model="kind" type="radio" :name="`${name}-label`" :value="k" :data-test="`world-${k}`">{{ WORLD_LABELS[k] }}
+        </label>
+      </div>
+    </template>
   </fieldset>
 </template>
 
 <style scoped>
 .type-pick { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.type-pick.compact { display: flex; flex-wrap: wrap; }
+.compact .state-pick, .compact .state-line { order: 1; flex-basis: 100%; }
+.label-heading { flex-basis: 100%; }
 .type-pick legend { margin-bottom: var(--s-2); color: var(--muted); }
 .type-opt { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2) var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--ink); cursor: pointer; }
 .type-opt.on { border-color: var(--action-edge); background: var(--accent-soft); }

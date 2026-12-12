@@ -425,10 +425,10 @@ const suggestion = computed(() => {
   const timeChanged = (s.time ?? null) !== f.time_label
   return { text: plain(merged), time: timeChanged && !(attributeOf(merged) && s.time) ? (calendar.label(s.time) ?? 'no time') : '' }
 })
-// The source's library type and state ("Works · draft", "World"): how binding what it says is (its latest version, c180).
+const { standing: sourceLabel } = useDocumentTypes()
 const sourceType = (f: Record<string, any>) => {
-  const src = (f.evidence.find((x: any) => x.verified) ?? f.evidence[0])?.source
-  return src?.type ? documentTypeText(src.type, src.work_state) : ''
+  const ev = f.evidence.find((x: any) => x.verified) ?? f.evidence[0]
+  return ev?.source?.type ? sourceLabel({ ...ev.source, kind: ev.document_kind }) : ''
 }
 // Where a candidate came from: its document and version ("Dallanma noktası · v2"), the verified citation first.
 // The document a row's source line names, by id (two documents may share a title and version).

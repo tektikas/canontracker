@@ -3,6 +3,7 @@ const { data: events } = await useFetch('/api/audit')
 const route = useRoute() // /audit#<event id> highlights that event (links from Conflicts and Changes)
 const filter = ref('')
 const kindLabel = useKind()
+const { label: docLabel } = useDocumentTypes()
 const me = useMe()
 // Events of a retired feature stay in the trail (audit_events is append-only): shown under a neutral kind and one plain line.
 // c158 retired the per-studio AI key setting; its events (key set, key removed) read as a billing setting that no longer exists.
@@ -150,8 +151,8 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'timeline.calendar_set': return [`${who} set the calendar of the timeline ${d.name}: ${calendarName(d.calendar)}`, `Was ${calendarName(d.was)} · labels only, no story time changed`]
     case 'timeline.renamed': return [`${who} renamed the timeline ${d.from} to ${d.to}`, 'Label only · canon unchanged']
     case 'timeline.deleted': return [`${who} removed the timeline ${d.name}`, d.moved_to_name ? `What was on it moved to ${d.moved_to_name}${d.conflicts_closed ? ` · ${d.conflicts_closed} conflict${d.conflicts_closed === 1 ? '' : 's'} closed` : ''}` : 'Nothing was on it']
-    case 'document.type_set': return [`${who} set ${d.title ?? d.filename} to ${documentTypeText(d.type_to, d.state_to)}`,
-      [`was ${documentTypeText(d.type_from, d.state_from)}`, d.role_from !== d.role_to ? (d.role_to === 'reference' ? 'the AI stops reading it' : d.reextract === 'off' ? 'not read by the AI now' : 'the AI reads its latest version again; what it finds waits for a human decision') : ''].filter(Boolean).join(' · ')]
+    case 'document.type_set': return [`${who} set ${d.title ?? d.filename} to ${docLabel({ type: d.type_to, work_state: d.state_to, kind: d.kind_to })}`,
+      [`was ${docLabel({ type: d.type_from, work_state: d.state_from, kind: d.kind_from })}`, d.role_from !== d.role_to ? (d.role_to === 'reference' ? 'the AI stops reading it' : d.reextract === 'off' ? 'not read by the AI now' : 'the AI reads its latest version again; what it finds waits for a human decision') : ''].filter(Boolean).join(' · ')]
     // Older switches (before types) were only a role; a type switch that moves the role writes this too, so it adds the counts.
     case 'document.role_set': return [`${who} ${d.to === 'reference' ? 'moved' : 'brought back'} ${d.title ?? d.filename}${d.to === 'reference' ? ' out of the AI’s reading' : ' into the AI’s reading'}`,
       d.to === 'reference' ? [d.closed ? `${d.closed} pending candidate${d.closed === 1 ? '' : 's'} closed (reopenable)` : 'no pending candidates closed', d.kept_pending ? `${d.kept_pending} kept: another source backs them` : '', d.canon_citing ? `${d.canon_citing} canon fact${d.canon_citing === 1 ? '' : 's'} citing it stay canon` : ''].filter(Boolean).join(' · ')
@@ -171,7 +172,7 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'image.captioned': return [`${who} ${d.to ? 'captioned' : 'removed the caption from'} an image of ${d.name}`, d.to ? q(d.to) : '']
     case 'image.cover_removed': return [`${who} removed ${d.name ? `${d.name}’s` : 'a document’s'} cover`, 'The image stays in its history']
     case 'manuscript.split': return [`${who} uploaded ${d.filename}: ${d.book} split into ${d.chapters} chapter${d.chapters === 1 ? '' : 's'} in ${d.folder}`, [d.added && `${d.added} added`, d.versions && `${d.versions} new version${d.versions === 1 ? '' : 's'}`, d.unchanged && `${d.unchanged} unchanged`, d.failed && `${d.failed} not imported`].filter(Boolean).join(' · ') || 'nothing new']
-    case 'document.kind_detected': return [`The AI read ${d.title} as ${d.to === 'scene' ? 'story text' : 'reference'}`, `Kind ${d.from} → ${d.to} · a kind a person sets is never changed`]
+    case 'document.kind_detected': return [`The AI read ${d.title} as ${d.to === 'scene' ? 'story text' : 'reference'}`, `File label changed from ${d.from} to ${d.to}`]
     case 'folder.created': return [`${who} created the folder ${d.parent ? `${d.parent} / ` : ''}${d.name}`, 'Library label · sources unchanged']
     case 'folder.renamed': return [`${who} renamed the folder ${d.from} to ${d.to}`, 'Library label · sources unchanged']
     case 'folder.deleted': return [`${who} deleted the folder ${d.name}`, `${d.documents ? `${d.documents} document${d.documents === 1 ? '' : 's'} moved to ${d.to ?? 'Unfiled'}` : 'It was empty'}${d.subfolders ? ` · ${d.subfolders} subfolder${d.subfolders === 1 ? '' : 's'} moved up` : ''} · nothing deleted`]

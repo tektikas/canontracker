@@ -1,15 +1,15 @@
 // Library types probe (card c180, v1.1.0 contract § Library): every path that creates or versions a document ends with exactly one
 // valid type (works | world | research | notes; a Works document's state draft | finished | published, none otherwise), and no
-// path but the person's route (POST /api/library/type, editor+, web only) changes it.
+// path but the type route (POST /api/library/type, editor+) changes it.
 //   node scripts/library-types-probe.mjs <url> <server cwd>/.data/storybible.db
 // Recorded mode, with the other probes (it invites a viewer, so seats are raised). Paths tried: upload (sync and background, with
 // and without a type, the legacy role), a manuscript split (chapters and front matter, and as one type), /write Save, research
 // promote (the recorded research fixture), a recording (only where ffprobe is installed: the voice step prints SKIP otherwise),
-// MCP import / write / ct_draft save (new documents are notes, a new version keeps its type, any call naming a type, state or
-// role is refused TYPE_CHANGE_ON_WEB before any tool runs, nothing stored), sample loads (Broken Tide, Lantern Row: scenes Works
+// MCP import / write / ct_draft save (given, inferred from folder or Notes, versions keep their type), set_type (full access,
+// only when no pending candidate would close), sample loads (Broken Tide, Lantern Row: scenes Works
 // finished, the rest World) and a guest demo copy. Then everything that must NOT change a type: a new version asking for another,
 // moving folders, renaming, a kind change, archive and unarchive, a timeline move, re-extraction, a viewer (403), an agent
-// (ct_library set_type / set_role / organise naming a type), the in-process route (requireHuman). The person's route: preview
+// using a legacy role or trying to close a candidate. The web route: preview
 // counts = result, Works state only (no role change, no extraction), Works → Notes closes pending candidates (c168's switch),
 // Notes → World reads it again, every version row follows, audited document.type_set (+ document.role_set when the role
 // changes); the c168 role route as its alias. Facts (/api/facts, /api/entities/<id>, MCP ct_get_fact / ct_get_entity) carry
@@ -60,8 +60,8 @@ const form = (files, fields = {}) => {
   for (const [k, v] of Object.entries(fields)) f.append(k, v)
   return f
 }
-async function mcp(a, name) {
-  const token = ok(await a('/api/agent-tokens', { method: 'POST', body: { name, level: 'full' } }), 'agent token')
+async function mcp(a, name, level = 'full') {
+  const token = ok(await a('/api/agent-tokens', { method: 'POST', body: { name, level } }), 'agent token')
   const c = new Client({ name: 'library-types-probe', version: '1.0.0' })
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token.secret}` } } }))
   return async (tool, args) => {
@@ -82,7 +82,7 @@ function rowsOf(documentId) {
   const d = db()
   try {
     const key = d.prepare('select project_id, filename from documents where id = ?').get(documentId)
-    return d.prepare('select version, type, work_state, role from documents where project_id = ? and filename = ? order by version').all(key.project_id, key.filename).map(r => ({ ...r }))
+    return d.prepare('select version, type, work_state, role, kind, kind_source from documents where project_id = ? and filename = ? order by version').all(key.project_id, key.filename).map(r => ({ ...r }))
   }
   finally { d.close() }
 }
@@ -98,11 +98,76 @@ const projects = []
 
 const a = await account('Ada')
 const studio = ok(await a('/api/studios', { method: 'POST', body: { name: 'Types Studio' } }), 'studio')
-const project = async (name, auto_extract = true) => {
-  const p = ok(await a('/api/projects', { method: 'POST', body: { name, studio_id: studio.id, medium: 'game', auto_extract } }), name)
+const project = async (name, auto_extract = true, medium = 'game') => {
+  const p = ok(await a('/api/projects', { method: 'POST', body: { name, studio_id: studio.id, medium, auto_extract } }), name)
   ok(await a(`/api/projects/${p.id}/switch`, { method: 'POST' }), `switch to ${name}`)
   projects.push(p.id)
   return p
+}
+
+// c219: an agent adds the next chapter alongside five chapters, some finished, some still drafts.
+{
+  await project('Before They Come', false, 'prose')
+  const post = async (path, body) => ok(await a(path, { method: 'POST', body }), path)
+  const book = await post('/api/library/folders', { name: 'Kitap 1' })
+  const { id: folder_id } = await post('/api/library/folders', { name: 'Kısım 1', parent_id: book.id })
+  for (let n = 1; n <= 5; n++) {
+    const upload = form([[`bolum-${n}.md`, `# Bölüm ${n}\n\nGün ${n}. Ada limana döndü.`]], { folder_id, type: 'works', work_state: n < 4 ? 'finished' : 'draft' })
+    const chapter = ok(await a('/api/documents', { method: 'POST', form: upload }), 'chapter').results[0]
+    assert.equal(chapter.status, 'imported')
+  }
+  const agent = await mcp(a, 'Foton')
+  const use = async (tool, args) => {
+    const r = await agent(tool, args)
+    assert.equal(r.isError, false, JSON.stringify(r.data.error))
+    return r.data
+  }
+  const write = (title, content, fields = {}) => use('ct_document', { action: 'write', title, content, folder_id, ...fields })
+  const six = await write('Bölüm 6 — Fener', 'Ada feneri yaktı.')
+  check('Bölüm 6 joins five chapters as a draft', [typeOf(six.document_id), six.folder, six.type_text, six.type_from],
+    [['works', 'draft'], 'Kitap 1 / Kısım 1', 'Chapter · draft', 'folder'])
+  const seven = await write('Bölüm 7 — Dönüş', 'Ada eve döndü.', { type: 'chapter', state: 'finished' })
+  check('Bölüm 7 uses the given state', [typeOf(seven.document_id), seven.type_text, seven.type_from], [['works', 'finished'], 'Chapter · finished', 'given'])
+  const change = { action: 'set_type', documents: [six.document_id], type: 'world', label: 'character' }
+  const propose = await mcp(a, 'Propose only', 'propose')
+  const denied = await propose('ct_library', change)
+  check('set_type needs full access', [denied.data.error?.code, denied.data.error?.needed_level, typeOf(six.document_id)], ['FORBIDDEN', 'full', ['works', 'draft']])
+  const changed = await use('ct_library', change)
+  check('Bölüm 6 becomes a World character', [typeOf(six.document_id), rowsOf(six.document_id)[0].kind, changed.changed[0].type_text],
+    [['world', null], 'character', 'World · Character'])
+  const events = async () => ok(await a('/api/audit'), 'audit').filter(e => e.event_type === 'document.type_set')
+  const detail = (await events())[0].detail
+  const token = ok(await a('/api/agent-tokens'), 'tokens').tokens.find(t => t.name === 'Foton')
+  check('switch attributed to Foton', [detail.via, detail.token_id, detail.token_name], ['mcp', token.id, 'Foton'])
+  const listed = await use('ct_list_documents', { folder: 'Kitap 1 / Kısım 1' })
+  check('list and history use the same label', [listed.documents.find(d => d.id === six.document_id)?.type_text,
+    (await use('ct_document', { action: 'history', document: six.document_id })).type_text], ['World · Character', 'World · Character'])
+  const library = await use('ct_library', { action: 'get' })
+  check('library counts retain their keys and give the project labels', [library.types.works, library.type_text.works, library.type_text.draft], [6, 'Chapter', 'Chapter · draft'])
+  const mixed = await write('Mekânlar', 'Fener limanın batısında.')
+  check('mixed folder defaults to Notes', [typeOf(mixed.document_id), mixed.type_text, mixed.type_from], [['notes', null], 'Notes', 'default'])
+  const badScene = await agent('ct_document', { action: 'write', type: 'scene', title: 'Scene', content: 'A scene in prose.' })
+  check('scene is for game and screen projects', badScene.data.error?.code, 'BAD_INPUT')
+  const fact = await use('ct_propose_candidate', { document: six.document_id, quote: 'Ada feneri yaktı.', statement: 'Ada feneri yaktı.', kind: 'event', subject: 'Ada', predicate: 'lit' })
+  const notes = { action: 'set_type', documents: [six.document_id], type: 'notes' }
+  for (const args of [notes, { ...notes, type: 'research', documents: [seven.document_id, six.document_id] }]) {
+    const refused = await agent('ct_library', args)
+    check(`switch to ${args.type} would close a candidate`, refusedType(refused), [true, 'FORBIDDEN', 'TYPE_CHANGE_CLOSES_CANDIDATES'])
+    assert.match(refused.data.error.message, /close 1 candidate waiting for review/)
+  }
+  check('whole batch unchanged, candidate still pending, no switch audited', [typeOf(six.document_id), typeOf(seven.document_id),
+    ok(await a('/api/facts?status=pending'), 'pending').map(f => f.id), (await events()).length], [['world', null], ['works', 'finished'], [fact.fact_id], 1])
+  await post(`/api/facts/${fact.fact_id}/review`, { decision: 'reject', rationale: 'Leave this in the notes.' })
+  const moved = await use('ct_library', notes)
+  check('without a pending candidate the switch succeeds', [typeOf(six.document_id), moved.closed, moved.changed[0].type_text], [['notes', null], 0, 'Notes'])
+  await use('ct_library', { action: 'organise', documents: [six.document_id, mixed.document_id], archived: true })
+  const eight = await use('ct_document', { action: 'import', filename: 'bolum-8.md', text: 'Ada sahile indi.', folder_id })
+  check('archived siblings do not count for import', [eight.type_text, eight.type_from], ['Chapter · draft', 'folder'])
+  const people = await post('/api/library/folders', { name: 'Kişiler' })
+  const person = await write('Ada', 'Ada bir kaptandır.', { folder_id: people.id, type: 'world', label: 'character' })
+  const draft = await use('ct_draft', { action: 'create', title: 'Liman', content: 'Liman eskidir.' })
+  const saved = await use('ct_draft', { action: 'save', draft_id: draft.id, folder_id: people.id })
+  check('draft save inherits World without copying the label', [person.type_text, saved.type_text, saved.type_from, saved.folder], ['World · Character', 'World', 'folder', 'Kişiler'])
 }
 
 // ---------------------------------------------------------------- 1. Every path that creates or versions a document
@@ -146,6 +211,13 @@ const bad = async (fields, label) => (await a('/api/documents', { method: 'POST'
 check('a bad type is 400', await bad({ type: 'lore' }, 'type'), 400)
 check('a state on a non-Works type is 400', await bad({ type: 'world', work_state: 'finished' }, 'state'), 400)
 check('a bad state is 400', await bad({ type: 'works', work_state: 'final' }, 'state2'), 400)
+check('World upload rejects a non-label', await bad({ type: 'world', kind: 'scene' }, 'label'), 400)
+check('Notes upload rejects a World label', await bad({ type: 'notes', kind: 'character' }, 'label-on-notes'), 400)
+const [location] = await up([['jetty.md', '# Jetty\n\nLeya built the jetty in spring.']], { type: 'world', kind: 'location' }, 'World label')
+const labelsOf = id => rowsOf(id).map(r => [r.kind, r.kind_source])
+check('World label stored on upload', labelsOf(location.document_id), [['location', 'person']])
+const [plainWorld] = await up([['lore-island.md', '# Island\n\nThe eastern shore has three coves.']], { type: 'world' }, 'plain World')
+check('plain World does not pick a label from the upload name', labelsOf(plainWorld.document_id), [['scene', 'person']])
 // A new version keeps its document's type and state whatever the upload asks.
 const [v2] = await up([['S02-bell.md', '# Bell\n\nOdo rings the bell at noon and at dusk.\n']], { type: 'notes' }, 'v2 asking notes')
 check('a new version keeps its document\'s type (an upload asking another is ignored)', [v2.version, v2.type, v2.work_state, typeOf(v2.document_id)], [2, 'works', 'finished', ['works', 'finished']])
@@ -170,6 +242,8 @@ const w1 = await saveDraft((await draft({ title: `Written scene ${run}`, kind: '
 check('Save to story: a written scene is Works (draft)', [w1.type, w1.work_state, typeOf(w1.document_id)], ['works', 'draft', ['works', 'draft']])
 const w2 = await saveDraft((await draft({ title: `Written rules ${run}`, kind: 'lore', content: 'No ship leaves the harbour while the tide bell rings.' })).id, { type: 'world' })
 check('Save to story as World', [w2.type, w2.work_state, typeOf(w2.document_id)], ['world', null, ['world', null]])
+const character = await saveDraft((await draft({ title: 'The keeper', content: 'Leya grew up by the old harbour wall.' })).id, { type: 'world', kind: 'character' })
+check('Save to story sets a World label', labelsOf(character.document_id), [['character', 'person']])
 const edit = await draft({ document_id: w1.document_id })
 ok(await a(`/api/drafts/${edit.id}`, { method: 'PUT', body: { content: 'Leya waits by the lighthouse until the fog lifts at dawn.' } }), 'edit draft')
 const w4 = await saveDraft(edit.id, { type: 'research' })
@@ -190,21 +264,23 @@ if (spawnSync('ffprobe', ['-version']).status === 0) {
   check('a recording\'s transcript is Works (draft)', [rec.status, rec.type, typeOf(rec.document_id)], ['imported', 'works', ['works', 'draft']])
 } else console.log('SKIP recording path: ffprobe is not installed here (the voice probe has the same requirement)')
 
-// MCP: an agent's new document is Notes; a new version keeps its type; naming a type, state or role is refused before any tool runs.
+// MCP: only the supported actions accept type, state and label. Legacy role writes stay forbidden.
 const call = await mcp(a, 'Types agent')
 const docCount = async () => ok(await a('/api/documents?archived=1'), 'docs').length
 const before = await docCount()
 for (const [tool, args, label] of [
-  ['ct_document', { action: 'import', filename: `agent-typed-${run}.md`, text: 'An agent says this is canon.', type: 'works' }, 'import with type'],
   ['ct_document', { action: 'import', filename: `agent-state-${run}.md`, text: 'An agent says this is finished.', work_state: 'finished' }, 'import with work_state'],
-  ['ct_document', { action: 'import', filename: `agent-role-${run}.md`, text: 'An agent says this is canon.', role: 'canon' }, 'import with role'],
-  ['ct_document', { action: 'write', title: `Agent typed ${run}`, content: 'Typed by an agent.', type: 'world' }, 'write with type'],
-  ['ct_document', { action: 'import', filename: 'S02-bell.md', text: '# Bell\n\nOdo rings it thrice.\n', type: 'notes' }, 'new version with another type'],
-  ['ct_library', { action: 'set_type', documents: ['S02-bell.md'], type: 'notes' }, 'ct_library set_type'],
-  ['ct_library', { action: 'set_role', documents: ['S02-bell.md'], role: 'reference' }, 'ct_library set_role'],
-  ['ct_library', { action: 'set_role' }, 'ct_library set_role without a role or document'],
+  ['ct_document', { action: 'import', filename: 'wrong.md', text: 'State without a chapter.', state: 'finished' }, 'state without type'],
+  ['ct_document', { action: 'write', title: 'Wrong', content: 'A label on Notes.', type: 'notes', label: 'character' }, 'write with label on Notes'],
+  ['ct_library', { action: 'set_type', documents: ['S02-bell.md'], kind: 'character' }, 'ct_library set_type naming only a kind'],
+  ['ct_library', { action: 'set_type', documents: ['S02-bell.md'], type: 'world', state: 'published' }, 'state on World'],
   ['ct_library', { action: 'organise', documents: ['S02-bell.md'], type: 'notes' }, 'ct_library organise naming a type'],
-]) check(`MCP ${label}: refused TYPE_CHANGE_ON_WEB before any tool runs`, refusedType(await call(tool, args)), [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
+]) check(`MCP ${label}: invalid input`, (await call(tool, args)).data.error?.code, 'BAD_INPUT')
+for (const [tool, args] of [
+  ['ct_document', { action: 'import', filename: `agent-role-${run}.md`, text: 'An agent says this is canon.', role: 'canon' }],
+  ['ct_library', { action: 'set_role', documents: ['S02-bell.md'], role: 'reference' }],
+  ['ct_library', { action: 'set_role' }],
+]) check(`MCP ${tool} ${args.action}: legacy role refused`, refusedType(await call(tool, args)), [true, 'FORBIDDEN', 'LEGACY_ROLE'])
 for (const action of ['merge', 'unmerge']) {
   const r = await call('ct_entity', { action })
   check(`MCP ct_entity ${action}: human-only guard retained before argument validation`, [r.isError, r.data.error?.code, r.data.error?.human_only], [true, 'FORBIDDEN', true])
@@ -216,12 +292,25 @@ const note2 = ok(await a(`/api/research/${ans2.noteIds[0]}`), 'note 2')
 const promArgs = { action: 'promote', note_id: note2.id, as: 'fact', subject: 'Europa', statement: 'Europa orbits Jupiter.', quote: note2.answer.split(/(?<=[.!?])\s+/)[0] }
 const factCount = () => db().prepare('select count(*) n from facts where origin = ?').get(`research:${note2.id}`).n
 for (const [k, v] of [['type', 'world'], ['work_state', 'finished'], ['role', 'canon']])
-  check(`MCP ct_research promote with ${k}: refused TYPE_CHANGE_ON_WEB before any tool runs`, refusedType(await call('ct_research', { ...promArgs, [k]: v })), [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
+  check(`MCP ct_research promote with ${k}: refused`, (await call('ct_research', { ...promArgs, [k]: v })).data.error?.code, k === 'role' ? 'FORBIDDEN' : 'BAD_INPUT')
 check('the refused promotes made no basis document and no candidate', [db().prepare('select document_id from research_notes where id = ?').get(note2.id).document_id, factCount()], [null, 0])
 const dr = ok(await a('/api/drafts', { method: 'POST', body: { title: `Agent draft ${run}`, content: 'Drafted for an agent.' } }), 'draft for agent')
-check('MCP ct_draft save naming a type: refused', refusedType(await call('ct_draft', { action: 'save', draft_id: dr.id, type: 'works' })), [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
 check('none of those stored a document', await docCount(), before)
+const typedDraft = await call('ct_draft', { action: 'save', draft_id: dr.id, type: 'chapter', state: 'published' })
+check('MCP ct_draft save with a type', [typedDraft.data.type_text, typeOf(typedDraft.data.document_id)], ['Scene · published', ['works', 'published']])
+const typedImport = await call('ct_document', { action: 'import', filename: `agent-typed-${run}.md`, text: 'An agent says this is canon.', type: 'chapter' })
+check('MCP import with a type', typedImport.data.type_text, 'Scene · draft')
+const typedWrite = await call('ct_document', { action: 'write', title: `Agent typed ${run}`, content: 'Typed by an agent.', type: 'world' })
+check('MCP write with a type', typedWrite.data.type_text, 'World')
+const switched = await call('ct_library', { action: 'set_type', documents: [typedWrite.data.document_id], type: 'notes' })
+check('MCP set_type without candidates', switched.data.changed[0].type_text, 'Notes')
+const requested = await call('ct_document', { action: 'import', filename: 'S02-bell.md', text: '# Bell\\n\\nOdo rings it thrice.\\n', type: 'notes' })
+check('MCP import requesting another type keeps the existing one', [requested.data.version, requested.data.type_text], [3, 'Scene · finished'])
 check('S02 is still Works finished', typeOf(fin.document_id), ['works', 'finished'])
+// Review of c219: set_type chapter without a state keeps the document's state (as the web control does), and a field an older
+// agent adds that the tool doesn't know is ignored, not an error.
+const kept = await call('ct_library', { action: 'set_type', documents: [fin.document_id], type: 'chapter', note_from_agent: 'keep it' })
+check('MCP set_type chapter without a state keeps finished; unknown fields ignored', [kept.isError ?? false, typeOf(fin.document_id)], [false, ['works', 'finished']])
 const agentNew = await call('ct_document', { action: 'import', filename: `agent-${run}.md`, text: '# Agent notes\n\nHarbour cranes date from the second age.\n' })
 check('MCP import of a new document lands as Notes (no extraction)', [agentNew.isError, agentNew.data.type, agentNew.data.work_state, agentNew.data.extraction, typeOf(agentNew.data.document_id)], [false, 'notes', null, null, ['notes', null]])
 const agentScene = await call('ct_document', { action: 'import', filename: `S09-agent-${run}.md`, text: '# Agent scene\n\nThe ferry leaves at dawn.\n' })
@@ -231,13 +320,13 @@ check('MCP write of a new document lands as Notes', [agentWrite.isError, agentWr
 const agentDraft = await call('ct_draft', { action: 'create', title: `Agent draft two ${run}`, content: 'Another agent draft about the bell.' })
 const agentSaved = await call('ct_draft', { action: 'save', draft_id: agentDraft.data.id })
 check('MCP ct_draft save of a new document lands as Notes', [agentSaved.isError, agentSaved.data.type, typeOf(agentSaved.data.document_id)], [false, 'notes', ['notes', null]])
-const agentV3 = await call('ct_document', { action: 'import', filename: 'S02-bell.md', text: '# Bell\n\nOdo rings the bell at noon, at dusk and at midnight.\n' })
-check('an agent\'s new version of a Works document keeps Works finished (and is extracted)', [agentV3.isError, agentV3.data.version, agentV3.data.type, agentV3.data.work_state, agentV3.data.extraction?.status, typeOf(fin.document_id)], [false, 3, 'works', 'finished', 'queued', ['works', 'finished']])
+const agentV4 = await call('ct_document', { action: 'import', filename: 'S02-bell.md', text: '# Bell\n\nOdo rings the bell at noon, at dusk and at midnight.\n' })
+check('an agent\'s new version of a Works document keeps Works finished (and is extracted)', [agentV4.isError, agentV4.data.version, agentV4.data.type, agentV4.data.work_state, agentV4.data.extraction?.status, typeOf(fin.document_id)], [false, 4, 'works', 'finished', 'queued', ['works', 'finished']])
 const agentW = await call('ct_document', { action: 'write', document: w2.document_id, content: 'No ship leaves the harbour while the tide bell rings, not even the ferry.' })
 check('an agent\'s written version of a World document keeps World', [agentW.isError, agentW.data.version, agentW.data.type], [false, 2, 'world'])
 const agentSplit = await call('ct_document', { action: 'import', filename: 'The Tide Book.txt', text: book('THE TIDE BOOK', 'Wave'), split: true })
 check('an agent\'s split book: every new part is Notes', [agentSplit.isError, agentSplit.data.parts?.every(p => p.type === 'notes')], [false, true])
-await settled(a, [agentV3.data.document_id])
+await settled(a, [agentV4.data.document_id])
 
 // MCP reads the type.
 const listed = await call('ct_list_documents', { type: 'works', work_state: 'finished' })
@@ -291,7 +380,7 @@ ok(await a('/api/library/timeline', { method: 'POST', body: { document_ids: [s04
 check('a timeline move keeps its type', typeOf(s04.id), ['works', 'finished'])
 ok(await a(`/api/documents/${s04.id}/extract`, { method: 'POST' }), 're-extract')
 check('re-extraction (the AI reading it, kind included) keeps its type', typeOf(s04.id), ['works', 'finished'])
-// A viewer and an agent cannot.
+// A viewer cannot change a type. An agent cannot close pending candidates.
 const v = await account('Vic')
 const link = ok(await a('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } }), 'viewer invite')
 ok(await v(`/api/invites/${link.token}/accept`, { method: 'POST' }), 'viewer joins')
@@ -300,7 +389,7 @@ check('a viewer: the type route is 403', (await v('/api/library/type', { method:
 check('a viewer: the role alias is 403', (await v('/api/library/role', { method: 'POST', body: { document_ids: [s04.id], role: 'reference' } })).status, 403)
 check('a viewer reads the type', ok(await v('/api/documents'), 'viewer docs').find(d => d.id === s04.id)?.type, 'works')
 const btCall = await mcp(a, 'Types agent (Broken Tide)')
-check('an agent: ct_library set_type is refused', refusedType(await btCall('ct_library', { action: 'set_type', documents: ['S04.md'], type: 'notes' })), [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
+check('an agent: ct_library set_type would close pending candidates', refusedType(await btCall('ct_library', { action: 'set_type', documents: ['S04.md'], type: 'notes' })), [true, 'FORBIDDEN', 'TYPE_CHANGE_CLOSES_CANDIDATES'])
 check('after all of that S04 is still Works finished', typeOf(s04.id), ['works', 'finished'])
 check('bad type on the route is 400', (await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'canon' } })).status, 400)
 check('a state with World is 400', (await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'world', work_state: 'draft' } })).status, 400)
@@ -336,9 +425,28 @@ const toWorld = ok(await a('/api/library/type', { method: 'POST', body: { docume
 check('Notes → World reads it again', toWorld.changed.map(c => [c.type_to, c.to, c.outcome, c.extraction?.status]), [['world', 'canon', 'queued', 'queued']])
 await settled(a, [s06.id])
 check('its candidates come back', (await pendingOf(s06.id)).length, s06Pending)
+// A World label alone is visible, previewed, audited and leaves the role and pending candidates untouched.
+const setLabel = (fields, preview = false) => a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id], preview, ...fields } })
+for (const fields of [{ kind: 'quest' }, { type: 'world', kind: 'recording' }, { type: 'world', kind: 'scene' }, { type: 'notes', kind: 'quest' }, { type: 'works', kind: 'other' }]) {
+  for (const preview of [true, false]) {
+    const r = await setLabel(fields, preview)
+    check(`invalid label ${fields.type}/${fields.kind} preview=${preview}`, [r.status, r.data.statusMessage], [400, 'BAD_KIND'])
+  }
+}
+const worldLabel = { type: 'world', kind: 'quest' }
+const labelPreview = ok(await setLabel(worldLabel, true), 'label preview')
+check('label-only preview changes one, closes and reads nothing', [labelPreview.changing, labelPreview.role_changing, labelPreview.closing, labelPreview.reading], [1, 0, 0, 0])
+check('preview left kind alone', rowsOf(s06.id)[0].kind, 'scene')
+const relabel = ok(await setLabel(worldLabel), 'change label')
+check('label-only change switches, without extraction', relabel.changed.map(c => [c.outcome, c.read, c.closed, c.kind_from, c.kind_to]), [['switched', false, 0, 'scene', 'quest']])
+check('World keeps a label when none is specified', ok(await setLabel({ type: 'world' }), 'keep label').documents, 0)
+check('label stored and candidates kept', [labelsOf(s06.id), (await pendingOf(s06.id)).length], [[['quest', 'person']], s06Pending])
+const labelAudit = ok(await a('/api/audit'), 'label audit').filter(e => e.detail.switch_id === relabel.switch_id)
+check('one type audit without a role audit', labelAudit.map(e => [e.event_type, e.detail.kind_from, e.detail.kind_to]), [['document.type_set', 'scene', 'quest']])
 // World → Works without a state starts as a draft.
 const toWorks = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id], type: 'works' } }), 'to works')
 check('World → Works starts as a draft, no role change', toWorks.changed.map(c => [c.type_to, c.state_to, c.outcome]), [['works', 'draft', 'switched']])
+check('setting Works restores the scene kind', labelsOf(s06.id), [['scene', 'person']])
 check('setting the type it has changes nothing', ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id], type: 'works' } }), 'noop').documents, 0)
 // The c168 role route is an alias: reference = Notes; canon = Works for a scene, World otherwise.
 const roleRef = ok(await a('/api/library/role', { method: 'POST', body: { document_ids: [chars.id], role: 'reference' } }), 'role alias reference')

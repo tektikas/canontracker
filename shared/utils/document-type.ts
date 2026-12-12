@@ -1,6 +1,6 @@
 // A document's library type and, for Works, its state (card c180, v1.1.0 contract § Library). Shared by the API and the UI.
-// The type is a person's choice and only a person changes it (POST /api/library/type, human-only): no model, extraction, agent or
-// MCP token sets one. It is set on every version row of a document; a new version inherits it; folders, archive, titles and
+// A person or a full-access agent chooses the type. Only a person may change it when that would close pending candidates.
+// It is set on every version row of a document; a new version inherits it; folders, archive, titles and
 // kinds never change it.
 // - works: the story's own text (book > part > chapter). Its state: draft | finished | published (a new Works document starts draft).
 // - world: the story world's decided rules and history.
@@ -15,7 +15,7 @@ export type LibraryType = typeof DOCUMENT_TYPES[number]
 export const WORK_STATES = ['draft', 'finished', 'published'] as const
 export type WorkState = typeof WORK_STATES[number]
 
-export const TYPE_LABELS: Record<LibraryType, string> = { works: 'Works', world: 'World', research: 'Research', notes: 'Notes' }
+const TYPE_LABELS = { world: 'World', research: 'Research', notes: 'Notes' }
 export const WORK_STATE_LABELS: Record<WorkState, string> = { draft: 'Draft', finished: 'Finished', published: 'Published' }
 
 export const isDocumentType = (v: unknown): v is LibraryType => DOCUMENT_TYPES.includes(v as LibraryType)
@@ -39,9 +39,39 @@ export function defaultDocumentType(role: DocumentRole | null | undefined, kind:
 /** The state stored with a type: Works keep the given one (default draft), every other type none. */
 export const workStateFor = (type: LibraryType, state?: WorkState | null): WorkState | null => (type === 'works' ? state ?? 'draft' : null)
 
-/** "Works · finished", "World". */
-export const documentTypeText = (type: LibraryType, state?: WorkState | null) => (type === 'works' && state ? `${TYPE_LABELS.works} · ${WORK_STATE_LABELS[state].toLowerCase()}` : TYPE_LABELS[type])
+// One visible type, including for older rows where kind and type were picked independently.
+export const WORLD_KINDS = ['lore', 'character', 'location', 'quest', 'dialogue', 'other'] as const
+export type WorldKind = typeof WORLD_KINDS[number]
+export const isWorldKind = (kind: unknown): kind is WorldKind => WORLD_KINDS.includes(kind as WorldKind)
+export const WORLD_LABELS = {
+  lore: 'Lore', character: 'Character', location: 'Location', quest: 'Quest', dialogue: 'Dialogue', other: 'Other',
+} as const
+const WORLD_ICONS = { lore: 'canon', character: 'character', location: 'location', quest: 'quest', dialogue: 'dialogue', other: 'file' } as const
+export interface DocumentTypeInfo { type: LibraryType, work_state?: WorkState | null, kind?: string | null }
 
-/** A cited source's standing next to a fact (c191): "Works · finished", "World", "Notes", and "Research (not canon)", since a
- * Research document is real-world knowledge, never one side of a conflict (shared/utils/precedence.ts). */
-export const sourceStandingText = (type: LibraryType, state?: WorkState | null) => (type === 'research' ? `${TYPE_LABELS.research} (not canon)` : documentTypeText(type, state))
+function displayType({ type, work_state, kind }: DocumentTypeInfo, medium?: string | null) {
+  if (type === 'works') {
+    const recording = kind === 'recording'
+    const name = recording ? 'Recording' : medium === 'prose' ? 'Chapter' : 'Scene'
+    return { label: work_state ? `${name} · ${work_state}` : name, icon: recording ? 'mic' : 'scene', order: recording ? 1 : 0 } as const
+  }
+  if (type === 'world') {
+    if (isWorldKind(kind)) return { label: `World · ${WORLD_LABELS[kind]}`, icon: WORLD_ICONS[kind], order: 3 + WORLD_KINDS.indexOf(kind) } as const
+    return { label: 'World', icon: 'canon', order: 2 } as const
+  }
+  return { label: TYPE_LABELS[type], icon: type === 'research' ? 'research' : 'note', order: 3 + WORLD_KINDS.length + Number(type === 'notes') } as const
+}
+export const typeLabel = (doc: DocumentTypeInfo, medium?: string | null) => displayType(doc, medium).label
+export const typeIcon = (doc: DocumentTypeInfo) => displayType(doc).icon
+/** Group current document labels without disturbing the order inside a group or the stored impact paths. */
+export function impactGroups<T extends Partial<DocumentTypeInfo>>(docs: T[], medium?: string | null) {
+  const groups = new Map<string, { label: string, icon: ReturnType<typeof typeIcon>, order: number, items: T[] }>()
+  for (const doc of docs) {
+    const info = doc.type ? displayType({ ...doc, type: doc.type }, medium) : { label: 'Document', icon: 'file' as const, order: Infinity }
+    if (!groups.has(info.label)) groups.set(info.label, { ...info, items: [] })
+    groups.get(info.label)!.items.push(doc)
+  }
+  return [...groups.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label))
+}
+
+export const sourceStandingText = (doc: DocumentTypeInfo, medium?: string | null) => doc.type === 'research' ? 'Research (not canon)' : typeLabel(doc, medium)

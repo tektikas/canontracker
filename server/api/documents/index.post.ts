@@ -34,12 +34,14 @@ export default defineEventHandler(async (event) => {
   const keepWhole = field('keep_whole') === '1' || !!target
   // type (+ work_state for works): the library type of new documents, as the person chose it once for the batch (card c180,
   // server/utils/document-role.ts); a new version keeps its document's type. role (c168, legacy): reference = notes, canon = works
-  // or world by kind; type wins when both are sent. An agent's call (MCP ct_document import) never names a type, state or role:
-  // the whole request is refused 409 TYPE_CHANGE_ON_WEB before anything is stored, and its new documents are notes.
+  // or world by kind; type wins when both are sent. MCP accepts the type only, never a legacy role.
   const agent = !!event.context.mcpAccess
-  if (agent && (field('type') || field('work_state') || field('role'))) throw typeChangeRefusal()
+  const kind = form.find(p => !p.filename && p.name === 'kind')?.data.toString('utf8')
+  if (agent && field('role')) throw legacyRoleRefusal()
   const type = cleanType(field('type'))
-  const typeOpts = { type, workState: cleanWorkState(field('work_state'), type), role: type ? undefined : cleanRole(field('role')), agent }
+  // A new upload explicitly filed as plain World has no label to inherit or guess from its filename.
+  const worldKind = cleanWorldKind(kind, type) ?? (type === 'world' ? null : undefined)
+  const typeOpts = { type, worldKind, workState: cleanWorkState(field('work_state'), type), role: type ? undefined : cleanRole(field('role')), agent }
   if (!parts.length) throw createError({ statusCode: 400, statusMessage: 'NO_FILES', message: 'Attach at least one file.' })
   const results = []
   // One bad file never undoes the others.

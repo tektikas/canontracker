@@ -50,15 +50,15 @@ export default defineEventHandler((event) => {
 
   // Latest version of each document only: older versions are history, not what the team reads.
   const latest = `d.project_id = ? and d.version = (select max(version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)`
-  const passages = db.prepare(`select d.id document_id, d.title, d.role, d.type, d.work_state, p.id passage_id, p.start_line, p.text from passages p join documents d on d.id = p.document_id
-    where ${latest} and (${where('p.text')}) order by d.rowid, p.ordinal limit 200`).all(pid(), ...likes) as { document_id: string, title: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null, passage_id: string, start_line: number, text: string }[]
-  const titles = db.prepare(`select d.id, d.title, d.role, d.type, d.work_state from documents d where ${latest} and (${where('d.title')}) order by d.rowid`).all(pid(), ...likes) as { id: string, title: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null }[]
+  const passages = db.prepare(`select d.id document_id, d.title, d.kind, d.role, d.type, d.work_state, p.id passage_id, p.start_line, p.text from passages p join documents d on d.id = p.document_id
+    where ${latest} and (${where('p.text')}) order by d.rowid, p.ordinal limit 200`).all(pid(), ...likes) as { document_id: string, title: string, kind: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null, passage_id: string, start_line: number, text: string }[]
+  const titles = db.prepare(`select d.id, d.title, d.kind, d.role, d.type, d.work_state from documents d where ${latest} and (${where('d.title')}) order by d.rowid`).all(pid(), ...likes) as { id: string, title: string, kind: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null }[]
   // One row per document: a title match opens the document, a text match opens the exact passage.
-  const docs = new Map<string, { id: string, title: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null, passage_id: string | null, line: number | null, snippet: string | null }>()
-  for (const t of titles) docs.set(t.id, { id: t.id, title: t.title, role: t.role, type: t.type, work_state: t.work_state, passage_id: null, line: null, snippet: null })
+  const docs = new Map<string, { id: string, title: string, kind: string, role: DocumentRole, type: LibraryType, work_state: WorkState | null, passage_id: string | null, line: number | null, snippet: string | null }>()
+  for (const t of titles) docs.set(t.id, { id: t.id, title: t.title, kind: t.kind, role: t.role, type: t.type, work_state: t.work_state, passage_id: null, line: null, snippet: null })
   for (const p of passages) {
     const d = docs.get(p.document_id)
-    if (!d || !d.snippet) docs.set(p.document_id, { id: p.document_id, title: p.title, role: p.role, type: p.type, work_state: p.work_state, passage_id: p.passage_id, line: p.start_line, snippet: snippet(p.text, words) })
+    if (!d || !d.snippet) docs.set(p.document_id, { id: p.document_id, title: p.title, kind: p.kind, role: p.role, type: p.type, work_state: p.work_state, passage_id: p.passage_id, line: p.start_line, snippet: snippet(p.text, words) })
   }
 
   const notes = db.prepare(`select n.id, n.document_id, n.passage_id, n.body, n.status, d.title from notes n join documents d on d.id = n.document_id

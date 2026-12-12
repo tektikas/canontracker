@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { comparePrecedence, precedenceRank, prevailing } from '../shared/utils/precedence.ts'
-import { defaultDocumentType, documentTypeText, roleOfType, workStateFor } from '../shared/utils/document-type.ts'
+import { defaultDocumentType, typeLabel, roleOfType, workStateFor } from '../shared/utils/document-type.ts'
 import { tempDir } from './lib/temp-dir.mjs'
 
 // 1. Precedence: published > finished > draft Works > World > Notes; Research has no rank and is never a conflict.
@@ -58,7 +58,7 @@ assert.equal(defaultDocumentType('canon', 'lore', 'the-lamp-keeper-ch-003.md'), 
 assert.equal(defaultDocumentType('canon', 'lore', 'the-lamp-keeper-ch-000.md'), 'world', 'the front matter is not a chapter')
 assert.deepEqual(['works', 'world', 'research', 'notes'].map(t => roleOfType(t as never)), ['canon', 'canon', 'reference', 'reference'])
 assert.deepEqual([workStateFor('works'), workStateFor('works', 'published'), workStateFor('world', 'finished'), workStateFor('notes')], ['draft', 'published', null, null])
-assert.deepEqual([documentTypeText('works', 'finished'), documentTypeText('world'), documentTypeText('research', null)], ['Works · finished', 'World', 'Research'])
+assert.deepEqual([typeLabel({ type: 'works', work_state: 'finished' }, 'game'), typeLabel({ type: 'world' }), typeLabel({ type: 'research' })], ['Scene · finished', 'World', 'Research'])
 console.log('ok  default type: reference = notes, scene / recording / chapter = works, anything else world; roles and states follow')
 
 // 3. The existing-data mapping, on a database file from before documents.type (useDb opens ./.data/storybible.db).

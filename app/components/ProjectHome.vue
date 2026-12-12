@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { docKind } = useDocKinds()
+const { label } = useDocumentTypes()
 const me = useMe()
 const left = useLeftNotice()
 const editor = computed(() => canEdit(me.value))
@@ -226,10 +226,10 @@ const next = computed(() => {
           <ul class="recent" aria-label="Recently changed documents">
             <li v-for="d in recentDocs" :key="d.id">
               <NuxtLink :to="`/documents/${d.id}`" class="recent-main">
-                <UiIcon :name="docKind(d.kind).icon" :size="16" class="faint" />
+                <UiIcon :name="typeIcon(d)" :size="16" class="faint" />
                 <span class="recent-title">{{ d.title }}</span>
               </NuxtLink>
-              <span class="recent-meta small faint">{{ docKind(d.kind).label }} · v{{ d.version }} · {{ shortDate(d.imported_at) }}<template v-if="d.created_by_name"> · {{ d.created_by_name }}</template></span>
+              <span class="recent-meta small faint">{{ label(d) }} · v{{ d.version }} · {{ shortDate(d.imported_at) }}<template v-if="d.created_by_name"> · {{ d.created_by_name }}</template></span>
             </li>
           </ul>
           <p v-if="docs.length > recentDocs.length" class="small faint recent-more">Latest {{ recentDocs.length }} of {{ docs.length }}. <NuxtLink to="/library">See all</NuxtLink></p>

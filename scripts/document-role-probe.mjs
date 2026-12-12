@@ -10,11 +10,11 @@
 // document to reference closes its pending candidates with the reason (one with a verified citation in another canon source
 // stays pending; canon citing it stays canon; a person's rejection stays as it was), audited; Reopen works; switching back reads
 // it again: closed candidates come back fresh, the rejection stands, no duplicates. Bulk over several documents (preview =
-// result), a new version inherits the role (an agent naming one is TYPE_CHANGE_ON_WEB, c180), the palette search marks
+// result), a new version inherits the role (an agent naming one is refused with LEGACY_ROLE), the palette search marks
 // reference, Add fact still works on a reference document, and a review re-run skips reference documents. c168r: switching back
 // two documents in one call (one with a finished background extraction) answers an outcome each; a document left half-done
 // (canon, its reading never queued) is finished by a retry; reopening a role-closed candidate whose fresh twin is in Review is
-// 409 ALREADY_IN_REVIEW; an MCP split import naming a role is refused TYPE_CHANGE_ON_WEB, one without stores every part as Notes.
+// 409 ALREADY_IN_REVIEW; an MCP split import naming a role is refused LEGACY_ROLE, one without stores every part as Notes.
 // Meta mode also: a switch back during the critic step reads the document again after it; Research's search_reference tool
 // returns the reference passage and its quote is verified (meta-fake's function call); a calendar suggestion whose reply lands
 // after its document became reference stores nothing. c203: a switch to Works/World made with auto_extract off is never read by
@@ -156,8 +156,8 @@ async function recordedPhase() {
   check('its candidates are back', await statementsOf([s01up.document_id]), s01Before)
   check('and nothing is left to finish', ok(await a('/api/library/role', { method: 'POST', body: { document_ids: [s01up.document_id], role: 'canon', preview: true } }), 'preview after').changing, 0)
 
-  // 1d. MCP split import of a reference book's new version (card c180: an agent never names a type or role): asking for canon
-  // is refused TYPE_CHANGE_ON_WEB before anything is stored; without it every part keeps its document's type (Notes).
+  // 1d. MCP split import of a reference book's new version (card c180: an agent sets a type, never a role): asking for canon
+  // is refused LEGACY_ROLE before anything is stored; without it every part keeps its document's type (Notes).
   const para = (n, w) => Array.from({ length: 6 }, (_, i) => `${w} ${n}.${i}: the keeper walked the north wall and counted the tides of the long grey harbour, one by one, until the lamp was lit and the bell rang over the water at dusk.`).join('\n\n')
   const chapter = (n, t, w) => `CHAPTER ${['I', 'II', 'III', 'IV'][n - 1]}.\n${t}\n\n${Array.from({ length: 6 }, (_, k) => para(`${n}${k}`, w)).join('\n\n')}`
   const bookText = (ws, front = 'A novel, for the probe.', extra = false) => `THE LAMP KEEPER\n\n${front}\n\nContents\n\nI. The Wall\nII. The Bell\nIII. The Dusk\n\n\n${[chapter(1, 'The Wall', ws[0]), chapter(2, 'The Bell', ws[1]), chapter(3, 'THE DUSK', ws[2]), ...(extra ? [chapter(4, 'The Tide', 'Wave')] : [])].join('\n\n\n')}\n\nTHE END\n`
@@ -165,7 +165,7 @@ async function recordedPhase() {
   check('a reference book is split, every part a reference', [refBook.status, refBook.parts.length > 2, refBook.parts.every(p => p.role === 'reference')], ['split', true, true])
   const docsBefore = ok(await a('/api/documents'), 'docs before').length
   const refused = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Verse', 'Verse'], 'A novel, revised for the probe.'), split: true, role: 'canon' })
-  check('an MCP split import naming a role is refused TYPE_CHANGE_ON_WEB before any tool runs', [refused.isError, refused.data.error?.code, refused.data.error?.reason], [true, 'FORBIDDEN', 'TYPE_CHANGE_ON_WEB'])
+  check('an MCP split import naming a role is refused LEGACY_ROLE before any tool runs', [refused.isError, refused.data.error?.code, refused.data.error?.reason], [true, 'FORBIDDEN', 'LEGACY_ROLE'])
   check('and stores nothing', ok(await a('/api/documents'), 'docs after').length, docsBefore)
   const agentBook = await call2('ct_document', { action: 'import', filename: 'The Lamp Keeper.txt', text: bookText(['Verse', 'Line', 'Line'], 'A novel, for the probe.', true), split: true })
   const agentParts = agentBook.data.parts ?? []
@@ -289,7 +289,7 @@ async function recordedPhase() {
   const n2 = ok(await a('/api/documents', { method: 'POST', form: form([['probe-tide-notes.md', `${notes}\nThe bell is bronze.\n`]], { background: '1', role: 'canon' }) }), 'notes v2').results[0]
   check('a new version from the web keeps the document\'s role', [n2.version, n2.role, n2.extraction], [2, 'reference', null])
   const agentV3 = await call('ct_document', { action: 'import', filename: 'probe-tide-notes.md', text: `${notes}\nThe bell is old.\n`, role: 'canon' })
-  check('an agent asking for another role on a new version is refused TYPE_CHANGE_ON_WEB (card c180)', [agentV3.isError, agentV3.data.error?.reason], [true, 'TYPE_CHANGE_ON_WEB'])
+  check('an agent asking for another role on a new version is refused with LEGACY_ROLE', [agentV3.isError, agentV3.data.error?.reason], [true, 'LEGACY_ROLE'])
   const agentNew = await call('ct_document', { action: 'import', filename: 'probe-agent-ref.md', text: '# Agent notes\n\nHarbour cranes date from the second age.\n' })
   check('an agent\'s new document is Notes (a reference source)', [agentNew.isError, agentNew.data.type, agentNew.data.role, agentNew.data.extraction], [false, 'notes', 'reference', null])
   const agentSame = await call('ct_document', { action: 'import', filename: 'probe-agent-ref.md', text: '# Agent notes\n\nHarbour cranes date from the second age.\n\nThey are oiled each spring.\n' })

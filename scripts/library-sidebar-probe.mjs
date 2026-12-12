@@ -1,45 +1,35 @@
 // The Library's sidebar is the four library types (card c201): node scripts/library-sidebar-probe.mjs <baseUrl> [<evidence dir>]
-// In a headless browser at 1280×800 and 390×844, on a throwaway project built like BTC (recorded mode, no AI): three Works in
+// In a headless browser at 1280×800 and 390×844, on a throwaway project built like BTC (recorded mode, no AI): three Chapters in
 // "Kitap 1 / Kısım 1" (finished, finished, draft), Notes in two nested folders ("Araştırmalar / Uzaylılar"), in "Bizim dünya",
-// one unfiled and one straight in "Kitap 1" (a folder holding a Works and a Notes document), and one empty folder. It checks:
-// - the sidebar's groups are Works, World, Research, Notes in that order with their counts (World and Research 0, each with a
-//   one-line hint); Works lists Draft 1, Finished 2, Published 0;
-// - inside each type, the folders holding documents of that type with that type's count: "Kitap 1" under Works (3, with
+// one unfiled and one straight in "Kitap 1" (a folder holding a Chapters and a Notes document), and one empty folder. It checks:
+// - the sidebar's groups are Chapters, World, Research, Notes in that order with their counts (World and Research 0, each with a
+//   one-line hint); Chapters lists Draft 1, Finished 2, Published 0;
+// - inside each type, the folders holding documents of that type with that type's count: "Kitap 1" under Chapters (3, with
 //   "Kısım 1" 3 under it) and under Notes (1, no "Kısım 1"); Notes' Unfiled 1; the empty folder only under "Empty folders";
-// - clicking Works › Kısım 1 lists exactly the three Works and the URL carries type=works&folder=<id>; Draft lists one;
+// - clicking Chapters › Kısım 1 lists exactly the three Chapters and the URL carries type=works&folder=<id>; Draft lists one;
 //   clicking Notes › Kitap 1 lists only the Notes document in it; All documents lists everything;
-// - after every step: a sidebar row is marked only when the list shows exactly its place (same type, Works state and folder),
-//   the marked row's count is the number listed, and a place the sidebar has no row for (a Works state with a folder, picked
+// - after every step: a sidebar row is marked only when the list shows exactly its place (same type, Chapters state and folder),
+//   the marked row's count is the number listed, and a place the sidebar has no row for (a Chapters state with a folder, picked
 //   in the toolbar) marks none (c201 fix 2). Kısım 1 + Draft from the toolbar lists one and marks nothing, also after Back
-//   from a document; clicking Kısım 1 from there goes to Works › Kısım 1 (three), never clears both filters;
+//   from a document; clicking Kısım 1 from there goes to Chapters › Kısım 1 (three), never clears both filters;
 // - the type badge on a row opens Change type; Notes → World moves the document: Notes 4, World 1 (with its Unfiled row), the
 //   hint gone, and the page was not reloaded;
 // - a viewer sees the groups, counts and badges, but no Change type control, no folder menu and no New folder;
 // - on the phone the first document is on the first screen above the bottom bar, the Filter panel offers the same places in the
-//   same order (one select, optgroups Works, World, Research, Notes, Empty folders) and picking one filters the list; no
+//   same order (one select, optgroups Chapters, World, Research, Notes, Empty folders) and picking one filters the list; no
 //   horizontal overflow at either size.
 // Needs Playwright (playwright-core) and a Chromium, found as library-ui-probe.mjs finds them. Neither found = one SKIP line and
 // exit 0 (exit 1 with LIBRARY_SIDEBAR_REQUIRED=1). The viewer step needs a studio seat: run it on a server whose Free seats are
 // raised (check-all's seats admin), as library-types-probe.mjs does. Throwaway accounts; run on a server you started.
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { findPlaywright } from './lib/find-playwright.mjs'
 
 const base = (process.argv[2] ?? 'http://localhost:3000').replace(/\/$/, '')
 const shots = process.argv[3]
 const run = Date.now().toString(36)
 
-function findPlaywright() {
-  const tries = [() => createRequire(import.meta.url)('playwright-core'), () => createRequire(import.meta.url)('playwright')]
-  if (process.env.PLAYWRIGHT_MODULE) tries.push(() => createRequire(join(process.env.PLAYWRIGHT_MODULE, 'x.js'))('playwright-core'))
-  tries.push(() => {
-    const bin = execFileSync('which', ['playwright-cli'], { encoding: 'utf8' }).trim()
-    return createRequire(join(dirname(bin), '..', 'lib', 'node_modules', '@playwright', 'cli', 'x.js'))('playwright-core')
-  })
-  for (const t of tries) { try { return t() } catch { /* next */ } }
-}
 const skip = (why) => { console.log(`SKIP library-sidebar-probe: ${why}`); process.exit(process.env.LIBRARY_SIDEBAR_REQUIRED ? 1 : 0) }
 const pw = findPlaywright()
 if (!pw) skip('Playwright (playwright-core) not found; set PLAYWRIGHT_MODULE to its directory')
@@ -107,7 +97,7 @@ async function scenario(screen) {
       assert.ok(r.ok(), `upload ${file} -> ${r.status()} ${await r.text()}`)
     }
     const listed = await (await api.get('/api/documents')).json()
-    check('the project holds the BTC shape (8 documents, 3 Works, 5 Notes)', listed.length === 8 && listed.filter(d => d.type === 'works').length === 3 && listed.filter(d => d.type === 'notes').length === 5,
+    check('the project holds the BTC shape (8 documents, 3 Chapters, 5 Notes)', listed.length === 8 && listed.filter(d => d.type === 'works').length === 3 && listed.filter(d => d.type === 'notes').length === 5,
       JSON.stringify(listed.map(d => [d.name, d.type, d.work_state, d.folder_id])))
     const titleOf = Object.fromEntries(listed.map(d => [d.name, d.title]))
 
@@ -178,16 +168,16 @@ async function scenario(screen) {
 
     await open()
     const s = await sidebar()
-    check('the groups are Works, World, Research, Notes in that order', same(s.groups.map(g => g.type), ['works', 'world', 'research', 'notes']), JSON.stringify(s.groups.map(g => g.type)))
-    check('their counts: Works 3, World 0, Research 0, Notes 5', same(s.groups.map(g => g.n), ['3', '0', '0', '5']), JSON.stringify(s.groups.map(g => g.n)))
+    check('the groups are Chapters, World, Research, Notes in that order', same(s.groups.map(g => g.type), ['works', 'world', 'research', 'notes']), JSON.stringify(s.groups.map(g => g.type)))
+    check('their counts: Chapters 3, World 0, Research 0, Notes 5', same(s.groups.map(g => g.n), ['3', '0', '0', '5']), JSON.stringify(s.groups.map(g => g.n)))
     check('the empty types say what goes there; the others don’t', same(s.groups.map(g => g.hint), [false, true, true, false]))
     const works = s.groups.find(g => g.type === 'works')
     const notes = s.groups.find(g => g.type === 'notes')
-    check('Works: Draft 1, Finished 2, Published 0, then Kitap 1 3 › Kısım 1 3', same(works.rows, [['Draft', '1'], ['Finished', '2'], ['Published', '0'], ['Kitap 1', '3'], ['Kısım 1', '3']]), JSON.stringify(works.rows))
+    check('Chapters: Draft 1, Finished 2, Published 0, then Kitap 1 3 › Kısım 1 3', same(works.rows, [['Draft', '1'], ['Finished', '2'], ['Published', '0'], ['Kitap 1', '3'], ['Kısım 1', '3']]), JSON.stringify(works.rows))
     check('Notes: Unfiled 1, then each folder holding Notes with its Notes count (Kitap 1 1, without Kısım 1)',
       same(notes.rows, [['Unfiled', '1'], ['Araştırmalar', '2'], ['Uzaylılar', '1'], ['Bizim dünya', '1'], ['Kitap 1', '1']]), JSON.stringify(notes.rows))
     check('World and Research list no folders', s.groups.filter(g => ['world', 'research'].includes(g.type)).every(g => g.rows.length === 0))
-    check('the mixed folder Kitap 1 shows under Works (3) and Notes (1)', works.rows.some(r => same(r, ['Kitap 1', '3'])) && notes.rows.some(r => same(r, ['Kitap 1', '1'])))
+    check('the mixed folder Kitap 1 shows under Chapters (3) and Notes (1)', works.rows.some(r => same(r, ['Kitap 1', '3'])) && notes.rows.some(r => same(r, ['Kitap 1', '1'])))
     check('the empty folder shows once, under Empty folders, and in no type', same(s.empty, ['Boş klasör']) && !s.groups.some(g => g.rows.some(r => r[0] === 'Boş klasör')), JSON.stringify(s.empty))
     await noOverflow('library')
     await agree('first open')
@@ -202,14 +192,14 @@ async function scenario(screen) {
       const place = page.locator('[data-test=place-filter]')
       check('phone: Filter opens the type and folder select', await place.isVisible())
       const groups = await place.locator('optgroup').evaluateAll(gs => gs.map(g => g.label))
-      check('phone: its groups are Works, World, Research, Notes, then Empty folders', same(groups, ['Works (3)', 'World (0)', 'Research (0)', 'Notes (5)', 'Empty folders']), JSON.stringify(groups))
+      check('phone: its groups are Chapters, World, Research, Notes, then Empty folders', same(groups, ['Chapters (3)', 'World (0)', 'Research (0)', 'Notes (5)', 'Empty folders']), JSON.stringify(groups))
       const worksOpts = await place.locator('optgroup').first().locator('option').allInnerTexts()
-      check('phone: Works offers All Works, its states and its folders', same(worksOpts.map(t => t.trim()), ['All Works (3)', 'Draft (1)', 'Finished (2)', 'Published (0)', 'Kitap 1 (3)', 'Kitap 1 / Kısım 1 (3)']), JSON.stringify(worksOpts))
+      check('phone: Chapters offers All Chapters, its states and its folders', same(worksOpts.map(t => t.trim()), ['All Chapters (3)', 'Draft (1)', 'Finished (2)', 'Published (0)', 'Kitap 1 (3)', 'Kitap 1 / Kısım 1 (3)']), JSON.stringify(worksOpts))
       await shot('phone-filters-open')
       await place.selectOption(`works|${kisim.id}`)
       await settle(3)
-      check('phone: picking Works › Kitap 1 / Kısım 1 lists exactly the three Works', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()), JSON.stringify(await rowTitles()))
-      await agree('phone: Works › Kısım 1 from the select')
+      check('phone: picking Chapters › Kitap 1 / Kısım 1 lists exactly the three Chapters', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()), JSON.stringify(await rowTitles()))
+      await agree('phone: Chapters › Kısım 1 from the select')
       await place.selectOption('|')
       await settle(8)
       await agree('phone: All documents from the select')
@@ -222,16 +212,16 @@ async function scenario(screen) {
     await tap(kisimItem)
     await settle(3)
     const u = new URL(page.url())
-    check('Works › Kitap 1 › Kısım 1 lists exactly the three Works', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()), JSON.stringify(await rowTitles()))
+    check('Chapters › Kitap 1 › Kısım 1 lists exactly the three Chapters', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()), JSON.stringify(await rowTitles()))
     check('the URL keeps it (type=works, folder=Kısım 1)', u.searchParams.get('type') === 'works' && u.searchParams.get('folder') === kisim.id, u.search)
     check('Kısım 1 is the row marked on', (await kisimItem.getAttribute('aria-pressed')) === 'true')
     await shot('works-kisim')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await ready(page)
     check('after a reload the same three are listed', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort()))
-    await agree('Works › Kısım 1')
+    await agree('Chapters › Kısım 1')
 
-    // A folder and a Works state together come only from the toolbar: the list shows that, and no sidebar row claims it.
+    // A folder and a Chapters state together come only from the toolbar: the list shows that, and no sidebar row claims it.
     await typeFilter('works:draft')
     await settle(1)
     check('Kısım 1 + Draft from the toolbar lists only the draft', same(await rowTitles(), [titleOf['sahne-2.md']]), JSON.stringify(await rowTitles()))
@@ -259,7 +249,7 @@ async function scenario(screen) {
     await tap(kisimItem)
     await page.waitForURL(url => url.searchParams.get('type') === 'works' && url.searchParams.get('folder') === kisim.id, { timeout: 5000 }).catch(() => {})
     await settle(3)
-    check('clicking Kısım 1 from there goes to Works › Kısım 1 (three), not to all Works', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort())
+    check('clicking Kısım 1 from there goes to Chapters › Kısım 1 (three), not to all Chapters', same(await rowTitles(), [titleOf['bo-lu-m-2.md'], titleOf['k1-b1-sahne-1.md'], titleOf['sahne-2.md']].sort())
       && new URL(page.url()).searchParams.get('type') === 'works' && new URL(page.url()).searchParams.get('folder') === kisim.id, page.url())
     await agree('Kısım 1 clicked from Kısım 1 + Draft')
     await typeFilter('works:draft')
@@ -274,7 +264,7 @@ async function scenario(screen) {
     await tap(group('works').locator('[data-test=state-draft]'))
     await page.waitForURL(url => url.searchParams.get('type') === 'works' && !url.searchParams.get('folder'), { timeout: 5000 }).catch(() => {})
     await settle(3)
-    check('clicking the marked Draft again goes one step out, to all Works', new URL(page.url()).searchParams.get('type') === 'works' && !new URL(page.url()).searchParams.get('folder'), page.url())
+    check('clicking the marked Draft again goes one step out, to all Chapters', new URL(page.url()).searchParams.get('type') === 'works' && !new URL(page.url()).searchParams.get('folder'), page.url())
     await agree('Draft clicked again')
     const kitapNotes = group('notes').locator(`[data-test=folder-item][data-folder="${kitap.id}"]`)
     await tap(kitapNotes)

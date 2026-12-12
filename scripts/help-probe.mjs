@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { WORLD_KINDS, WORLD_LABELS, typeLabel } from '../shared/utils/document-type.ts'
 import { HELP_ROUTES, HELP_SLUGS } from '../app/help/routes.ts'
 
 const base = (process.argv[2] ?? '').replace(/\/$/, '')
@@ -42,7 +43,13 @@ check('/help has a search box', /type="search"/.test(homeHtml))
 for (const bad of ['no-such-page', 'toString', 'constructor', '__proto__', 'hasOwnProperty']) check(`/help/${bad} is 404`, (await get(`/help/${bad}`)).status === 404)
 
 const SKIP = ['app/help/', 'app/utils/marketing.ts', 'app/components/landing/', 'app/pages/features', 'app/pages/use-cases', 'app/pages/about.vue', 'app/pages/pricing.vue', 'app/pages/security.vue', 'app/pages/changelog.vue', 'app/pages/roadmap.vue', 'app/pages/agents/index.vue', 'app/pages/help/']
-const ui = files(join(root, 'app')).filter(f => /\.(vue|ts)$/.test(f) && !SKIP.some(s => relative(root, f).startsWith(s))).map(f => readFileSync(f, 'utf8')).join('\n')
+// The Library picker renders shared labels. Count them only on screens that use the picker.
+const uiSource = (file) => {
+  const src = readFileSync(file, 'utf8')
+  if (!file.endsWith('/LibraryTypePick.vue')) return src
+  return [src, ...WORLD_KINDS.map(k => WORLD_LABELS[k]), ...['prose', 'game'].map(m => `${typeLabel({ type: 'works' }, m)}s`)].join('\n')
+}
+const ui = files(join(root, 'app')).filter(f => /\.(vue|ts)$/.test(f) && !SKIP.some(s => relative(root, f).startsWith(s))).map(uiSource).join('\n')
 const inUi = l => ui.includes(l) || ui.includes(l.replace(/&/g, '&amp;'))
 
 // Per screen: a label must be on that screen (its page file and every component it renders, followed through the tree),
@@ -57,7 +64,7 @@ function tree(entry, seen = new Set()) {
   for (const [, tag] of readFileSync(entry, 'utf8').matchAll(/<(?:Lazy)?([A-Z][A-Za-z0-9]+)/g)) if (comps.has(tag)) tree(comps.get(tag), seen)
   return seen
 }
-const src = set => [...set].map(f => readFileSync(f, 'utf8')).join('\n')
+const src = set => [...set].map(uiSource).join('\n')
 const shellFiles = new Set([...tree(join(root, 'app/layouts/default.vue')), ...tree(join(root, 'app/layouts/auth.vue')),
   ...files(join(root, 'app/composables')), ...files(join(root, 'app/utils')).filter(f => !f.endsWith('marketing.ts'))])
 const filesOf = name => pageFiles.filter(f => routeName(f) === name || (name === 'settings' && f.endsWith('pages/settings.vue')))

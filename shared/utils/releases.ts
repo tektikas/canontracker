@@ -25,6 +25,14 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.10',
+    date: '2026-12-12',
+    items: [
+      { title: 'One document type', text: 'Kind and type are now one choice, and a World document can carry a label such as Character.' },
+      { title: 'Document types for agents', text: 'Connected AI agents can now set a document’s type, and a chapter they add to a folder of chapters starts as a draft chapter.' },
+    ],
+  },
+  {
     version: '1.1.9',
     date: '2026-12-12',
     items: [

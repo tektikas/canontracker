@@ -81,8 +81,8 @@ export const pid = () => access().project.id
 // decide a conflict or change its severity, merge entity pages) are made by a person in the web app. MCP offers none of them
 // (server/utils/mcp-panel.ts HUMAN_ONLY refuses them first); each decision route also refuses an in-process MCP call itself.
 export const HUMAN_DECISION = 'Canon decisions are made by a person in CanonTracker, not through an agent.'
-export function requireHuman(event: H3Event) {
-  if (event.context.mcpAccess) throw fail(403, 'FORBIDDEN', HUMAN_DECISION)
+export function requireHuman(event: H3Event, code = 'FORBIDDEN', message = HUMAN_DECISION) {
+  if (event.context.mcpAccess) throw fail(403, code, message)
 }
 
 export function requireRole(min: Role) {

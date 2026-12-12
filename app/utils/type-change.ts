@@ -1,15 +1,21 @@
 // What POST /api/library/type answers (server/utils/document-role.ts typePreview / setDocumentTypes), as the Library and the
 // document page read it (LibraryTypeDialog).
+export interface TypeChoice { type: LibraryType, state?: WorkState, kind?: WorldKind | null }
+export function typeFields({ type, state, kind }: TypeChoice) {
+  return { type, ...(type === 'works' ? { work_state: state } : type === 'world' && kind ? { kind } : {}) }
+}
+
 export interface TypePreview { documents: number, changing: number, unchanged: number, resuming: number, closing: number, keeping: number, canon_citing: number, reading: number, not_read: number, role_changing: number }
 export interface TypeChange {
   documents: number, failed: number, closed: number
-  changed: { id: string, title: string, outcome: string, reason?: string, from: 'canon' | 'reference', to: 'canon' | 'reference', type_to: LibraryType, state_to: WorkState | null, closed: number, read?: boolean, extraction?: { status: string, queued_at: string } }[]
+  changed: { id: string, title: string, outcome: string, reason?: string, from: 'canon' | 'reference', to: 'canon' | 'reference', kind_to: string, type_to: LibraryType, state_to: WorkState | null, closed: number, read?: boolean, extraction?: { status: string, queued_at: string } }[]
 }
 
 /** The words for what POST /api/library/type did, one sentence per kind of outcome, so a failing document never hides the others:
  * `ok` is what worked (null when nothing did), `failed` names each document that didn't change and why. Library and document page. */
-export function typeChangeText(r: TypeChange): { ok: string | null, failed: string | null } {
+export function typeChangeText(r: TypeChange, medium?: string | null): { ok: string | null, failed: string | null } {
   const done = r.changed.filter(c => c.outcome !== 'failed')
+  const targets = new Set(done.map(c => typeLabel({ type: c.type_to, work_state: c.state_to, kind: c.kind_to }, medium)))
   const failed = r.changed.filter(c => c.outcome === 'failed')
   const names = (list: typeof done) => (list.length <= 2 ? list.map(c => `“${c.title}”`).join(' and ') : counted(list.length, 'document'))
   const be = (n: number) => (n === 1 ? 'is' : 'are')
@@ -21,7 +27,7 @@ export function typeChangeText(r: TypeChange): { ok: string | null, failed: stri
   const notRead = done.filter(c => c.read === false && c.from === 'reference' && c.to === 'canon')
   return {
     ok: done.length ? [
-      `Set ${counted(done.length, 'document')} to ${documentTypeText(done[0]!.type_to, done[0]!.state_to)}.`,
+      `Set ${counted(done.length, 'document')} to ${[...targets].join(' and ')}.`,
       r.closed ? `${counted(r.closed, 'waiting candidate')} closed.` : '',
       reading.length ? `The AI is reading ${names(reading)} now.` : '',
       resumed.length ? `${names(resumed)} ${be(resumed.length)} read again: an earlier read was cut off before it finished. The AI is reading ${resumed.length === 1 ? 'it' : 'them'} now.` : '',

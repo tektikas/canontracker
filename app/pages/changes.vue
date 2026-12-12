@@ -86,24 +86,17 @@ const reverting = reactive<Record<string, boolean>>({})
 const shown = reactive<Record<string, boolean>>({})
 const isShown = (c: Record<string, any>) => shown[c.id] ?? c.status === 'ready_for_review'
 
-// --- Impact, read as story consequences: by hop, path as names, sources folded away.
-// Documents of every kind (scenes, lore, quests, dialogue, recordings…), grouped by kind in the order the server gives them.
-interface Item { target_type: 'fact' | 'document', target_id: string, label: string, kind?: string, path: string[], via: string | null, evidence_ids: string[], rationale: string, confidence: number, hop_count: 1 | 2 }
+// --- Impact, read as story consequences: by Library type, hop and path on each item, sources folded away.
+interface Item extends Partial<DocumentTypeInfo> { target_type: 'fact' | 'document', target_id: string, label: string, kind?: string, path: string[], via: string | null, evidence_ids: string[], rationale: string, confidence: number, hop_count: 1 | 2 }
 const items = (c: Record<string, any>) => c.impact as Item[]
-const { scene: sw, docKind } = useDocKinds() // "chapter(s)" in a prose project, "scene(s)" elsewhere
+const { scene: sw, label: docLabel, medium } = useDocumentTypes() // "chapter(s)" in a prose project, "scene(s)" elsewhere
 const docs = (c: Record<string, any>) => items(c).filter(i => i.target_type === 'document')
 const facts = (c: Record<string, any>) => items(c).filter(i => i.target_type === 'fact')
-const byKind = (list: Item[]) => [...new Set(list.map(i => i.kind ?? 'scene'))].map(kind => ({ kind, ...docKind(kind), items: list.filter(i => (i.kind ?? 'scene') === kind) }))
+const byType = (list: Item[]) => impactGroups(list, medium.value)
 const HOP_TITLE = { 1: '1 hop · tied directly to this fact', 2: '2 hops · through a related fact' }
-const hops = (c: Record<string, any>) => ([1, 2] as const).map(hop => ({
-  hop,
-  docs: docs(c).filter(i => i.hop_count === hop),
-  facts: facts(c).filter(i => i.hop_count === hop),
-})).filter(g => g.docs.length || g.facts.length)
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const kindCount = (g: { kind: string, label: string, items: Item[] }) => (g.kind === 'scene' ? plural(g.items.length, sw.value.one, sw.value.many) : plural(g.items.length, `${g.label.toLowerCase()} document`))
 function summary(c: Record<string, any>) {
-  const parts = [...byKind(docs(c)).map(kindCount), facts(c).length && plural(facts(c).length, 'related fact')].filter(Boolean)
+  const parts = [...byType(docs(c)).map(g => `${g.label} (${g.items.length})`), facts(c).length && plural(facts(c).length, 'related fact')].filter(Boolean)
   if (!parts.length) return 'No impact found within 2 hops'
   return `May touch ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]}`
 }
@@ -116,7 +109,7 @@ function chain(c: Record<string, any>, i: Item) {
     return {
       id,
       label: names.get(id) ?? 'Unknown',
-      kind: n === 0 ? 'Changed fact' : doc ? docKind(i.kind ?? 'scene').label : 'Related fact',
+      kind: n === 0 ? 'Changed fact' : doc ? (i.type ? docLabel({ ...i, type: i.type }) : 'Document') : 'Related fact',
       link: doc ? `/documents/${id}` : undefined,
       via: !n ? '' : doc ? 'quoted in' : `shares “${i.via ?? 'a name'}”`,
     }
@@ -285,15 +278,13 @@ async function reanalyze(id: string) {
             <p v-if="!items(c).length" class="small muted">No impact found within 2 hops of accepted canon. That is not a guarantee that nothing else is affected.</p>
             <template v-else>
               <p v-if="!docs(c).length" class="small muted">No document impact found within 2 hops. That is not a guarantee that no document is affected.</p>
-              <section v-for="g in hops(c)" :key="g.hop" class="hop">
-                <h3><span class="hop-n">{{ g.hop }}</span>{{ HOP_TITLE[g.hop] }}</h3>
-                <template v-for="k in byKind(g.docs)" :key="k.kind">
-                <h4 class="kind-head small"><UiIcon :name="k.icon" :size="14" />{{ k.label }} <span class="faint">({{ k.items.length }})</span></h4>
+              <section v-for="k in byType(docs(c))" :key="k.label" class="impact-group">
+                <h3 class="type-head"><UiIcon :name="k.icon" :size="14" />{{ k.label }} <span class="faint">({{ k.items.length }})</span></h3>
                 <ul class="items">
                   <li v-for="i in k.items" :key="i.target_id" class="item">
                     <div class="spread">
                       <div class="row"><UiIcon :name="k.icon" :size="16" /><NuxtLink :to="`/documents/${i.target_id}`" class="name">{{ i.label }}</NuxtLink></div>
-                      <span class="small faint">confidence {{ percent(i.confidence) }}</span>
+                      <span class="small faint">{{ HOP_TITLE[i.hop_count] }} · confidence {{ percent(i.confidence) }}</span>
                     </div>
                     <p class="small muted why">{{ i.rationale }}</p>
                     <ol class="chain" :aria-label="`Path, ${plural(i.hop_count, 'hop')}`">
@@ -313,21 +304,20 @@ async function reanalyze(id: string) {
                     </details>
                   </li>
                 </ul>
-                </template>
-                <details v-if="g.facts.length" class="deps" :open="!g.docs.length || g.facts.length <= 3">
-                  <summary class="expand">Related canon facts to re-check ({{ g.facts.length }})</summary>
-                  <ul class="items">
-                    <li v-for="i in g.facts" :key="i.target_id" class="item fact-item">
-                      <span class="statement">{{ i.label }}</span>
-                      <span class="small muted">Shares “{{ i.via ?? 'a name' }}” with the changed fact.</span>
-                      <details v-if="sources(i).length" class="src">
-                        <summary class="expand">Source quote{{ sources(i).length === 1 ? '' : 's' }} ({{ sources(i).length }})</summary>
-                        <SourceRef v-for="ev in sources(i)" :key="ev.id" :ev="ev" />
-                      </details>
-                    </li>
-                  </ul>
-                </details>
               </section>
+              <details v-if="facts(c).length" class="deps" :open="!docs(c).length || facts(c).length <= 3">
+                <summary class="expand">Related canon facts to re-check ({{ facts(c).length }})</summary>
+                <ul class="items">
+                  <li v-for="i in facts(c)" :key="i.target_id" class="item fact-item">
+                    <span class="statement">{{ i.label }}</span>
+                    <span class="small muted">{{ plural(i.hop_count, 'hop') }} · Shares “{{ i.via ?? 'a name' }}” with the changed fact.</span>
+                    <details v-if="sources(i).length" class="src">
+                      <summary class="expand">Source quote{{ sources(i).length === 1 ? '' : 's' }} ({{ sources(i).length }})</summary>
+                      <SourceRef v-for="ev in sources(i)" :key="ev.id" :ev="ev" />
+                    </details>
+                  </li>
+                </ul>
+              </details>
             </template>
             <div class="row small export"><span class="muted">Export this list</span>
               <UiButton v-for="f in ['json', 'csv', 'md']" :key="f" size="sm" :to="`/api/changes/${c.id}/export?format=${f}`" external>{{ f.toUpperCase() }}</UiButton>
@@ -423,10 +413,8 @@ h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
 .impact { border: 1px dashed var(--line-strong); border-left: 3px solid var(--ink); border-radius: var(--r-md); padding: var(--s-3); display: grid; gap: var(--s-3); background: var(--surface); min-width: 0; }
 .impact-body { display: grid; gap: var(--s-4); min-width: 0; }
 .impact-body > p { margin: 0; }
-.hop { display: grid; gap: var(--s-2); min-width: 0; }
-.hop h3 { display: flex; align-items: center; gap: var(--s-2); font-family: var(--font-ui); font-size: var(--text-sm); color: var(--muted); letter-spacing: 0; }
-.kind-head { display: flex; align-items: center; gap: 6px; margin: var(--s-1) 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
-.hop-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px dashed var(--pencil); color: var(--ink); font-size: var(--text-xs); }
+.impact-group { display: grid; gap: var(--s-2); min-width: 0; }
+.type-head { display: flex; align-items: center; gap: 6px; margin: var(--s-1) 0 0; font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 600; color: var(--ink); letter-spacing: 0; }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .item { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s-3); display: grid; gap: var(--s-2); min-width: 0; }
 .item .row { flex-wrap: nowrap; min-width: 0; }

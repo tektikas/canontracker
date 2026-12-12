@@ -14,8 +14,6 @@ export default defineEventHandler((event) => {
   const facts = items.filter(i => i.target_type === 'fact')
   const byKind = new Map<string, ImpactItem[]>()
   for (const d of items) if (d.target_type === 'document') byKind.set(d.kind!, [...(byKind.get(d.kind!) ?? []), d])
-  // The Library's labels (app/utils/library.ts docKind): a scene is a "Chapter" in a prose project.
-  const label = (k: string) => (k === 'scene' && access().project.medium === 'prose' ? 'Chapter' : k.charAt(0).toUpperCase() + k.slice(1))
 
   if (format === 'csv') {
     setHeader(event, 'content-type', 'text/csv; charset=utf-8')
@@ -27,13 +25,14 @@ export default defineEventHandler((event) => {
   }
   if (format === 'md') {
     setHeader(event, 'content-type', 'text/markdown; charset=utf-8')
+    const groups = impactGroups(impactReader()(change.impact).filter(i => i.target_type === 'document'), access().project.medium)
     const row = (i: ImpactItem) => `| ${i.label.replaceAll('|', '\\|')} | ${i.hop_count} | ${i.rationale.replaceAll('|', '\\|')} | ${Math.round(i.confidence * 100)}% |`
     const table = (head: string, list: ImpactItem[]) => [`| ${head} | Hops | Why | Confidence |`, '|---|---|---|---|', ...list.map(row), '']
     return [`# Impact manifest ${id}`, '', `**Before:** ${change.before_statement}`, '', `**Proposed:** ${change.proposed_statement}`, '',
       `**Why:** ${change.rationale}`, '', `Status: ${change.status} · scope: accepted canon, max 2 hops. ${scope.note}`, '', ...(stale ? [`**${stale}**`, ''] : []),
       ...(!items.length ? ['No impact found within 2 hops of accepted canon.', ''] : []),
       ...(byKind.size ? ['## Documents to re-review', ''] : []),
-      ...[...byKind].flatMap(([k, list]) => [`### ${label(k)} (${list.length})`, '', ...table(label(k), list)]),
+      ...groups.flatMap(({ label, items }) => [`### ${label} (${items.length})`, '', ...table(label, items)]),
       ...(facts.length ? [`## Related facts to re-check (${facts.length})`, '', ...table('Fact', facts)] : [])].join('\n')
   }
   return { change_id: id, status: change.status, before: change.before_statement, proposed: change.proposed_statement, rationale: change.rationale, scope, stale,

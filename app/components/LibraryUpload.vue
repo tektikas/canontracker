@@ -16,7 +16,7 @@ const props = defineProps<{ folder?: { id: string, label: string } | null }>()
 const emit = defineEmits<{ uploaded: [] }>()
 const keepWhole = useKeepWhole()
 
-type Result = { status: string, role?: DocumentRole, type?: LibraryType, work_state?: WorkState | null, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, repinned_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
+type Result = { status: string, role?: DocumentRole, type?: LibraryType, kind?: string, work_state?: WorkState | null, filename?: string, duration_ms?: number, document_id?: string, version?: number, folder?: string | null, same_name_in?: { folder: string | null } | null, passages?: number, candidates?: number, skipped?: number, stale_facts?: number, outdated_facts?: number, repinned_facts?: number, evidence_moved?: number, word_notes?: number, extraction_error?: string | null, extraction?: { status: string, queued_at: string }, title?: string, same_as?: { filename: string, title: string, version: number }, error?: string }
 // A split book: its folder, counts and one result per chapter (front matter included).
 type BookResult = Result & { book?: string, chapters?: number, added?: number, versions?: number, unchanged?: number, failed?: number, dropped?: string[], parts?: Result[] }
 interface Item {
@@ -42,7 +42,9 @@ const pick = () => input.value?.click()
 defineExpose({ pick })
 
 // The type dialog: held files wait here until the person picks a type (or cancels, which drops them).
-type Chosen = { type: LibraryType, state: WorkState }
+type Chosen = TypeChoice
+const { label } = useDocumentTypes()
+const batchKind = ref<WorldKind | null>(null)
 const askType = ref(false)
 const batchType = ref<LibraryType>('works')
 const batchState = ref<WorkState>('draft')
@@ -56,13 +58,14 @@ function add(files: File[]) {
   held.value = files
   batchType.value = 'works'
   batchState.value = 'draft'
+  batchKind.value = null
   askType.value = true
 }
 function confirmType() {
   const files = held.value
   held.value = null
   askType.value = false
-  if (files) start(files, { type: batchType.value, state: batchState.value })
+  if (files) start(files, { type: batchType.value, state: batchState.value, kind: batchKind.value })
 }
 async function start(files: File[], chosen: Chosen) {
   const fresh: Item[] = files.map((f) => {
@@ -92,8 +95,7 @@ async function drain() {
     form.append('background', '1')
     if (keepWhole.value) form.append('keep_whole', '1')
     if (!it.audio) {
-      form.append('type', chosen.type)
-      if (chosen.type === 'works') form.append('work_state', chosen.state)
+      for (const [key, value] of Object.entries(typeFields(chosen))) if (value) form.append(key, value)
     }
     try {
       const r = (await $fetch<{ results: BookResult[] }>(it.audio ? '/api/recordings' : '/api/documents', { method: 'POST', body: form })).results[0]!
@@ -190,9 +192,9 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
     </div>
   </Teleport>
 
-  <UiDialog v-model:open="askType" :title="`Add ${heldText === 1 && !heldAudio ? (held?.[0]?.name ?? '1 file') : counted((held ?? []).length, 'file')}`" @submit="confirmType">
-    <LibraryTypePick v-model:type="batchType" v-model:state="batchState" name="upload" :legend="`What ${heldText === 1 ? 'is it' : 'are they'}?`" />
-    <p class="small faint">{{ batchType === 'works' || batchType === 'world' ? 'The AI reads it and proposes facts for Review.' : (batchType === 'notes' ? 'Searchable, and Research can read it. Nothing is sent to Review.' : 'Searchable. Nothing is sent to Review, and Research doesn’t read it.') }} A new version keeps its document’s type. You can change it later in the Library.<template v-if="heldAudio"> A new recording is always Works · draft; a new version of one keeps its document’s type.</template></p>
+  <UiDialog v-model:open="askType" class="type-dialog" :title="`Add ${heldText === 1 && !heldAudio ? (held?.[0]?.name ?? '1 file') : counted((held ?? []).length, 'file')}`" @submit="confirmType">
+    <LibraryTypePick v-model:kind="batchKind" v-model:type="batchType" v-model:state="batchState" name="upload" legend="Type" />
+    <p class="small faint">{{ batchType === 'works' || batchType === 'world' ? 'The AI reads it and proposes facts for Review.' : (batchType === 'notes' ? 'Searchable, and Research can read it. Nothing is sent to Review.' : 'Searchable. Nothing is sent to Review, and Research doesn’t read it.') }} A new version keeps its document’s type. You can change it later in the Library.<template v-if="heldAudio"> A new recording starts as Recording · draft. A new version keeps its type.</template></p>
     <template #actions>
       <UiButton variant="ghost" @click="askType = false">Cancel</UiButton>
       <UiButton type="submit" variant="primary" icon="upload" autofocus>Upload<UiSendKey /></UiButton>
@@ -228,7 +230,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
             <template v-else-if="i.state === 'uploading'">{{ i.audio ? 'Transcribing the audio…' : 'Uploading…' }}</template>
             <span v-else-if="i.state === 'error'" class="bad-text">{{ i.error }}</span>
             <template v-else-if="i.result?.status === 'split'">
-              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b><template v-if="i.result.parts?.[0]?.type"> · filed as {{ documentTypeText(i.result.parts[0].type, i.result.parts[0].work_state) }}</template><template v-if="i.result.parts?.some(p => p.role === 'reference')"> (not sent to Review)</template>
+              <b>→ {{ counted(i.result.chapters ?? 0, 'chapter') }} in the folder “{{ i.result.folder }}”</b><template v-if="i.result.parts?.[0]?.type"> · filed as {{ label({ ...i.result.parts[0], type: i.result.parts[0].type }) }}</template><template v-if="i.result.parts?.some(p => p.role === 'reference')"> (not sent to Review)</template>
               <template v-if="(i.result.parts?.length ?? 0) > (i.result.chapters ?? 0)"> (and the front matter)</template>
               <template v-if="i.result.versions"> · {{ counted(i.result.versions, 'new version') }}</template>
               <template v-if="i.result.unchanged"> · {{ i.result.unchanged }} unchanged</template>
@@ -244,7 +246,7 @@ const clear = () => { items.value = items.value.filter(i => i.state === 'queued'
               <template v-if="i.result.same_name_in"> · a separate document: the {{ i.name }} {{ i.result.same_name_in.folder ? `in ${i.result.same_name_in.folder}` : 'in Unfiled' }} is unchanged</template>
               <template v-if="i.result.duration_ms != null"> · {{ clockMs(i.result.duration_ms) }} transcribed</template>
               · {{ counted(i.result.passages ?? 0, i.result.duration_ms != null ? 'timed passage' : 'passage') }}
-              <template v-if="i.result.type">· filed as {{ documentTypeText(i.result.type, i.result.work_state) }}</template>
+              <template v-if="i.result.type">· filed as {{ label({ ...i.result, type: i.result.type }) }}</template>
               <template v-if="i.result.role === 'reference'"> (searchable, not sent to Review)</template>
               <template v-else-if="!i.result.extraction">· {{ counted(i.result.candidates ?? 0, 'candidate') }}{{ i.result.candidates ? ' sent to Review' : '' }}<template v-if="i.result.skipped"> ({{ i.result.skipped }} already in the project)</template></template>
               <template v-if="i.result.word_notes"> · {{ counted(i.result.word_notes, 'Word comment') }} added as {{ i.result.word_notes === 1 ? 'a note' : 'notes' }}</template>

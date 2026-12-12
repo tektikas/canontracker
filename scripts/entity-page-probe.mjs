@@ -5,13 +5,13 @@
 // Add fact: Odo's own words and Ysolde's about him), in a headless browser this checks:
 // - Odo's page, desktop 1280×800 and phone 390×844, every group opened to the end: no "→" and no snake_case predicate
 //   (`[a-z]+_[a-z]+`) in the visible text; the fact groups are among Who they are / What happens / What they have said /
-//   What others say about them, in that order, Odo's own words under What they have said and Ysolde's under What others say; every fact row shows its source's type ("Works · finished", "World", "Notes",
+//   What others say about them, in that order, Odo's own words under What they have said and Ysolde's under What others say; every fact row shows its source's type ("Scene · finished", "World", "Notes",
 //   "Research (not canon)"); the candidates waiting for review are on the page, each marked "Waiting for review", as many as the
 //   API counts (all of them before any "Show more"), and no accepted fact carries the mark; "Review these N" links to /review?entity=<id>; the API's canon count is
 //   unchanged by the pending list (facts are canon only, pending_facts pending only);
 // - Saltgate (a place): its groups read What it is / What happens / What it has said / What others say about it, and What it is
 //   holds no other subject's detail (Mother Brisk's location at Saltgate is something that happens there);
-// - the Appearances tab names each document's type next to its kind;
+// - the Appearances tab shows one type per document;
 // - the phone page has no horizontal overflow (document and every element) and no scroll box inside it (the sidebar excepted);
 // - Review, Canon (rows opened) and Conflicts show no "→" and no snake_case predicate either.
 // c191f (the v1.1.0 junior walk and design panel):
@@ -70,7 +70,7 @@ const PLACE_GROUPS = ['What it is', 'Links', 'What happens', 'What it has said',
 const HEADS = '[data-tour="wiki-facts"] section[data-group]:not([data-group=waiting]) > h3'
 const headCount = h => Number(h.match(/(\d+)\s*$/)?.[1] ?? NaN)
 const headName = h => h.replace(/\s*\d+\s*$/, '').trim()
-const STANDING = /^(Works( · (draft|finished|published))?|World|Notes|Research \(not canon\))$/
+const STANDING = /^((Chapter|Scene|Recording) · (draft|finished|published)|World( · (Lore|Character|Location|Quest|Dialogue|Other))?|Notes|Research \(not canon\))$/
 // Visible text only (innerText skips hidden elements and attributes), so ids and class names never count.
 const plainWords = async (page, where) => {
   const text = await page.evaluate(() => document.querySelector('main')?.innerText ?? document.body.innerText)
@@ -274,7 +274,7 @@ try {
       const docs = await heads2.count()
       let typed = 0
       for (let i = 0; i < docs; i++) if (STANDING.test((await heads2.nth(i).locator('.standing').innerText()).trim())) typed++
-      check(`${screen.name} Appearances: every document names its type next to its kind`, docs > 0 && typed === docs, `${typed}/${docs}`)
+      check(`${screen.name} Appearances: every document shows its type`, docs > 0 && typed === docs, `${typed}/${docs}`)
       if (screen.name === 'phone') {
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
         check('phone Appearances: no horizontal overflow', wide <= 0, `${wide}px`)
@@ -368,8 +368,8 @@ try {
       check(`${screen.name} Turkish Timeline: the two canon facts in plain words`, tl.length === 2 && tl.includes(NAME), tl.join(' / '))
       await page.goto(`/entities/${thomas.id}?tab=appearances`)
       await page.waitForLoadState('networkidle')
-      const kinds = await page.locator('.app-head .chip:not(.standing)').allInnerTexts()
-      check(`${screen.name} Turkish Appearances: a prose chapter reads "Chapter", never "scene"`, kinds.length > 0 && kinds.every(k => k.trim() !== 'scene' && k.trim() !== 'Scene'), kinds.join(', '))
+      const kinds = await page.locator('.app-head .chip.standing').allInnerTexts()
+      check(`${screen.name} Turkish Appearances: a prose chapter reads "Chapter", never "scene"`, kinds.length > 0 && kinds.every(k => k.trim() === 'Chapter · finished'), kinds.join(', '))
       await page.goto('/canon')
       await page.waitForLoadState('networkidle')
       const canonCount = (await page.locator('#canon-list .muted').first().innerText()).trim()

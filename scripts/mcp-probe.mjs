@@ -617,12 +617,14 @@ await levelRefusal('ct_document', { action: 'import', filename: `probe-${run}.md
 await no(V, 'ct_document', { action: 'import', filename: `probe-${run}.md`, text: 'The bell keeper sleeps by day.' }, 'FORBIDDEN', 'viewer imports')
 const imported = await yes(F, 'ct_document', { action: 'import', filename: `S29-the-ferry-${run}.md`, text: `# The ferry\n\nOdo waits at the Salt Gate for the night ferry, lantern in hand.\n\nThe ferry never sails when the Ashbell is silent.\n` })
 assert.equal(imported.status, 'imported', JSON.stringify(imported))
-// Card c180: an agent's new document is Notes, never extracted; only a person sets a type (any call naming one is refused).
+// Unfiled without a type defaults to Notes. A full token can also choose a type or switch it later.
 assert.deepEqual([imported.type, imported.work_state, imported.role, imported.extraction], ['notes', null, 'reference', null], JSON.stringify(imported))
-await no(F, 'ct_document', { action: 'import', filename: `typed-${run}.md`, text: 'Typed by an agent.', type: 'works' }, 'FORBIDDEN', 'an agent naming a type')
-await no(F, 'ct_library', { action: 'set_type', documents: [imported.document_id], type: 'works' }, 'FORBIDDEN', 'an agent setting a type')
-// A person makes it a Works document on the web; it is then read in the background.
-const typed = (await ada('/api/library/type', { method: 'POST', body: { document_ids: [imported.document_id], type: 'works' } })).data
+const explicit = await yes(F, 'ct_document', { action: 'import', filename: `typed-${run}.md`, text: 'Typed by an agent.', type: 'scene' })
+assert.deepEqual([explicit.type, explicit.work_state, explicit.type_text, explicit.type_from], ['works', 'draft', 'Scene · draft', 'given'])
+const setType = { action: 'set_type', documents: [imported.document_id], type: 'chapter' }
+await levelRefusal('ct_library', setType)
+await no(V, 'ct_library', setType, 'FORBIDDEN', 'viewer changes a type')
+const typed = await yes(F, 'ct_library', setType)
 assert.deepEqual(typed.changed?.map(c => [c.type_to, c.state_to, c.extraction?.status]), [['works', 'draft', 'queued']], JSON.stringify(typed))
 assert.ok(['queued', 'reading', 'failed', 'done'].includes((await yes(P, 'ct_document', { action: 'status', document: imported.document_id })).status))
 await no(F, 'ct_document', { action: 'import', filename: `bad-${run}.pdf`, text: 'x' }, 'BAD_INPUT', 'unsupported file type')
@@ -756,7 +758,7 @@ const viaAgent = await yes(P, 'ct_audit', { action: 'list', via_mcp: true, limit
 const offAgent = viaAgent.events.filter(e => !(e.detail.via === 'mcp' && e.detail.token_id && e.detail.token_name && e.actor_name === (e.detail.token_name === 'Bo full' ? 'Bo' : 'Ada')))
 assert.ok(viaAgent.events.length > 20 && !offAgent.length, JSON.stringify(offAgent.slice(0, 3)))
 const types = new Set(viaAgent.events.map(e => e.event_type))
-for (const t of ['change.created', 'note.created', 'document.imported', 'entity.created', 'share.created'])
+for (const t of ['change.created', 'note.created', 'document.imported', 'document.type_set', 'document.role_set', 'entity.created', 'share.created'])
   assert.ok(types.has(t), `audited via mcp: ${t}`)
 for (const t of ['candidate.accepted', 'candidate.corrected_and_accepted', 'candidate.rejected', 'candidate.bulk_accepted', 'change.accepted', 'change.applied', 'change.rejected', 'change.reverted', 'citation.confirmed', 'citation.kept', 'conflict.confirmed', 'conflict.false_positive', 'conflict.uncertain', 'conflict.severity', 'entity.merged'])
   assert.ok(!types.has(t), `no canon decision via mcp: ${t}`)
@@ -810,11 +812,10 @@ const E = await connect(e2eFull.secret)
 const EP = await connect(e2eProp.secret)
 assert.equal((await okCall(E, 'ct_list_projects', {})).projects[0].id, e2eProject.id)
 const scene = `# The night ferry\n\nThe ferryman Halvard rows travellers across the Ember Well channel every night.\n\nHalvard refuses to sail when the Ashbell has rung that day.\n`
-const e2eDoc = await okCall(E, 'ct_document', { action: 'import', filename: `S30-night-ferry-${run}.md`, text: scene })
-// An agent's new document is Notes (card c180): a person makes it a Works document before the agent asks for extraction.
-assert.equal((await ada('/api/library/type', { method: 'POST', body: { document_ids: [e2eDoc.document_id], type: 'works', work_state: 'draft' } })).status, 200)
+const e2eDoc = await okCall(E, 'ct_document', { action: 'import', filename: `S30-night-ferry-${run}.md`, text: scene, type: 'scene' })
+assert.equal(e2eDoc.type_text, 'Scene · draft')
 const e2eEx = await okCall(EP, 'ct_document', { action: 'extract', document: e2eDoc.document_id })
-assert.ok(['queued', 'reading'].includes(e2eEx.extraction.status), JSON.stringify(e2eEx)) // answers at once; extraction runs in the background (the type switch may have queued it already)
+assert.ok(['queued', 'reading'].includes(e2eEx.extraction.status), JSON.stringify(e2eEx)) // answers at once; extraction runs in the background (the import may have queued it already)
 const cand = await okCall(EP, 'ct_review', { action: 'add', document: e2eDoc.filename, quote: 'The ferryman Halvard rows travellers across the Ember Well channel every night.',
   statement: 'Halvard rows travellers across the Ember Well channel every night.', kind: 'claim', subject: 'Halvard', predicate: 'rows_across', object: 'Ember Well channel' })
 assert.equal(cand.status, 'pending')

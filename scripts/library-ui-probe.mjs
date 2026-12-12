@@ -1,16 +1,16 @@
 // The Library says the same thing as the data (card c190, v1.1.0 contract § Library): node scripts/library-ui-probe.mjs <baseUrl> [<evidence dir>]
 // In a headless browser at 1280×800 and 390×844, on a throwaway account and a Broken Tide-shaped project (recorded mode):
-// - upload: the dialog asks the TYPE of the batch (Works, World, Research, Notes: no "Canon source" / "Reference" question), Works
-//   shows its state picker (Draft chosen), World shows none; two uploads (S02 as Works · finished, lore-chord-stone as World) give rows
-//   whose chips read "Works · finished" / "World", and /api/documents, /api/library (`types`, `work_states`) and MCP ct_list_documents
+// - upload: the dialog asks the TYPE of the batch (Scene, World, Research, Notes: no "Canon source" / "Reference" question), Scene
+//   shows its state picker (Draft chosen), World shows none; two uploads (S02 as Scene · finished, lore-chord-stone as World) give rows
+//   whose chips read "Scene · finished" / "World", and /api/documents, /api/library (`types`, `work_states`) and MCP ct_list_documents
 //   say the same for every document;
-// - the filter by type (and Works in one state) lists exactly those rows and the URL carries it;
+// - the filter by type (and Scene in one state) lists exactly those rows and the URL carries it;
 // - Change type… (row menu) opens the dialog on the document's own type, shows the route's PREVIEW as plain words (the counts equal the
 //   preview a second request gets), confirming Notes sets it everywhere (chip, API, MCP), closes the waiting candidates the preview
 //   named (no more pending from it), and says so in the status line;
-// - the bulk bar's Type menu changes two documents at once (Works · published) through the same dialog;
+// - the bulk bar's Type button changes two documents at once (Scene · published) through the same dialog;
 // - moving the Notes document into a folder (selection bar → Move to) leaves its type; the document page header says the type and
-//   Change type is there; Notes back to Works asks the AI to read it again (the preview says so);
+//   Change type is there; Notes back to Scene asks the AI to read it again (the preview says so);
 // - c190f: the type badge on a row (and on the document page) opens Change type (filtering stays in the type filter); a type change
 //   under a type filter that would hide the row clears the filter and says so, the row stays on screen; the upload dialog says in
 //   one line what the state changes; Create entity is a visible button on the document page header and on every row (c200: on a
@@ -120,14 +120,14 @@ async function scenario(screen) {
     const dlg = page.locator('dialog[open]')
     await dlg.waitFor()
     check('upload asks the type, with the four types', (await dlg.locator('[data-test=type-pick] input[type=radio][name$="-type"]').count()) === 4
-      && await dlg.getByText('Works', { exact: true }).isVisible() && await dlg.getByText('World', { exact: true }).isVisible()
+      && await dlg.getByText('Scene', { exact: true }).isVisible() && await dlg.getByText('World', { exact: true }).isVisible()
       && await dlg.getByText('Research', { exact: true }).isVisible() && await dlg.getByText('Notes', { exact: true }).isVisible())
-    check('Works is chosen and asks its state, Draft chosen', await dlg.locator('[data-test=type-works]').isChecked() && await dlg.locator('[data-test=state-draft]').isChecked())
+    check('Scene is chosen and asks its state, Draft chosen', await dlg.locator('[data-test=type-works]').isChecked() && await dlg.locator('[data-test=state-draft]').isChecked())
     check('the upload dialog says nothing about roles', !ROLE_WORDS.test(await dlg.innerText()), await dlg.innerText())
     const stateLine = (await dlg.locator('[data-test=state-line]').innerText()).trim()
     check('one plain line under State says what Finished and Draft change', /Finished or Published: facts from it count as settled once you accept them\. Draft: provisional\./.test(stateLine), stateLine)
     await dlg.locator('[data-test=type-world]').check()
-    check('the State line goes with Works (World has none)', (await dlg.locator('[data-test=state-line]').count()) === 0)
+    check('the State line goes with Scene (World has none)', (await dlg.locator('[data-test=state-line]').count()) === 0)
     await dlg.locator('[data-test=type-works]').check()
     await noScrollers('upload dialog')
     await shot('upload')
@@ -139,14 +139,16 @@ async function scenario(screen) {
     await page.setInputFiles('input[type=file]', { name: 'lore-chord-stone.md', mimeType: 'text/markdown', buffer: asset('lore-chord-stone.md') })
     await dlg.waitFor()
     await dlg.locator('[data-test=type-world]').check()
+    check('World starts with no label', await dlg.locator('[data-test=world-none]').isChecked())
+    await dlg.locator('[data-test=world-lore]').check()
     check('World has no state picker', (await dlg.locator('[data-test=state-pick]').count()) === 0)
     await dlg.getByRole('button', { name: /^Upload/ }).click()
     await page.waitForFunction(() => document.querySelectorAll('[data-test=type-chip]').length >= 2, null, { timeout: 30_000 })
 
     const s02 = await doc('S02.md'); const lore = await doc('lore-chord-stone.md')
-    check('the API holds Works · finished and World', s02?.type === 'works' && s02.work_state === 'finished' && lore?.type === 'world' && lore.work_state === null, JSON.stringify([s02?.type, s02?.work_state, lore?.type, lore?.work_state]))
+    check('the API holds Scene · finished and World', s02?.type === 'works' && s02.work_state === 'finished' && lore?.type === 'world' && lore.work_state === null, JSON.stringify([s02?.type, s02?.work_state, lore?.type, lore?.work_state]))
     await open()
-    check('row chips read "Works · finished" and "World"', (await chipText(s02.title)) === 'Works · finished' && (await chipText(lore.title)) === 'World', `${await chipText(s02.title)} / ${await chipText(lore.title)}`)
+    check('row chips read "Scene · finished" and "World · Lore"', (await chipText(s02.title)) === 'Scene · finished' && (await chipText(lore.title)) === 'World · Lore', `${await chipText(s02.title)} / ${await chipText(lore.title)}`)
     const libr = await get('/api/library')
     check('/api/library counts agree', libr.types.works === 1 && libr.types.world === 1 && libr.work_states.finished === 1, JSON.stringify([libr.types, libr.work_states]))
     // MCP ct_list_documents says the same.
@@ -265,13 +267,13 @@ async function scenario(screen) {
     check('the type filter shows only World', (await rowsSettle(1)) && await rowOf(lore.title).isVisible() && page.url().includes('type=world'))
     await filter.selectOption('works:finished')
     await rowOf(s02.title).waitFor({ timeout: 5000 }).catch(() => {})
-    check('Works in one state filters too', (await rowsSettle(1)) && await rowOf(s02.title).isVisible())
+    check('Scene in one state filters too', (await rowsSettle(1)) && await rowOf(s02.title).isVisible())
     await filter.selectOption('works:draft')
     check('a state with no document shows none', await rowsSettle(0))
     await shot('filter')
     await filter.selectOption('')
 
-    // ------------------------------------------------------------------ change type: Works · finished → Notes, with the preview's counts
+    // ------------------------------------------------------------------ change type: Scene · finished → Notes, with the preview's counts
     const pendingFrom = async id => (await get('/api/facts?status=pending')).filter(f => f.document_id === id || f.evidence?.some(e => e.document_id === id)).length
     const pendingBefore = await pendingFrom(s02.id)
     const apiPreview = await post('/api/library/type', { document_ids: [s02.id], type: 'notes', preview: true })
@@ -283,17 +285,17 @@ async function scenario(screen) {
     await shot('row-menu')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.menu-pop'))
-    // c190f: with the type filter on Works · finished, the BADGE opens Change type (it no longer filters); changing the type to
+    // c190f: with the type filter on Scene · finished, the BADGE opens Change type (it no longer filters); changing the type to
     // Notes would hide the row, so the filter is cleared and the row stays on screen.
     await openFilters()
     await filter.selectOption('works:finished')
-    check('the type filter is on Works · finished before the change', (await rowsSettle(1)) && new URL(page.url()).searchParams.get('type') === 'works:finished')
+    check('the type filter is on Scene · finished before the change', (await rowsSettle(1)) && new URL(page.url()).searchParams.get('type') === 'works:finished')
     const urlBefore = page.url()
     await tap(rowOf(s02.title).locator('[data-test=type-chip]'))
     await dlg.waitFor()
     check('the type badge opens Change type of that document (it does not filter)', (await dlg.innerText()).includes(`Change type of ${s02.title}`) && page.url() === urlBefore, `${await dlg.locator('h2, header').first().innerText().catch(() => '')} ${page.url()}`)
     check('Change type opens on the document’s own type and state', await dlg.locator('[data-test=type-works]').isChecked() && await dlg.locator('[data-test=state-finished]').isChecked())
-    await dlg.getByText('Already Works · finished', { exact: false }).waitFor()
+    await dlg.getByText('Already Scene · finished', { exact: false }).waitFor()
     await dlg.locator('[data-test=type-notes]').check()
     const preview = dlg.locator('[data-test=type-preview]')
     await preview.getByText('closed', { exact: false }).waitFor()
@@ -330,26 +332,27 @@ async function scenario(screen) {
     check('moved into the folder and still Notes', moved.folder_id === folder.id && moved.type === 'notes' && moved.work_state === null, JSON.stringify([moved.folder_id, moved.type]))
     check('the chip still reads Notes after the move', (await chipText(s02.title)) === 'Notes')
 
-    // ------------------------------------------------------------------ bulk Type menu: two documents at once
+    // ------------------------------------------------------------------ bulk Type: two documents at once
     await page.locator('thead .sel-hit input').check()
     await tap(page.getByRole('button', { name: 'Set type' }))
-    await shot('bulk-menu')
-    await tap(page.locator('[data-test=bulk-works-published]'))
     await dlg.waitFor()
-    check('the bulk menu opens the dialog on Works · published', await dlg.locator('[data-test=type-works]').isChecked() && await dlg.locator('[data-test=state-published]').isChecked())
-    await dlg.getByText('will be Works · published', { exact: false }).waitFor()
+    await tap(dlg.locator('[data-test=type-works]'))
+    await tap(dlg.locator('[data-test=state-published]'))
+    check('the bulk dialog selects Scene · published', await dlg.locator('[data-test=type-works]').isChecked() && await dlg.locator('[data-test=state-published]').isChecked())
+    await dlg.getByText('will be Scene · published', { exact: false }).waitFor()
+    await shot('bulk-sheet')
     const bulkWords = await dlg.locator('[data-test=type-preview]').innerText()
-    check('the preview for two documents says 2 documents will change, and that the notes one is read again', bulkWords.includes('2 documents will be Works · published') && /reads it again|AI reads/i.test(bulkWords), bulkWords)
+    check('the preview for two documents says 2 documents will change, and that the notes one is read again', bulkWords.includes('2 documents will be Scene · published') && /reads it again|AI reads/i.test(bulkWords), bulkWords)
     await dlg.locator('[data-test=type-confirm]').click()
-    await page.locator('.status-line', { hasText: 'Set 2 documents to Works · published' }).waitFor({ timeout: 15_000 })
+    await page.locator('.status-line', { hasText: 'Set 2 documents to Scene · published' }).waitFor({ timeout: 15_000 })
     const after = await get('/api/documents')
-    check('both are Works · published in the API', after.every(d => d.type === 'works' && d.work_state === 'published'), JSON.stringify(after.map(d => [d.name, d.type, d.work_state])))
+    check('both are Scene · published in the API', after.every(d => d.type === 'works' && d.work_state === 'published'), JSON.stringify(after.map(d => [d.name, d.type, d.work_state])))
     check('the Notes one is read again (a queued extraction)', /reading/i.test(await page.locator('.status-line').innerText()), await page.locator('.status-line').innerText())
     await agree('after the bulk change')
 
     // ------------------------------------------------------------------ the document page
     await open(`/documents/${s02.id}`)
-    check('the document page says the type and offers Change type', (await page.locator('[data-test=doc-type]').innerText()).trim() === 'Works · published' && await page.locator('[data-test=doc-change-type]').isVisible())
+    check('the document page says the type and offers Change type', (await page.locator('[data-test=doc-type]').innerText()).trim() === 'Scene · published' && await page.locator('[data-test=doc-change-type]').isVisible())
     check('Create entity is a visible button in the document header, next to Change type', await page.locator('[data-test=doc-create-entity]').isVisible() && (await page.locator('[data-test=doc-create-entity]').boundingBox()).height >= (screen.hasTouch ? 44 : 20))
     const headerBox = await page.locator('.page-head').boundingBox()
     const ceBox = await page.locator('[data-test=doc-create-entity]').boundingBox()
@@ -396,8 +399,8 @@ async function scenario(screen) {
     })
     await page.locator('thead .sel-hit input').check()
     await tap(page.getByRole('button', { name: 'Set type' }))
-    await tap(page.locator('[data-test=bulk-research]'))
     await dlg.waitFor()
+    await tap(dlg.locator('[data-test=type-research]'))
     await dlg.getByText('will be Research', { exact: false }).waitFor()
     await dlg.locator('[data-test=type-confirm]').click()
     await page.locator('.status-line[role=alert]').waitFor({ timeout: 15_000 })
@@ -423,12 +426,12 @@ async function scenario(screen) {
     await tap(page.locator('[data-test=doc-change-type]'))
     await dlg.waitFor()
     await dlg.locator('[data-test=type-works]').check()
-    await dlg.getByText('will be Works', { exact: false }).waitFor()
+    await dlg.getByText('will be Scene', { exact: false }).waitFor()
     await dlg.locator('[data-test=type-confirm]').click()
     await page.locator('[data-test=type-failed]').waitFor({ timeout: 15_000 })
     check('the document page shows a failed document with its reason', (await page.locator('[data-test=type-failed]').innerText()).includes('didn’t change: Probe: not changed.'))
     const okText = await page.locator('[data-test=type-ok]').innerText()
-    check('a resumed read has its own words (cut off, read again), not "reading now" alone', okText.includes('an earlier read was cut off') && okText.includes('Set 1 document to Works · draft.'), okText)
+    check('a resumed read has its own words (cut off, read again), not "reading now" alone', okText.includes('an earlier read was cut off') && okText.includes('Set 1 document to Scene · draft.'), okText)
     await page.unroute('**/api/library/type')
     // The notice belongs to the document it was made on: opening another document (a client-side navigation, the page is reused) clears it.
     const pushed = await page.evaluate((id) => { const nuxt = window.useNuxtApp?.(); if (!nuxt) return false; nuxt.$router.push(`/documents/${id}`); return true }, ids[1])
@@ -439,13 +442,13 @@ async function scenario(screen) {
       check('the type notice clears when another document opens', (await page.locator('[data-test=type-ok]').count()) === 0 && (await page.locator('[data-test=type-failed]').count()) === 0)
     } else check('the type notice clears when another document opens (window.useNuxtApp is missing: not checked)', false, 'no window.useNuxtApp')
 
-    // Audio: a new recording is Works · draft, a new version keeps its document's type (the dialog says so); Research documents
+    // Audio: a new recording is Recording · draft, a new version keeps its document's type (the dialog says so); Research documents
     // are not read by Research.
     await open()
     await page.setInputFiles('input[type=file]', [{ name: 'S05.md', mimeType: 'text/markdown', buffer: asset('S05.md') }, { name: 'take.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('not really audio') }])
     await dlg.waitFor()
     const upText = await dlg.innerText()
-    check('the upload dialog says only a NEW recording is Works · draft', /A new recording is always Works · draft; a new version of one keeps its document’s type/.test(upText) && !/Audio is always/.test(upText), upText)
+    check('the upload dialog says only a NEW recording is Recording · draft', /A new recording starts as Recording · draft\. A new version keeps its type/.test(upText) && !/Audio is always/.test(upText), upText)
     await dlg.locator('[data-test=type-research]').check()
     check('Research at upload: nothing sent to Review and Research doesn’t read it', /Nothing is sent to Review, and Research doesn’t read it/.test(await dlg.innerText()))
     await dlg.locator('[data-test=type-notes]').check()
@@ -484,14 +487,14 @@ async function scenario(screen) {
     await tap(page.locator('[data-test=doc-type]'))
     await dlg.waitFor()
     await dlg.locator('[data-test=type-works]').check()
-    await dlg.getByText('will be Works', { exact: false }).waitFor()
+    await dlg.getByText('will be Scene', { exact: false }).waitFor()
     await dlg.locator('[data-test=type-confirm]').click()
     await page.locator('[data-test=type-ok]').waitFor({ timeout: 15_000 })
     await page.goBack()
     await page.waitForURL('**/library**')
     await page.locator('.status-line', { hasText: 'The type filter is cleared' }).waitFor({ timeout: 10_000 }).catch(() => {})
     const backStatus = await page.locator('.status-line').innerText().catch(() => '(none)')
-    check('back on the filtered Library: the filter is cleared and the line says which document', backStatus === `“${lore.title}” is now Works · draft. The type filter is cleared so you still see it.`, backStatus)
+    check('back on the filtered Library: the filter is cleared and the line says which document', backStatus === `“${lore.title}” is now Scene · draft. The type filter is cleared so you still see it.`, backStatus)
     check('back on the filtered Library: the document is listed and the URL has no type', await rowOf(lore.title).isVisible() && new URL(page.url()).searchParams.get('type') === null, page.url())
 
     await open()

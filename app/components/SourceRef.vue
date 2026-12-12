@@ -13,8 +13,9 @@ function measure() {
 onMounted(() => { measure(); window.addEventListener('resize', measure) })
 onBeforeUnmount(() => window.removeEventListener('resize', measure))
 watch(() => props.ev.quote, () => { all.value = false; nextTick(measure) })
-// "Works · finished", "World", "Notes", "Research (not canon)" (shared/utils/document-type.ts).
-const standing = computed(() => (props.ev.source?.type ? sourceStandingText(props.ev.source.type, props.ev.source.work_state) : ''))
+const { standing: sourceLabel } = useDocumentTypes()
+const source = computed(() => props.ev.source?.type ? { ...props.ev.source, kind: props.ev.document_kind } : null)
+const standing = computed(() => source.value ? sourceLabel(source.value) : '')
 </script>
 
 <template>
@@ -28,11 +29,11 @@ const standing = computed(() => (props.ev.source?.type ? sourceStandingText(prop
     </blockquote>
     <figcaption class="source-meta">
       <NuxtLink v-if="ev.passage_id" :to="`/documents/${ev.document_id}${ev.id ? `?ev=${ev.id}` : ''}#${ev.passage_id}`" class="source-link">
-        <UiIcon name="file" :size="14" /><span class="doc">{{ ev.document_title }}</span>
+        <UiIcon :name="source ? typeIcon(source) : 'file'" :size="14" /><span class="doc">{{ ev.document_title }}</span>
         <span class="faint"><template v-if="ev.document_folder && !clamp">{{ ev.document_folder }} · </template>v{{ ev.document_version }}, <template v-if="ev.start_ms != null">at {{ clockMs(ev.start_ms) }}</template><template v-else>line {{ ev.start_line }}<template v-if="ev.end_line !== ev.start_line">–{{ ev.end_line }}</template></template></span>
       </NuxtLink>
       <ClipButton v-if="ev.start_ms != null && ev.passage_id" :doc-id="ev.document_id" :start="ev.start_ms" :end="ev.end_ms" label="Play" />
-      <NuxtLink v-if="!ev.passage_id" :to="`/documents/${ev.document_id}`" class="source-link"><UiIcon name="file" :size="14" /><span class="doc">{{ ev.document_title }}</span></NuxtLink>
+      <NuxtLink v-if="!ev.passage_id" :to="`/documents/${ev.document_id}`" class="source-link"><UiIcon :name="source ? typeIcon(source) : 'file'" :size="14" /><span class="doc">{{ ev.document_title }}</span></NuxtLink>
       <!-- The source's library type and Works state, from its latest version (c180): how binding the fact is comes from here, not from the click. -->
       <UiBadge v-if="ev.source?.type" class="standing" :title="`${ev.source.title}: ${standing} in the Library. How binding a fact is comes from its source’s type and state.`">{{ standing }}</UiBadge>
       <UiBadge v-if="!ev.verified" tone="bad" dot>Quote not found in source</UiBadge>

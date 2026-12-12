@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import type { Turn } from './audio'
 import type { SplitBook } from '../../shared/utils/manuscript'
-import type { LibraryType, WorkState } from '../../shared/utils/document-type'
+import type { LibraryType, WorkState, WorldKind } from '../../shared/utils/document-type'
 
 // A passage is a heading line or a run of non-empty lines. Line numbers are 1-based. A text with no blank line between its
 // lines (a barks file, a CSV, one paragraph per line) is one passage per line, so a quote cites its own row.
@@ -36,7 +36,7 @@ export const DOCUMENT_KINDS = ['scene', 'lore', 'character', 'location', 'quest'
 
 // A document's kind and who decided it (documents.kind_source): impact counts story text ('scene': a chapter in a prose project,
 // a scene elsewhere), so the story's own text should be one.
-// - person: chosen in the Library ("Set kind"), in /write, or by a sample's manifest. Nothing else changes it.
+// - person: chosen in the Library, in /write, or by a sample's manifest. Nothing else changes it.
 // - manuscript: a chapter (scene) or the front matter (lore) of a manuscript split on upload (shared/utils/manuscript.ts).
 // - ai: extraction read the text and said story or reference (extract-v6 `document_kind`, applied by extractInto).
 // - name: guessed from the file name until the AI reads it: lore when the name says reference (referenceLike,
@@ -71,10 +71,20 @@ export interface RecordingImport { turns: Turn[], audio_sha256: string, bytes: n
 // `opts`: the library type (card c180, server/utils/document-role.ts) of a NEW document: `type` (+ `workState` for works) as a
 // person chose it, else the legacy `role` (reference = notes), else defaultDocumentType from its kind (works for a scene or
 // recording, else world); `workState` alone sets the state a Works document gets (a sample: finished). A new version keeps its
-// document's type and state whatever is asked. `opts.agent` (an MCP call): a new document is notes, and naming a type, state or
-// role is refused 409 TYPE_CHANGE_ON_WEB, never applied. The role (canon | reference) follows the type; a reference version
+// document's type and state whatever is asked. `opts.agent` (MCP): without an explicit type, use the other documents' shared
+// type in the destination folder or fall back to Notes. The role follows the type; a reference version
 // (research, notes) is stored without extraction or the calendar suggestion.
-export interface ImportTypeOpts { type?: LibraryType, workState?: WorkState, role?: DocumentRole, agent?: boolean }
+export interface ImportTypeOpts { type?: LibraryType, worldKind?: WorldKind | null, workState?: WorkState, role?: DocumentRole, agent?: boolean }
+
+// Folder membership is shared by every version. Only current, unarchived siblings count, regardless of state or World label.
+function sharedFolderType(folderId: string) {
+  const rows = useDb().prepare(`select distinct d.type from documents d
+    where d.project_id = ? and d.folder_id = ? and d.archived_at is null
+      and d.version = (select max(version) from documents v where v.project_id = d.project_id and v.filename = d.filename)
+    limit 2`).all(pid(), folderId) as { type: LibraryType }[]
+  return rows.length === 1 ? rows[0]!.type : undefined
+}
+
 export async function importDocument(filename: string, content: string, written?: { title: string, kind: string }, folderId?: string | null, recording?: RecordingImport, word?: { original?: Buffer, comments: WordComment[] }, storeAfter?: Promise<unknown>, background = false, part?: { title: string, kind: string, claimCalendar?: boolean }, opts: ImportTypeOpts = {}) {
   const db = useDb()
   const projectId = pid()
@@ -82,15 +92,14 @@ export async function importDocument(filename: string, content: string, written?
   const prev = (written
     ? db.prepare('select * from documents where project_id = ? and filename = ? order by version desc limit 1').get(projectId, filename)
     : db.prepare('select * from documents where project_id = ? and name = ? and folder_id is ? order by version desc limit 1').get(projectId, filename, folderId ?? null)) as unknown as DocumentRow | undefined
-  // An agent never sets or changes a type: checked before anything, a duplicate included.
-  if (opts.agent && (opts.type || opts.workState || opts.role)) throw typeChangeRefusal()
   // Unchanged: a document's next version is compared with its own latest version only, ignoring line endings and trailing
   // whitespace (so going back to an earlier draft is a new version). A new file is skipped when its text is already a document.
   // The stored text and its sha256 stay exactly as given (recorded samples replay by that hash).
   const dup = prev
     ? (sameText(prev.content, content) ? prev : undefined)
-    : db.prepare('select id, name, title, version from documents where project_id = ? and sha256 = ? limit 1').get(projectId, sha256) as { id: string, name: string, title: string, version: number } | undefined
-  if (dup) return { filename, status: 'duplicate' as const, document_id: dup.id, same_as: { filename: dup.name, title: dup.title, version: dup.version } }
+    : db.prepare('select id, name, title, version, kind, type, work_state, role from documents where project_id = ? and sha256 = ? limit 1').get(projectId, sha256) as Pick<DocumentRow, 'id' | 'name' | 'title' | 'version' | 'kind' | 'type' | 'work_state' | 'role'> | undefined
+  if (dup) return { filename, status: 'duplicate' as const, document_id: dup.id, same_as: { filename: dup.name, title: dup.title, version: dup.version },
+    ...(opts.agent && { type_text: typeLabel(typeOfRow(dup), access().project.medium) }) }
   const folder = prev ? prev.folder_id : (folderId ?? null)
   let key = prev?.filename ?? filename
   let sameNameIn: { folder: string | null } | null = null
@@ -108,19 +117,24 @@ export async function importDocument(filename: string, content: string, written?
   const renamed = prev && prev.title !== derivedTitle(prev.name, prev.content)
   const title = written?.title ?? part?.title ?? (renamed ? prev.title : derivedTitle(filename, content))
   const prevSource = prev?.kind_source ?? null
-  const [kind, kindSource] = written ? [written.kind, prev?.kind === written.kind ? prevSource : 'person']
-    : part && prevSource !== 'person' ? [part.kind, 'manuscript']
-    : prev ? [prev.kind, prevSource]
-    : recording ? ['recording', 'name'] : [referenceLike(filename) ? 'lore' : 'scene', 'name']
+  const siblingType = !prev && opts.agent && !opts.type && folder ? sharedFolderType(folder) : undefined
+  const chosenType = opts.type ?? siblingType ?? (opts.agent ? 'notes' : undefined)
+  // A new version inherits the latest labels, even if a draft was opened before a type change.
+  const [kind, kindSource] = prev ? [prev.kind, prevSource]
+    : recording ? ['recording', 'name']
+    : chosenType === 'works' ? ['scene', 'person']
+    : opts.worldKind !== undefined ? [opts.worldKind ?? 'scene', 'person']
+    : written ? [written.kind, 'person']
+    : part ? [part.kind, 'manuscript']
+    : [referenceLike(filename) ? 'lore' : 'scene', 'name']
   const documentId = newId('doc')
   const passages = splitPassages(content).map(p => ({ ...p, id: newId('psg') }))
   if (!passages.length) throw createError({ statusCode: 422, statusMessage: 'EMPTY_DOCUMENT', message: recording ? `No speech was found in ${filename}.` : `${filename} has no text.` })
   if (recording && recording.turns.length !== passages.length) throw new Error('Transcript turns and passages do not line up.')
   const origin = recording ? 'recording' : written ? 'written' : 'import'
-  // The type: a new version keeps its document's; a new document takes the one chosen (an agent's is always notes).
-  const { type, work_state: workState } = prev ? typeOfRow(prev)
-    : opts.agent ? { type: 'notes' as const, work_state: null }
-    : (t => ({ type: t, work_state: workStateFor(t, opts.workState) }))(opts.type ?? defaultDocumentType(opts.role ?? 'canon', kind, filename))
+  const previous = prev && typeOfRow(prev)
+  const type = previous?.type ?? chosenType ?? defaultDocumentType(opts.role ?? 'canon', kind, filename)
+  const workState = workStateFor(type, previous ? previous.work_state : opts.workState)
   const role = roleOfType(type)
 
   // The key is identity only (it can carry the folder the first upload landed in); audit and results show the name and folder.
@@ -204,7 +218,9 @@ export async function importDocument(filename: string, content: string, written?
 
   const stored = {
     filename, title, status: 'imported' as const, document_id: documentId, version, folder: where, same_name_in: sameNameIn, passages: passages.length, stale_facts: staleFacts, outdated_facts: outdatedFacts, repinned_facts: repinnedFacts, support_lost_facts: outdatedFacts, evidence_moved: evidenceMoved, candidates_rejected: candidatesRejected,
-    word_notes: wordNotes, role, type, work_state: workState,
+    word_notes: wordNotes, role, type, kind, work_state: workState,
+    ...(opts.agent && { type_text: typeLabel({ type, work_state: workState, kind }, access().project.medium) }),
+    ...(opts.agent && !prev && { type_from: opts.type ? 'given' : siblingType ? 'folder' : 'default' }),
   }
   // A reference source is never read by AI review: stored, searchable, no extraction (server/utils/document-role.ts).
   if (role === 'reference') return { ...stored, extraction: null, candidates: 0, unverified: 0, skipped: 0, extraction_error: null }
@@ -256,7 +272,7 @@ export async function importManuscript(filename: string, book: SplitBook, chosen
   const parts: Record<string, unknown>[] = []
   // A book into an empty project: the AI's calendar suggestion (calendar-suggest.ts) reads its first chapter, not the front
   // matter (a title page's publication date is no story date); a book with no chapter part, its first part. A reference book never.
-  const bookRole = opts.agent ? 'reference' : opts.type ? roleOfType(opts.type) : (opts.role ?? 'canon')
+  const bookRole = opts.type ? roleOfType(opts.type) : opts.agent ? 'reference' : (opts.role ?? 'canon')
   const fresh = bookRole === 'canon' && !useDb().prepare(`select 1 from documents where project_id = ? and role = 'canon' limit 1`).get(pid())
   const firstChapter = Math.max(0, book.parts.findIndex(p => p.kind === 'scene'))
   for (const [i, p] of book.parts.entries()) {
@@ -616,7 +632,7 @@ export async function extractInto(doc: { id: string, filename: string, title: st
 }
 
 // The AI said what the text is (story or reference): the document takes that kind unless a person or the manuscript split set
-// it (kind_source), and never for a recording. Every version of the document follows, as with a Library "Set kind".
+// it (kind_source), and never for a recording. Every version of the document follows, as with a Library type change.
 function setKindFromAi(documentId: string, kind: string, modelId: string) {
   const db = useDb()
   const d = db.prepare('select filename, name, title, kind, kind_source, origin from documents where id = ? and project_id = ?').get(documentId, pid()) as { filename: string, name: string, title: string, kind: string, kind_source: string | null, origin: string } | undefined

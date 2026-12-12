@@ -254,7 +254,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
 
   server.registerTool('ct_list_documents', {
     title: 'List source documents',
-    description: 'The imported source documents (scenes, lore, dialogue…) at their latest version: id, title, file name, folder, kind, library type set by a person in the Library (works: the story\'s own text, with work_state draft / finished / published; world: decided rules and history; research: real-world knowledge; notes: information, not facts), role (canon = works and world, the AI reviews them; reference = research and notes, never extracted), tags, version, how many canon facts cite it and how many of those need a re-check after a newer version. Precedence: published > finished > draft Works > World > Notes; Research is never a conflict. Paginated. Filters combine. Example: {"type": "works", "work_state": "finished", "limit": 20}',
+    description: 'List the latest version of each document with its title, file, folder, tags, kind, type_text (such as Chapter · draft or World · Character), type, work_state, role and counts of canon facts and re-checks. Filter story text and recordings with type works. AI review reads works and world, and skips research and notes. With full access you can choose a type on import, write or draft save, or change it with ct_library set_type. A person must make changes that close waiting candidates. Paginated. Filters combine. Example: {"type": "works", "work_state": "finished", "limit": 20}',
     inputSchema: {
       kind: z.enum(DOCUMENT_KINDS).optional(),
       type: z.enum(DOCUMENT_TYPES).optional().describe('Only documents of this library type'),
@@ -284,7 +284,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
       && (!needs_recheck || d.stale_facts > 0))
     const page = paginate(rows, at, limit ?? 50)
     return reply({ total: page.total, next_cursor: page.next_cursor, documents: page.items.map(({ d, folder: p, tags: ts }) => ({
-      id: d.id, title: d.title, file: d.name, folder: p, kind: d.kind, type: d.type, work_state: d.work_state, role: d.role, tags: ts, version: d.version, passages: d.passages,
+      id: d.id, title: d.title, file: d.name, folder: p, kind: d.kind, type: d.type, work_state: d.work_state, type_text: typeLabel(d, access().project.medium), role: d.role, tags: ts, version: d.version, passages: d.passages,
       canon_facts: d.canon_facts, pending_candidates: d.pending_facts, recheck: { facts: d.stale_facts, outdated: d.outdated_facts },
       updated_at: d.imported_at, updated_by: d.created_by_name, origin: d.origin, ...(d.archived_at && { archived: true }),
     })) })
@@ -676,8 +676,12 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const name = String(req.params?.name)
     const where = humanOnly(name, req.params?.arguments)
     if (where) return refuse('FORBIDDEN', `${HUMAN_DECISION} Ask a person to decide it in ${where}.`, { human_only: true })
-    // A document's library type is a person's choice in the Library (card c180): naming one is refused before any tool runs.
-    if (typeChange(name, req.params?.arguments)) return refuse('FORBIDDEN', TYPE_CHANGE_MESSAGE, { reason: 'TYPE_CHANGE_ON_WEB', human_only: true })
+    // The old role alias stays web-only. In particular, never silently drop role on a new document.
+    const args = req.params?.arguments as { role?: unknown, action?: unknown } | undefined
+    if (DOCUMENT_TYPE_ACTIONS[name] && (args?.role !== undefined || (name === 'ct_library' && args?.action === 'set_role'))) {
+      const error = legacyRoleRefusal()
+      return refuse('FORBIDDEN', error.message, { reason: error.statusMessage, human_only: true })
+    }
     // The SDK answers an unknown tool with a JSON-RPC error; every other refusal here is the JSON error result (as it always was).
     return hasTool(server, name) ? next(req, extra) : refuse('BAD_INPUT', `Tool ${name} not found`)
   })
