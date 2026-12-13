@@ -1172,7 +1172,8 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .bulk-choice:hover { border-color: var(--ink); }
 .bulk-title { font-size: var(--text-base); font-weight: 600; overflow-wrap: anywhere; }
 .bulk-sub { font-size: var(--text-sm); color: var(--muted); }
-.bulk-scope { margin: 0; padding: 0 var(--s-1); overflow-wrap: anywhere; }
+/* Inset like the choice's text above it (its padding plus its 1px border), so the two lines start at one edge. */
+.bulk-scope { margin: 0; padding: 0 calc(var(--s-3) + 1px); overflow-wrap: anywhere; }
 .bulk-close { justify-self: end; min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
 .bulk-close:hover { border-color: var(--ink); }
 @media (max-width: 720px) { .bulk-close { min-height: 44px; } }
