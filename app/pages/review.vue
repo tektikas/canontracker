@@ -455,11 +455,14 @@ async function reopen(f: { id: string }) {
   }
 }
 
-// Accept every verified candidate still waiting, as one informed decision: the sheet lists each one (statement and source)
-// before anything happens. Blocked candidates (quote not in the source) are never in the list; the server re-checks each.
+// Accept every verified candidate without a current AI flag still waiting, as one informed decision: the sheet lists each one
+// (statement and source) before anything happens. Blocked candidates (quote not in the source) and AI-flagged ones (reject or
+// needs edit) are never in the list; the server re-checks each.
 const verifiedLeft = computed(() => all.value.filter(verified))
-// The AI critic's keeps are no longer a bulk set of their own (c171): its "keep" is advice, not a check.
-const bulkList = () => verifiedLeft.value
+// Keeps still narrow nothing (c171); current AI flags (reject or needs edit) stay out of every bulk accept (c221).
+const bulkFlagged = computed(() => verifiedLeft.value.filter(f => criticFlag(f.critic)))
+const bulkReady = computed(() => verifiedLeft.value.filter(f => !criticFlag(f.critic)))
+const bulkList = () => bulkReady.value
 const bulkOpen = ref(false)
 const bulkBusy = ref(false)
 const bulkError = ref('')
@@ -477,21 +480,29 @@ const cite = (f: Record<string, any>) => {
 // Merge decisions that rename names on accept, as the single review shows them; counted once per name.
 const bulkBlocked = computed(() => all.value.length - verifiedLeft.value.length)
 const bulkMapped = computed(() => new Set(bulkSel.value.flatMap(f => f.identity.map(i => `${i.from}\u0000${i.to}`))).size)
-// What stays waiting after this decision, in one muted line: verified candidates not in the set, blocked ones, and (with a
-// document, folder or timeline filter) what the filter hides.
+// What stays waiting after this decision, in one muted line: verified candidates unticked or not in the set, AI-flagged ones,
+// blocked ones, and (with a document, folder or timeline filter) what the filter hides.
 const bulkStays = computed(() => {
-  const parts = [
-    { n: verifiedLeft.value.length - bulkSel.value.length, one: 'other verified candidate' },
+  const parts: { n: number, one: string, many?: string }[] = [
+    { n: Math.max(0, bulkReady.value.length - bulkSel.value.length), one: 'other verified candidate' },
+    { n: bulkFlagged.value.length, one: 'candidate the AI flagged', many: 'candidates the AI flagged' },
     { n: bulkBlocked.value, one: 'blocked candidate' },
   ].filter(p => p.n > 0)
-  const line = parts.length ? `${parts.map(p => counted(p.n, p.one)).join(' and ')} ${parts.length === 1 && parts[0]!.n === 1 ? 'stays' : 'stay'} waiting.` : ''
+  const labels = parts.map(p => counted(p.n, p.one, p.many))
+  const joined = labels.length > 2 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels.join(' and ')
+  const line = parts.length ? `${joined} ${parts.length === 1 && parts[0]!.n === 1 ? 'stays' : 'stay'} waiting.` : ''
   return [line, elsewhere.value ? `${elsewhere.value} more ${elsewhere.value === 1 ? 'is' : 'are'} waiting outside this filter.` : ''].filter(Boolean).join(' ')
 })
-// "Bulk accept…": the verified set, as a menu item. It comes from the document/folder/timeline-filtered list; the AI note filter
-// and the sort never narrow it.
+// "Bulk accept…": verified candidates with no current AI flag, as a menu item. It comes from the document/folder/timeline-filtered
+// list; the AI note filter and the sort never narrow it.
 const bulkChoices = computed(() => {
-  const v = verifiedLeft.value.length
-  return v ? [{ n: v, title: `Accept ${counted(v, 'candidate')} with verified quotes…`, sub: 'Each quote was found word for word in its source' }] : []
+  const v = bulkReady.value.length
+  if (!v) return []
+  const rej = bulkFlagged.value.filter(f => criticFlag(f.critic) === 'reject').length
+  const edit = bulkFlagged.value.length - rej
+  const flagged = [rej && counted(rej, 'marked Reject', 'marked Reject'), edit && counted(edit, 'marked Edit', 'marked Edit')].filter(Boolean)
+  const note = flagged.length ? ` ${flagged.join(' and ')} by the AI ${bulkFlagged.value.length === 1 ? 'stays' : 'stay'} for you to decide one by one.` : ''
+  return [{ n: v, title: `Accept ${counted(v, 'candidate')} with verified quotes…`, sub: `Each quote was found word for word in its source.${note}` }]
 })
 // The menu opens over the list (absolute, under the button's row), so it never pushes rows around or gets cut by the panel.
 const bulkMenu = ref(false)
@@ -550,7 +561,7 @@ async function acceptAll() {
       r.accepted.push(...part.accepted)
       r.skipped.push(...part.skipped)
     }
-    last.value = { decision: 'accepted', statement: `${counted(r.accepted.length, 'candidate')}${r.skipped.length ? ` · ${r.skipped.length} skipped (already decided or quote not found)` : ''}` }
+    last.value = { decision: 'accepted', statement: `${counted(r.accepted.length, 'candidate')}${r.skipped.length ? ` · ${r.skipped.length} skipped (already decided, quote not found or flagged by the AI)` : ''}` }
     tour.value = { did: 'bulk' }
     bulkOpen.value = false
   } catch (e) {
@@ -951,7 +962,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
                 <span class="q-n faint">{{ n }}</span>
                 <span class="q-text"><span class="q-statement">{{ f.statement }}</span><span v-if="srcOf(f) && !same" class="q-src faint">{{ srcOf(f) }}</span></span>
                 <span class="q-badges">
-                  <UiBadge v-if="verdictOf(f) && verdictOf(f) !== 'keep'" :tone="CRITIC_TONE[verdictOf(f)!]" class="q-critic" :title="`AI note: ${CRITIC_LABEL[verdictOf(f)!]} (${CRITIC_REASONS[f.critic!.reason]}). ${f.critic!.explanation}`">{{ verdictOf(f) === 'needs_edit' ? 'Edit' : CRITIC_VERDICTS[verdictOf(f)!] }}</UiBadge>
+                  <UiBadge v-if="criticFlag(f.critic)" :tone="CRITIC_TONE[criticFlag(f.critic)!]" class="q-critic" :title="`AI note: ${CRITIC_LABEL[criticFlag(f.critic)!]} (${CRITIC_REASONS[f.critic!.reason]}). ${f.critic!.explanation}`">{{ criticFlag(f.critic) === 'needs_edit' ? 'Edit' : CRITIC_VERDICTS[criticFlag(f.critic)!] }}</UiBadge>
                   <UiBadge v-if="!verified(f)" tone="bad" dot title="Quote not found in source">Blocked</UiBadge>
                   <span v-else-if="f.origin === 'human'" class="q-conf" title="Added by a person">by hand</span>
                   <span v-else-if="f.agent_name" class="q-conf" :title="`Proposed by agent ${f.agent_name}`">agent</span>

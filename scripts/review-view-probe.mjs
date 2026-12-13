@@ -26,6 +26,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { criticFlag } from '../shared/utils/review.ts'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const shots = process.argv[3]
@@ -557,13 +558,80 @@ async function scenario(screen) {
   }
 }
 
-// REVIEW_VIEW_ONLY narrows the run by name, width or size ("desktop", "360", "1280x800"); a filter that matches nothing fails.
+// c221: Broken Tide (recorded critic notes: the "sisters" candidate carries a current Reject): Bulk accept… leaves out AI-flagged
+// candidates, names them in its sub-line, and keeps every flagged statement out of the confirm sheet.
+async function bulkFlagsScenario() {
+  for (const vp of [
+    { name: 'desktop-1280', viewport: { width: 1280, height: 800 } },
+    { name: 'mobile-390', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+  ]) {
+    console.log(`\n== bulk-flags ${vp.name} ${vp.viewport.width}×${vp.viewport.height}`)
+    const context = await browser.newContext({ viewport: vp.viewport, isMobile: vp.isMobile, hasTouch: vp.hasTouch, baseURL: base })
+    try {
+      const api = context.request
+      const post = async (path, data) => {
+        const r = await api.post(path, { data })
+        assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
+        return r.json()
+      }
+      await post('/api/auth/signup', { name: 'Reviewer', email: `bulk-flags-${vp.name}-${run}@probe.test`, password: 'correct horse' })
+      const studio = await post('/api/studios', { name: 'Bulk flags studio' })
+      await post('/api/projects', { auto_extract: true, name: 'Broken Tide (bulk flags)', studio_id: studio.id, medium: 'game' })
+      await post('/api/demo/load', { set: 'broken-tide' })
+      const pending = await (await api.get('/api/facts?status=pending')).json()
+      const verified = pending.filter(f => f.evidence.some(e => e.verified))
+      const flagged = verified.filter(f => criticFlag(f.critic))
+      const eligible = verified.filter(f => !criticFlag(f.critic))
+      check('Broken Tide has verified pending candidates and at least one Reject flag', verified.length > 0 && flagged.some(f => criticFlag(f.critic) === 'reject'), `verified=${verified.length} flagged=${flagged.length}`)
+
+      const page = await context.newPage()
+      await page.goto('/review')
+      await page.waitForSelector('.queue-item')
+      await page.waitForLoadState('networkidle')
+      const bulkBtn = page.locator('.q-bulk-btn')
+      await bulkBtn.scrollIntoViewIfNeeded()
+      await (vp.hasTouch ? bulkBtn.tap() : bulkBtn.click())
+      await page.waitForSelector('.q-bulk-menu')
+      await page.locator('.q-bulk-menu').scrollIntoViewIfNeeded()
+      await page.waitForTimeout(150)
+      if (shots) {
+        mkdirSync(shots, { recursive: true })
+        await page.screenshot({ path: join(shots, `bulk-menu-${vp.viewport.width}x${vp.viewport.height}.png`) })
+      }
+      const title = (await page.locator('.q-bulk-menu .bulk-choice .bulk-title').first().textContent()).trim()
+      const sub = (await page.locator('.q-bulk-menu .bulk-choice .bulk-sub').first().textContent()).trim()
+      const wantTitle = `Accept ${eligible.length} ${eligible.length === 1 ? 'candidate' : 'candidates'} with verified quotes…`
+      check(`bulk menu count equals verified pending minus current flags (${eligible.length})`, title === wantTitle, `got "${title}", want "${wantTitle}"`)
+      check('bulk menu sub-line names the Reject flag(s)', sub.includes('Each quote was found word for word in its source.') && sub.includes('marked Reject by the AI'), `sub="${sub}"`)
+
+      await page.locator('.q-bulk-menu .bulk-choice').first().click()
+      await page.waitForSelector('dialog[open] .bulk-list li')
+      const listed = await page.locator('dialog[open] .bulk-list li .statement').allTextContents()
+      const flaggedStatements = new Set(flagged.map(f => f.statement))
+      const leaked = listed.filter(s => flaggedStatements.has(s.trim()))
+      check(`confirm sheet lists ${eligible.length} unflagged candidates and no flagged statement`, listed.length === eligible.length && leaked.length === 0, `listed=${listed.length} leaked=${JSON.stringify(leaked)}`)
+      const staysText = (await page.locator('dialog[open] p.small.faint').first().textContent()).trim()
+      const wantFlagged = `${flagged.length} ${flagged.length === 1 ? 'candidate' : 'candidates'} the AI flagged`
+      check('confirm sheet notes the AI-flagged candidates staying waiting', staysText.includes(wantFlagged), staysText)
+      await page.locator('dialog[open] .bulk-cancel').click()
+      await page.waitForSelector('dialog[open]', { state: 'detached' })
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+// REVIEW_VIEW_ONLY narrows the run by name, width or size ("desktop", "360", "1280x800", "bulk-flags"); a filter that matches nothing fails.
 const only = process.env.REVIEW_VIEW_ONLY
 const selected = SCREENS.filter(x => !only || x.name.includes(only) || only === String(x.viewport.width) || only === `${x.viewport.width}x${x.viewport.height}`)
-if (!selected.length) { failed++; console.log(`FAIL no scenario matches REVIEW_VIEW_ONLY=${only}`) }
+const runBulkFlags = !only || 'bulk-flags'.includes(only) || only === 'broken-tide'
+if (!selected.length && !runBulkFlags) { failed++; console.log(`FAIL no scenario matches REVIEW_VIEW_ONLY=${only}`) }
 try {
   for (const screen of selected) {
     try { await scenario(screen) } catch (e) { failed++; console.log(`FAIL ${screen.name} scenario threw — ${e.message}`) }
+  }
+  if (runBulkFlags) {
+    try { await bulkFlagsScenario() } catch (e) { failed++; console.log(`FAIL bulk-flags scenario threw — ${e.message}`) }
   }
 } finally {
   await browser.close()

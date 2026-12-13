@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { candidateFingerprint } from '../shared/utils/review.ts'
+import { candidateFingerprint, criticFlag } from '../shared/utils/review.ts'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
@@ -97,10 +97,12 @@ check('single accept of the invented quote is refused', (await a(`/api/facts/${f
 pending = (await a('/api/facts?status=pending')).data
 const unverified = pending.filter(f => !f.evidence.some(e => e.verified))
 check('the S09 hallucination is the only unverified candidate', unverified.map(f => f.statement), gold.hallucinated)
+const flagged = pending.filter(f => f.evidence.some(e => e.verified) && criticFlag(f.critic))
 const bulk = (await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
-check('bulk accept: all but one accepted, one skipped as unverified', [bulk.accepted?.length ?? bulk.accepted, bulk.skipped.map(s => [s.id, s.reason])], [pending.length - 1, [[fake.id, 'unverified']]])
+const expectedSkipped = [[fake.id, 'unverified'], ...flagged.map(f => [f.id, 'ai_flagged'])].sort((x, y) => x[0].localeCompare(y[0]))
+check('bulk accept: verified unflagged accepted, unverified and AI-flagged skipped', [bulk.accepted?.length ?? bulk.accepted, bulk.skipped.map(s => [s.id, s.reason]).sort((x, y) => x[0].localeCompare(y[0]))], [pending.length - expectedSkipped.length, expectedSkipped])
 let canon = (await a('/api/facts?status=canon')).data
-check('canon = pending − 1', canon.length, pending.length - 1)
+check('canon = pending − unverified − AI-flagged', canon.length, pending.length - expectedSkipped.length)
 check('every canon fact has a verified citation', canon.every(f => f.evidence.some(e => e.verified)), true)
 const fact = s => { const f = byStatement(canon, s); assert.ok(f, `canon fact: ${s}`); return f }
 check('tolerant match: emphasis (evidence keeps the source characters)', fact('Whoever rings the Ashbell loses their voice until the next sunrise.').evidence[0].quote, 'Whoever rings the *Ashbell* loses their voice until the next sunrise.')

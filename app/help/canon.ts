@@ -47,7 +47,7 @@ export default [
       {
         title: 'Accept many at once',
         steps: [
-          'In **Queue**, select **Bulk accept…**. It offers the candidates with verified quotes; the count is what you will accept. AI notes never narrow it.',
+          'In **Queue**, select **Bulk accept…**. It offers the candidates with verified quotes; the count is what you will accept. Candidates the AI note marks **Reject** or **Edit** are left out and stay in the queue to decide one by one; a note that finds no issue doesn’t add anything.',
           'The set comes from the **Document**, **Folder** and **Timeline** you picked (the menu says “From: …”). The **AI note** filter and **Show AI flags first** don’t narrow it.',
           'Read the list in the dialog: it says how many candidates become canon under your name, and every quote in it appears word for word in its source. Untick any you want to decide on their own.',
           'Select **Cancel** to leave everything waiting, or the accept button, which repeats the number, to confirm. Candidates that changed since you opened the list are taken out and nothing is accepted until you read the list again.',

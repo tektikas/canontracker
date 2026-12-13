@@ -2,14 +2,14 @@
 // confirmation sheet, each with the fingerprint of what the sheet displayed (shared/utils/review.ts). If any of them changed
 // since (evidence moved to a new version, the source got a newer version, a merge now renames it, the wording changed), the
 // whole decision is refused with 409 and those ids are named: nothing is accepted until the person reads the list again and
-// confirms. Otherwise only those still pending and with a quote verbatim in their source become canon; the rest are skipped
-// and named (already decided, quote not found, not in this project). Each accepted candidate gets its own audit event with
-// the actor, plus one summary event for the decision. Sending the same list again accepts nothing new.
+// confirms. Otherwise only those still pending, with a quote verbatim in their source, and without a current AI flag (reject
+// or needs edit) become canon; the rest are skipped and named (already decided, quote not found, flagged by the AI, not in
+// this project). Each accepted candidate gets its own audit event with the actor, plus one summary event for the decision.
+// Sending the same list again accepts nothing new.
 // `critic: true` (the retired "Accept all the AI critic keeps" sheet) is refused with 400 CRITIC_NOT_A_FILTER before anything is
-// read (c171): the critic keeps 99-100% of candidates and 36-45% of its keeps were wrong or trivial in the c170 study, so its
-// "keep" is no approval. Refused rather than ignored: a page opened before the change sent fingerprints that cover the opinion,
-// and ignoring the flag would answer it with a confusing 409 (or, for a sheet of keeps, accept a list the person read as
-// filtered by the critic).
+// read (c171): keeps still aren't a filter (the critic keeps 99-100% of candidates and 36-45% of its keeps were wrong or trivial
+// in the c170 study, so its "keep" is no approval). Current flags (reject or needs edit, `criticFlag`) are: flagged candidates
+// are skipped with `ai_flagged` before the fingerprint check, so they are never accepted in bulk and stay pending (c221).
 const MAX = BULK_MAX
 
 export default defineEventHandler(async (event) => {
@@ -28,8 +28,9 @@ export default defineEventHandler(async (event) => {
   const batch = newId('bulk')
   const ready: Fact[] = []
   const changed: string[] = []
-  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' }[] = []
+  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' | 'ai_flagged' }[] = []
   return tx(() => {
+    const check: { fact: Fact, shown: ReturnType<typeof listFacts>[number] & { identity: ReturnType<typeof identityOf> }, fingerprint: string }[] = []
     for (const { id, fingerprint } of new Map(items.map(x => [x.id, x])).values()) {
       const fact = db.prepare('select * from facts where id = ? and project_id = ?').get(id, pid()) as unknown as Fact | undefined
       if (!fact) skipped.push({ id, reason: 'not_found' })
@@ -37,9 +38,16 @@ export default defineEventHandler(async (event) => {
       else if (!hasVerifiedQuote(id)) skipped.push({ id, reason: 'unverified' })
       else {
         const listed = listFacts('f.id = ?', id)[0]!
-        if (candidateFingerprint({ ...listed, identity: identityOf(listed) }) !== fingerprint) changed.push(id)
-        else ready.push(fact)
+        check.push({ fact, shown: { ...listed, identity: identityOf(listed) }, fingerprint })
       }
+    }
+    const withOpinions = check.length ? withCritic(check.map(c => c.shown)) : []
+    for (let i = 0; i < check.length; i++) {
+      const { fact, fingerprint } = check[i]!
+      const shown = withOpinions[i]!
+      if (criticFlag(shown.critic)) skipped.push({ id: fact.id, reason: 'ai_flagged' })
+      else if (candidateFingerprint(shown) !== fingerprint) changed.push(fact.id)
+      else ready.push(fact)
     }
     if (changed.length) {
       throw createError({ statusCode: 409, statusMessage: 'CHANGED_SINCE_SHOWN', message: `${changed.length === 1 ? '1 candidate has' : `${changed.length} candidates have`} changed since you opened the list. Nothing was accepted; review the list again.`, data: { changed } })

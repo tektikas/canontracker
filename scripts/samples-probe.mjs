@@ -8,7 +8,7 @@
 //   reset removed are flagged target_removed (API, JSON and Markdown export); the conflict-scan tick restarts after a reset.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { candidateFingerprint } from '../shared/utils/review.ts'
+import { candidateFingerprint, criticFlag } from '../shared/utils/review.ts'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -178,11 +178,12 @@ for (const [set, name] of [['oz', 'The Oz books (sample)'], ['alice', 'Alice (sa
   check(`${set}: the load replays the recording (no live model call)`, [...new Set(calls.filter(c => c.purpose === 'extract').map(c => c.model_id))], ['mock:recorded-fixtures'])
   const pending = (await a('/api/facts?status=pending')).data
   const unverified = pending.filter(f => !f.evidence.some(e => e.verified))
-  console.log(`--  ${set}: ${drafts} recorded candidates, ${pending.length} pending, ${unverified.length} with a quote not found verbatim`)
+  const flagged = pending.filter(f => f.evidence.some(e => e.verified) && criticFlag(f.critic))
+  console.log(`--  ${set}: ${drafts} recorded candidates, ${pending.length} pending, ${unverified.length} with a quote not found verbatim, ${flagged.length} AI-flagged`)
   check(`${set}: recorded candidates wait for review`, [pending.length, unverified.length], [OUTCOME[set].pending, OUTCOME[set].unverified])
   for (let i = 0; i < pending.length; i += 500)
     await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.slice(i, i + 500).map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })
-  check(`${set}: canon = pending − unverified`, (await a('/api/stats')).data.canon, pending.length - unverified.length)
+  check(`${set}: canon = pending − unverified − AI-flagged`, (await a('/api/stats')).data.canon, pending.length - unverified.length - flagged.length)
   const scan = await a('/api/conflicts/scan', { method: 'POST' })
   check(`${set}: scan`, [scan.status, scan.data.model_error ?? null], [200, null])
   const conflicts = (await a('/api/conflicts')).data

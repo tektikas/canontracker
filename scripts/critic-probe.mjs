@@ -11,7 +11,7 @@
 // - A keep read before canon about its names changed (an equivalent fact accepted into canon) no longer counts as a keep.
 // - Edit & accept can correct story time (validated by the story-time parser); a bad time is refused and nothing changes.
 import assert from 'node:assert/strict'
-import { candidateFingerprint, cleanOpinions, confirmFlag, OTHER_PARTY, WORDING_ONLY } from '../shared/utils/review.ts'
+import { candidateFingerprint, cleanOpinions, confirmFlag, criticFlag, OTHER_PARTY, WORDING_ONLY } from '../shared/utils/review.ts'
 import { goldCheck } from './critic-gold.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
@@ -74,6 +74,14 @@ check('confirm: a keep from either reread wins', confirmFlag(flag, [null, [kept]
 const backwards = t => cleanOpinions([{ id: 'f1', statement: st('f1'), verdict: 'needs_edit', reason: 'ambiguous_time_place', explanation: 'Time.', suggestion: { statement: 'x', subject: 'Ves', predicate: 'located_at', object: 'Bell Gate', time: t } }], askedFor)
 check('clean: a reversed time range drops the suggestion, saying so', [backwards('D3 18:00 – D3 17:00').kept.length, backwards('D3 18:00 – D3 17:00').why], [0, ['suggested time range runs backwards']])
 check('clean: an ordered range is fine', backwards('D3 15:00 – D3 16:00').kept.map(o => o.verdict), ['needs_edit'])
+
+// c221: criticFlag returns 'reject' | 'needs_edit' only for a current non-keep opinion; stale opinions and keeps return null.
+check('criticFlag: no opinion → null', [criticFlag(null), criticFlag(undefined)], [null, null])
+check('criticFlag: current keep → null', criticFlag({ verdict: 'keep', current: true }), null)
+check('criticFlag: stale reject → null', criticFlag({ verdict: 'reject', current: false }), null)
+check('criticFlag: current reject → reject', criticFlag({ verdict: 'reject', current: true }), 'reject')
+check('criticFlag: current reject with canon_changed → reject', criticFlag({ verdict: 'reject', current: true, canon_changed: true }), 'reject')
+check('criticFlag: current needs_edit → needs_edit', criticFlag({ verdict: 'needs_edit', current: true }), 'needs_edit')
 
 function client() {
   let cookie = ''
@@ -194,6 +202,18 @@ check('summary event: no critic route, the list as accepted', [summary.detail.vi
 const accEvents = events.filter(e => e.event_type === 'candidate.accepted' && e.detail.bulk === summary.detail.batch)
 check('accepted candidates carry no critic opinion id', accEvents.length === shown.length && accEvents.every(e => !('critic_opinion_id' in e.detail)), true)
 check('sending the same list again accepts nothing new', (await bulk(shown)).data.accepted, [])
+
+// c221: a current AI flag (reject or needs edit) is skipped by bulk accept, even when sent with its matching fingerprint.
+list = await pending()
+const sisterPending = list.find(f => f.id === sister.id)
+check('sisters candidate is verified with a current reject flag', [verified(sisterPending), criticFlag(sisterPending.critic)], [true, 'reject'])
+const unflagged = list.find(f => f.id !== sister.id && verified(f) && !criticFlag(f.critic))
+const withFlag = unflagged ? [sisterPending, unflagged] : [sisterPending]
+const canonPreFlag = (await a('/api/stats')).data.canon
+const flagRes = await bulk(withFlag)
+check('bulk accept skips the AI-flagged candidate as ai_flagged', [flagRes.status, flagRes.data.accepted, flagRes.data.skipped], [200, unflagged ? [unflagged.id] : [], [{ id: sister.id, reason: 'ai_flagged' }]])
+check('the flagged "sisters" candidate stays pending', (await pending()).some(f => f.id === sister.id), true)
+check('canon grew by the unflagged candidate only', (await a('/api/stats')).data.canon, canonPreFlag + (unflagged ? 1 : 0))
 
 // Edit & accept corrects story time: validated by the story-time parser; sent only to change it.
 list = await pending()

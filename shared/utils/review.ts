@@ -12,7 +12,7 @@ export interface ShownCandidate {
 }
 // Most candidates one accept-verified request takes; the bulk sheet sends a longer confirmed list in batches of this size.
 export const BULK_MAX = 500
-// The AI critic's opinion is not part of it (c171): no bulk decision is narrowed or confirmed by the critic any more.
+// The AI critic's opinion is not part of it (c171): keeps narrow nothing, and current flags are skipped server-side before the fingerprint check (c221).
 export const candidateFingerprint = (f: ShownCandidate) => JSON.stringify([
   f.statement, f.subject, f.predicate, f.object ?? null,
   f.evidence.map(e => [e.id, e.passage_id, e.document_id, e.document_title, e.document_version, e.latest_version, e.start_line, e.quote, !!e.verified, e.support]),
@@ -31,6 +31,11 @@ export const CRITIC_REASONS = {
 } as const
 export type CriticVerdict = keyof typeof CRITIC_VERDICTS
 export type CriticReason = keyof typeof CRITIC_REASONS
+export type CriticFlag = Exclude<CriticVerdict, 'keep'>
+// A current AI flag (reject or needs edit) that takes a candidate out of bulk accept and shows a badge in the queue (c221).
+// A keep proves nothing; a stale opinion (about an earlier form) shows no badge and does not count.
+export const criticFlag = (critic?: { verdict: CriticVerdict, current: boolean } | null): CriticFlag | null =>
+  (critic?.current && (critic.verdict === 'reject' || critic.verdict === 'needs_edit') ? critic.verdict : null)
 // time: the corrected story time as a label ("D3 14:00", "~ D3", "D3 14:00 – D3 16:00"), null = no time.
 export interface CriticSuggestion { statement: string, subject: string, predicate: string, object: string | null, time: string | null }
 export interface CriticDraft { fact_id: string, verdict: CriticVerdict, reason: CriticReason, duplicate_of: string | null, explanation: string, suggestion: CriticSuggestion | null }

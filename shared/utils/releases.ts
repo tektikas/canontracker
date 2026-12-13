@@ -25,6 +25,13 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.11',
+    date: '2026-12-13',
+    items: [
+      { title: 'Bulk accept skips AI flags', text: 'Candidates the AI note marks Reject or Edit are no longer in Bulk accept. They stay in the queue for you to decide one by one.' },
+    ],
+  },
+  {
     version: '1.1.10',
     date: '2026-12-12',
     items: [
