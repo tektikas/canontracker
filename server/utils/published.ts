@@ -3,6 +3,7 @@ import { typeLabel } from '../../shared/utils/document-type.ts'
 import { calendarText } from '../../shared/utils/story-calendar.ts'
 import { parseStoryTime } from '../../shared/utils/story-time.ts'
 import { diesIn, spokenClaim } from '../../shared/utils/detail.ts'
+import { countOpenConflicts, type OpenConflictCounts } from '../../shared/utils/conflicts.ts'
 
 // Published canon lock (owner's rule, 6 Dec 2026):
 //   Published canon must never be silently overwritten.
@@ -62,6 +63,28 @@ export interface PublishedContradiction {
   candidate_source_title: string | null
 }
 
+export interface FinishedContradiction {
+  fact_id: string
+  rule: string
+  rationale: string
+  confidence: number
+  near?: boolean
+  statement: string
+  quote: string | null
+  source_title: string
+}
+
+export const toFinishedContradiction = (h: PublishedContradiction): FinishedContradiction => ({
+  fact_id: h.published_fact_id,
+  rule: h.rule,
+  rationale: h.rationale,
+  confidence: h.confidence,
+  ...(h.near ? { near: true } : {}),
+  statement: h.published_statement,
+  quote: h.published_quote,
+  source_title: h.published_source_title,
+})
+
 export interface ConflictPrecedence {
   left_published: boolean
   left_published_title: string | null
@@ -73,6 +96,9 @@ export interface ConflictPrecedence {
 
 export const isPublishedSource = (s: { type?: string | null, work_state?: string | null } | null | undefined) =>
   s?.type === 'works' && s?.work_state === 'published'
+
+export const isFinishedSource = (s: { type?: string | null, work_state?: string | null } | null | undefined) =>
+  s?.type === 'works' && s?.work_state === 'finished'
 
 /** Derived on read from already-loaded current evidence rows (used by listFacts). */
 export function lockFromEvidence(status: string, evidence: { verified: number, support: string, repinned_to?: string | null, source: EvidenceSource }[]) {
@@ -89,10 +115,8 @@ export function lockFromEvidence(status: string, evidence: { verified: number, s
   return { locked: sources.length > 0, locked_source: sources[0] ?? null, locked_sources: sources }
 }
 
-/** Current verified non-prior_source citations of `factId` whose document's LATEST version is works/published.
- * Does not check facts.status (use publishedLock for canon lock checks; used directly when checking whether reverting a
- * pre-publication change would touch a now-published document). */
-export function publishedSourcesOfFact(factId: string, projectId = pid()): PublishedSource[] {
+/** Current verified non-prior_source citations of `factId` whose document's LATEST version is works/`workState`. */
+export function worksSourcesOfFact(factId: string, workState: 'published' | 'finished', projectId = pid()): PublishedSource[] {
   const rows = useDb().prepare(`
     select distinct l.id document_id, l.title, l.filename, l.version
     from evidence e
@@ -101,9 +125,25 @@ export function publishedSourcesOfFact(factId: string, projectId = pid()): Publi
       and l.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
     where e.fact_id = ? and e.project_id = ? and e.verified = 1 and e.repinned_to is null
       and coalesce(e.support, 'supports') != 'prior_source'
-      and l.type = 'works' and l.work_state = 'published'
-    order by e.rowid`).all(factId, projectId) as unknown as PublishedSource[]
+      and l.type = 'works' and l.work_state = ?
+    order by e.rowid`).all(factId, projectId, workState) as unknown as PublishedSource[]
   return rows
+}
+
+/** Current verified non-prior_source citations of `factId` whose document's LATEST version is works/published.
+ * Does not check facts.status (use publishedLock for canon lock checks; used directly when checking whether reverting a
+ * pre-publication change would touch a now-published document). */
+export function publishedSourcesOfFact(factId: string, projectId = pid()): PublishedSource[] {
+  return worksSourcesOfFact(factId, 'published', projectId)
+}
+
+/** First finished Works source of a canon fact (when it is NOT locked by a published Work). Never blocks. */
+export function finishedTargetSource(factId: string, projectId = pid()): LockedSourceRef | null {
+  const f = useDb().prepare('select status from facts where id = ? and project_id = ?').get(factId, projectId) as { status: string } | undefined
+  if (!f || f.status !== 'canon') return null
+  if (publishedSourcesOfFact(factId, projectId).length) return null
+  const sources = worksSourcesOfFact(factId, 'finished', projectId)
+  return sources.length ? { document_id: sources[0]!.document_id, title: sources[0]!.title } : null
 }
 
 /** Transactional lock check: reads fresh from the database inside the caller's write transaction. */
@@ -381,15 +421,20 @@ export interface LockedCanonContext {
   meta: Map<string, { quote: string | null, title: string }>
 }
 
-/** Pre-loads locked canon once per request. Cheap short-circuit: returns null immediately if the project has no published Works. */
-export function lockedCanonContext(projectId = pid()): LockedCanonContext | null {
+/** Pre-loads canon citing Works documents in `workState` ('published' | 'finished') once per request.
+ * Cheap short-circuit: returns null immediately if the project has no Works in that state or no canon citing them. */
+export function worksCanonContext(
+  workState: 'published' | 'finished' = 'published',
+  projectId = pid(),
+  shared?: { view?: TimelineView, cals?: Calendars, travel?: Fact[] },
+): LockedCanonContext | null {
   const db = useDb()
-  const hasPublished = db.prepare(`
+  const hasState = db.prepare(`
     select 1 from documents d
-    where d.project_id = ? and d.type = 'works' and d.work_state = 'published'
+    where d.project_id = ? and d.type = 'works' and d.work_state = ?
       and d.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
-    limit 1`).get(projectId)
-  if (!hasPublished) return null
+    limit 1`).get(projectId, workState)
+  if (!hasState) return null
 
   const rows = db.prepare(`
     select f.*, e.quote _pub_quote, l.title _pub_title
@@ -398,8 +443,8 @@ export function lockedCanonContext(projectId = pid()): LockedCanonContext | null
     join documents d on d.id = e.document_id
     join documents l on l.project_id = d.project_id and l.filename = d.filename
       and l.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
-    where f.project_id = ? and f.status = 'canon' and l.type = 'works' and l.work_state = 'published'
-    order by f.rowid, e.rowid`).all(projectId) as unknown as (Fact & { _pub_quote: string | null, _pub_title: string })[]
+    where f.project_id = ? and f.status = 'canon' and l.type = 'works' and l.work_state = ?
+    order by f.rowid, e.rowid`).all(projectId, workState) as unknown as (Fact & { _pub_quote: string | null, _pub_title: string })[]
   if (!rows.length) return null
 
   const seen = new Set<string>()
@@ -433,13 +478,18 @@ export function lockedCanonContext(projectId = pid()): LockedCanonContext | null
     if (diesIn(f)) deaths.push(f)
   }
 
-  const travel = db.prepare(`select * from facts where project_id = ? and status = 'canon' and predicate = 'travel_time'`).all(projectId) as unknown as Fact[]
-  const view = timelineView(projectId)
-  const cals = calendars(projectId, view)
-  return { locked, bySubject, bySpeaker, deaths, travel: travel.filter(isTravel), view, cals, meta }
+  const travel = shared?.travel ?? (db.prepare(`select * from facts where project_id = ? and status = 'canon' and predicate = 'travel_time'`).all(projectId) as unknown as Fact[]).filter(isTravel)
+  const view = shared?.view ?? timelineView(projectId)
+  const cals = shared?.cals ?? calendars(projectId, view)
+  return { locked, bySubject, bySpeaker, deaths, travel, view, cals, meta }
 }
 
-/** Deterministic rule hits between `candidate` (with kept identity & effective timeline) and locked canon. */
+/** Pre-loads locked published canon once per request. */
+export function lockedCanonContext(projectId = pid(), shared?: { view?: TimelineView, cals?: Calendars, travel?: Fact[] }): LockedCanonContext | null {
+  return worksCanonContext('published', projectId, shared)
+}
+
+/** Deterministic rule hits between `candidate` (with kept identity & effective timeline) and Works canon in `ctx`. */
 export function publishedContradictionsFor(
   ctx: LockedCanonContext | null,
   candidate: Fact,
@@ -457,14 +507,14 @@ export function publishedContradictionsFor(
 
   addPool(ctx.bySubject.get(normEntity(candidate.subject) ?? ''))
   if (spokenClaim(candidate) && candidate.speaker) {
-    addPool(ctx.deaths)
+    if (candidate.t_from != null) addPool(ctx.deaths)
   } else if (diesIn(candidate)) {
     const dead = normEntity(diesIn(candidate))
-    if (dead) {
+    if (dead && candidate.t_from != null) {
       addPool(ctx.bySubject.get(dead))
       addPool(ctx.bySpeaker.get(dead))
     }
-  } else {
+  } else if (candidate.t_from != null) {
     addPool(ctx.deaths)
   }
 
@@ -501,10 +551,10 @@ export function publishedContradictionsFor(
 export function publishedContradictions(
   candidate: Fact,
   info: { quote: string | null, sourceTitle: string | null },
-  opts?: { excludeIds?: Set<string>, extraDetailBounds?: Map<string, DetailTimeBound> },
+  opts?: { excludeIds?: Set<string>, extraDetailBounds?: Map<string, DetailTimeBound>, workState?: 'published' | 'finished' },
   projectId = pid(),
 ) {
-  return publishedContradictionsFor(lockedCanonContext(projectId), candidate, info, opts)
+  return publishedContradictionsFor(worksCanonContext(opts?.workState ?? 'published', projectId), candidate, info, opts)
 }
 
 /** Refuses with 409 CONTRADICTS_PUBLISHED unless every contradicted published fact id is in `acknowledge`. */
@@ -637,36 +687,195 @@ export function conflictPrecedence(left: FactWithEvidence, right: FactWithEviden
   }
 }
 
+// --- Drafts against drafts ("possible dependency"), derived on every read, never stored -------------------------------------
+
+export interface DraftStandingCite {
+  doc_key: string
+  type: string | null
+  work_state: string | null
+}
+
+/** Returns the set of Works draft document keys supporting a fact if and only if its current verified non-prior_source
+ * citations include at least one Works draft and NO finished Works, published Works, or World standing. Otherwise null. */
+function draftOnlyDocKeys(cites: DraftStandingCite[]): Set<string> | null {
+  const drafts = new Set<string>()
+  for (const c of cites) {
+    if (c.type === 'world') return null
+    if (c.type === 'works') {
+      const st = c.work_state ?? 'draft'
+      if (st === 'finished' || st === 'published') return null
+      if (st === 'draft') drafts.add(c.doc_key)
+    }
+  }
+  return drafts.size ? drafts : null
+}
+
+/** True when both sides' standings are Works drafts from two DIFFERENT documents (sharing no document key), and neither side
+ * has any finished, published, or World standing. */
+export function betweenDraftsFromCitations(leftCites: DraftStandingCite[], rightCites: DraftStandingCite[]): boolean {
+  const ld = draftOnlyDocKeys(leftCites)
+  if (!ld) return false
+  const rd = draftOnlyDocKeys(rightCites)
+  if (!rd) return false
+  for (const k of ld) if (rd.has(k)) return false
+  return true
+}
+
+type DraftEvidenceItem = {
+  verified: number | boolean
+  support: string
+  repinned_to?: string | null
+  document_key?: string | null
+  source: { document_id: string, type: string | null, work_state: string | null }
+}
+
+const currentDraftCites = (f: { evidence: DraftEvidenceItem[] }): DraftStandingCite[] =>
+  f.evidence
+    .filter(e => e.verified && !e.repinned_to && e.support !== 'prior_source')
+    .map(e => ({ doc_key: e.document_key || e.source.document_id, type: e.source.type, work_state: e.source.work_state }))
+
+/** Derived on every read: true when both facts are Works drafts from two different documents with no finished/published/World standing. */
+export function conflictBetweenDrafts(left: { evidence: DraftEvidenceItem[] }, right: { evidence: DraftEvidenceItem[] }): boolean {
+  return betweenDraftsFromCitations(currentDraftCites(left), currentDraftCites(right))
+}
+
+/** Fast batch derivation of `between_drafts` conflict ids for `/api/stats` and MCP conflict reads.
+ * Short-circuits immediately when there are no conflicts or no draft Works documents in the project. */
+export function betweenDraftsConflictIds(
+  rows: { id: string, left_fact_id: string, right_fact_id: string }[],
+  projectId = pid(),
+): Set<string> {
+  const out = new Set<string>()
+  if (!rows.length) return out
+  const db = useDb()
+  const hasDraft = db.prepare(`
+    select 1 from documents d
+    where d.project_id = ? and d.type = 'works' and coalesce(d.work_state, 'draft') = 'draft'
+      and d.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
+    limit 1`).get(projectId)
+  if (!hasDraft) return out
+
+  const factIds = [...new Set(rows.flatMap(r => [r.left_fact_id, r.right_fact_id]))]
+  const citeRows = db.prepare(`
+    select e.fact_id, d.filename doc_key, l.type, l.work_state
+    from evidence e
+    join documents d on d.id = e.document_id
+    join documents l on l.project_id = d.project_id and l.filename = d.filename
+      and l.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
+    where e.project_id = ? and e.verified = 1 and e.repinned_to is null
+      and coalesce(e.support, 'supports') != 'prior_source'
+      and e.fact_id in (select value from json_each(?))`).all(projectId, JSON.stringify(factIds)) as { fact_id: string, doc_key: string, type: string | null, work_state: string | null }[]
+
+  const byFact = new Map<string, DraftStandingCite[]>()
+  for (const r of citeRows) {
+    let list = byFact.get(r.fact_id)
+    if (!list) byFact.set(r.fact_id, list = [])
+    list.push({ doc_key: r.doc_key, type: r.type, work_state: r.work_state })
+  }
+  for (const c of rows) {
+    if (betweenDraftsFromCitations(byFact.get(c.left_fact_id) ?? [], byFact.get(c.right_fact_id) ?? [])) out.add(c.id)
+  }
+  return out
+}
+
+/** Open conflict counts for `/api/stats`, delegating to the shared `countOpenConflicts` helper. */
+export function openConflictCounts(projectId = pid()): OpenConflictCounts {
+  const open = useDb().prepare(`select id, severity, left_fact_id, right_fact_id from conflicts where project_id = ? and status = 'open'`).all(projectId) as { id: string, severity: string, left_fact_id: string, right_fact_id: string }[]
+  if (!open.length) return countOpenConflicts([])
+  const draftIds = betweenDraftsConflictIds(open, projectId)
+  return countOpenConflicts(open.map(c => ({ status: 'open', severity: c.severity, between_drafts: draftIds.has(c.id) })))
+}
+
 // --- Changed before publishing: accepted facts the published text has no quote for ---------------------------------------------
 
 const LATEST_OF = (d: string, l: string) => `join documents ${l} on ${l}.project_id = ${d}.project_id and ${l}.filename = ${d}.filename
       and ${l}.version = (select max(x.version) from documents x where x.project_id = ${d}.project_id and x.filename = ${d}.filename)`
 
 /** The ONE rule for "which facts": canon facts that cite one of the documents `filenames` (published, or about to be) only with
- * earlier wording ('prior_source'), so publishing doesn't lock them. Left out:
+ * earlier wording ('prior_source'), OR are the added fact of an active "from here on" override starting with one of `filenames`
+ * (`start_kind = 'document'`), so publishing doesn't lock them yet. Left out:
  * - a fact any published Works document (or one of `filenames`) has a supporting quote for: it is locked;
- * - a fact a person said this version of the document doesn't state (evidence.absent_version; the next version asks again);
+ * - a fact a person said this version of the document doesn't state (evidence.absent_version for prior_source rows; the latest
+ *   citation.published_absent / citation.published_reopened audit event for start_kind = 'document' overrides; a newer version asks again);
  * - the added side of an active "from here on" link whose published side cites the same document: that text says the other one.
  * Derived on every read, never stored. */
-export function unquotedFacts(filenames: string[], projectId = pid()): string[] {
-  if (!filenames.length) return []
-  return (useDb().prepare(`
-    select distinct f.id, f.rowid from facts f
-    join evidence e on e.fact_id = f.id and e.verified = 1 and e.repinned_to is null and e.support = 'prior_source'
-    join documents d on d.id = e.document_id
-    ${LATEST_OF('d', 'l')}
-    where f.project_id = ?1 and f.status = 'canon' and d.filename in (select value from json_each(?2))
-      and coalesce(e.absent_version, 0) < l.version
-      and not exists (
+const SUPPORTED_BY_PUBLISHED_OR_ASKED = `not exists (
         select 1 from evidence e2 join documents d2 on d2.id = e2.document_id
         ${LATEST_OF('d2', 'l2')}
         where e2.fact_id = f.id and e2.verified = 1 and e2.repinned_to is null and coalesce(e2.support, 'supports') != 'prior_source'
-          and ((l2.type = 'works' and l2.work_state = 'published') or d2.filename in (select value from json_each(?2))))
-      and not exists (
-        select 1 from fact_overrides o join evidence pe on pe.fact_id = o.published_fact_id and pe.verified = 1 and pe.repinned_to is null
-        join documents pd on pd.id = pe.document_id
-        where o.project_id = ?1 and o.ended_at is null and o.new_fact_id = f.id and pd.filename = d.filename)
-    order by f.rowid`).all(projectId, JSON.stringify(filenames)) as { id: string }[]).map(r => r.id)
+          and ((l2.type = 'works' and l2.work_state = 'published') or d2.filename in (select value from json_each(?2))))`
+
+const SUPPORTED_BY_PUBLISHED = `not exists (
+        select 1 from evidence e2 join documents d2 on d2.id = e2.document_id
+        ${LATEST_OF('d2', 'l2')}
+        where e2.fact_id = f.id and e2.verified = 1 and e2.repinned_to is null and coalesce(e2.support, 'supports') != 'prior_source'
+          and l2.type = 'works' and l2.work_state = 'published')`
+
+const START_DOC_ABSENT_VERSION = (docAlias: string) => `coalesce((
+        select case a.event_type when 'citation.published_absent' then ad.version else 0 end
+        from audit_events a
+        join documents ad on ad.id = json_extract(a.detail, '$.document_id') and ad.project_id = ?1
+        where a.project_id = ?1 and a.target_type = 'fact' and a.target_id = f.id
+          and a.event_type in ('citation.published_absent', 'citation.published_reopened')
+          and ad.filename = ${docAlias}.filename
+        order by a.rowid desc limit 1), 0)`
+
+export function unquotedFacts(filenames: string[], projectId = pid()): string[] {
+  if (!filenames.length) return []
+  return (useDb().prepare(`
+    select id from (
+      select distinct f.id, f.rowid r from facts f
+      join evidence e on e.fact_id = f.id and e.verified = 1 and e.repinned_to is null and e.support = 'prior_source'
+      join documents d on d.id = e.document_id
+      ${LATEST_OF('d', 'l')}
+      where f.project_id = ?1 and f.status = 'canon' and d.filename in (select value from json_each(?2))
+        and coalesce(e.absent_version, 0) < l.version
+        and ${SUPPORTED_BY_PUBLISHED_OR_ASKED}
+        and not exists (
+          select 1 from fact_overrides o join evidence pe on pe.fact_id = o.published_fact_id and pe.verified = 1 and pe.repinned_to is null
+          join documents pd on pd.id = pe.document_id
+          where o.project_id = ?1 and o.ended_at is null and o.new_fact_id = f.id and pd.filename = d.filename)
+      union
+      select distinct f.id, f.rowid r from facts f
+      join fact_overrides o on o.project_id = ?1 and o.ended_at is null and o.start_kind = 'document' and o.new_fact_id = f.id
+      join documents sd on sd.id = o.start_value and sd.project_id = ?1
+      ${LATEST_OF('sd', 'sl')}
+      where f.project_id = ?1 and f.status = 'canon' and sd.filename in (select value from json_each(?2))
+        and ${START_DOC_ABSENT_VERSION('sd')} < sl.version
+        and ${SUPPORTED_BY_PUBLISHED_OR_ASKED}
+    ) order by r`).all(projectId, JSON.stringify(filenames)) as { id: string }[]).map(r => r.id)
+}
+
+/** Facts that a person said this latest version of `filename` doesn't state ("The text doesn't say this"), still unlocked by any
+ * published Works document, so they can be listed quietly and brought back ("Ask again"). Derived on read, never stored. */
+export function absentUnquotedFacts(filename: string, projectId = pid()): string[] {
+  if (!filename) return []
+  return (useDb().prepare(`
+    select id from (
+      select distinct f.id, f.rowid r from facts f
+      join evidence e on e.fact_id = f.id and e.verified = 1 and e.repinned_to is null and e.support = 'prior_source'
+      join documents d on d.id = e.document_id
+      ${LATEST_OF('d', 'l')}
+      where f.project_id = ?1 and f.status = 'canon' and d.filename = ?2
+        and coalesce(e.absent_version, 0) >= l.version
+        and not exists (
+          select 1 from evidence e3 join documents d3 on d3.id = e3.document_id
+          where e3.fact_id = f.id and e3.verified = 1 and e3.repinned_to is null and e3.support = 'prior_source'
+            and d3.filename = d.filename and coalesce(e3.absent_version, 0) < l.version)
+        and ${SUPPORTED_BY_PUBLISHED}
+        and not exists (
+          select 1 from fact_overrides o join evidence pe on pe.fact_id = o.published_fact_id and pe.verified = 1 and pe.repinned_to is null
+          join documents pd on pd.id = pe.document_id
+          where o.project_id = ?1 and o.ended_at is null and o.new_fact_id = f.id and pd.filename = d.filename)
+      union
+      select distinct f.id, f.rowid r from facts f
+      join fact_overrides o on o.project_id = ?1 and o.ended_at is null and o.start_kind = 'document' and o.new_fact_id = f.id
+      join documents sd on sd.id = o.start_value and sd.project_id = ?1
+      ${LATEST_OF('sd', 'sl')}
+      where f.project_id = ?1 and f.status = 'canon' and sd.filename = ?2
+        and ${START_DOC_ABSENT_VERSION('sd')} >= sl.version
+        and ${SUPPORTED_BY_PUBLISHED}
+    ) order by r`).all(projectId, filename) as { id: string }[]).map(r => r.id)
 }
 
 /** `input` word for word in the latest version of one of the published `sources` (findQuotePassage), else 422 QUOTE_NOT_IN_PUBLISHED. */
@@ -684,14 +893,22 @@ export function requirePublishedQuote(sources: Pick<PublishedSource, 'document_i
 
 /** A person's answer about one fact on `doc`'s list (unquotedFacts), inside the caller's write transaction. A quote becomes a
  * verified citation of the latest version, so the fact is locked from then on; `absent` ("The text doesn't say this") leaves the
- * fact as it is and off the list for this version. */
-export function answerUnquotedFact(doc: DocumentRow, factId: string, answer: { quote: string } | { absent: true }) {
+ * fact as it is and off the list for this version; `ask_again` takes that back for this document only, listing the fact again. */
+export function answerUnquotedFact(doc: DocumentRow, factId: string, answer: { quote: string } | { absent: true } | { ask_again: true }) {
   const db = useDb()
   const latest = latestDocument(doc.filename)!
   if (!isPublishedSource(latest)) throw createError({ statusCode: 409, statusMessage: 'NOT_PUBLISHED', message: `“${latest.title}” is not published, so its facts are not protected yet.` })
   const fact = getFact(factId)
-  if (!unquotedFacts([doc.filename]).includes(factId)) throw createError({ statusCode: 409, statusMessage: 'NOT_LISTED', message: 'This fact no longer needs a quote from this text. Reload the page to see the current list.' })
   const where = { document_id: latest.id, title: latest.title, filename: latest.name, version: latest.version, statement: fact.statement }
+  if ('ask_again' in answer) {
+    if (doc.id !== latest.id) throw createError({ statusCode: 409, statusMessage: 'OLD_VERSION', message: `This is v${doc.version}; open the latest version (v${latest.version}) to ask about this fact again.` })
+    if (!absentUnquotedFacts(doc.filename).includes(factId)) throw createError({ statusCode: 409, statusMessage: 'NOT_ABSENT', message: 'This fact isn’t marked as missing from this text. Reload the page to see the current list.' })
+    db.prepare(`update evidence set absent_version = null where fact_id = ? and support = 'prior_source' and repinned_to is null
+      and document_id in (select id from documents where project_id = ? and filename = ?)`).run(factId, pid(), doc.filename)
+    audit('citation.published_reopened', 'fact', factId, where)
+    return { fact_id: factId, reopened: true as const }
+  }
+  if (!unquotedFacts([doc.filename]).includes(factId)) throw createError({ statusCode: 409, statusMessage: 'NOT_LISTED', message: 'This fact no longer needs a quote from this text. Reload the page to see the current list.' })
   if ('absent' in answer) {
     if (doc.id !== latest.id) throw createError({ statusCode: 409, statusMessage: 'OLD_VERSION', message: `This is v${doc.version}; open the latest version (v${latest.version}) to say what its text doesn’t hold.` })
     db.prepare(`update evidence set absent_version = ? where fact_id = ? and support = 'prior_source' and repinned_to is null
@@ -708,6 +925,83 @@ export function answerUnquotedFact(doc: DocumentRow, factId: string, answer: { q
   else db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, 'supports', ?)`).run(evidenceId, factId, latest.id, passage.id, quote, pid())
   audit('citation.published_added', 'fact', factId, { ...where, quote: there?.quote ?? quote, passage_id: passage.id, evidence_id: evidenceId })
   return { fact_id: factId, evidence_id: evidenceId, quote: there?.quote ?? quote }
+}
+
+// --- Moving protected canon to another timeline -----------------------------------------------------------------------------
+
+export interface PublishedMoveCandidate {
+  id: string
+  from: string
+}
+
+/** The ONE helper that checks whether a timeline move (single fact, library documents, or timeline delete) changes the
+ * effective timeline of any protected (published) canon fact. Runs INSIDE the caller's write transaction in one query for
+ * the whole set. If any protected fact moves and `confirmPublished` is not the exact integer count shown, throws 409
+ * `PUBLISHED_MOVE_CONFIRM` with `{ count, sources, facts (first 5), from, to }` and a plain message. */
+export function confirmPublishedTimelineMove(
+  moving: PublishedMoveCandidate[],
+  to: string,
+  confirmPublished: unknown,
+  view: TimelineView,
+  projectId = pid(),
+): { count: number, ids: Set<string> } {
+  const fromByFact = new Map<string, string>()
+  for (const m of moving) {
+    if (m.from === to) continue
+    if (!fromByFact.has(m.id)) fromByFact.set(m.id, m.from)
+  }
+  if (!fromByFact.size) return { count: 0, ids: new Set() }
+
+  const rows = useDb().prepare(`
+    with latest_pub as materialized (
+      select d.filename, d.id document_id, d.title
+      from documents d
+      where d.project_id = ?1 and d.type = 'works' and d.work_state = 'published'
+        and d.version = (select max(d2.version) from documents d2 where d2.project_id = d.project_id and d2.filename = d.filename)
+    )
+    select f.id, f.statement, lp.document_id, lp.title
+    from facts f
+    join evidence e on e.fact_id = f.id and e.project_id = ?1 and e.verified = 1 and e.repinned_to is null
+      and coalesce(e.support, 'supports') != 'prior_source'
+    join documents d on d.id = e.document_id
+    join latest_pub lp on lp.filename = d.filename
+    where f.project_id = ?1 and f.status = 'canon' and f.id in (select value from json_each(?2))
+    order by f.rowid, e.rowid`).all(projectId, JSON.stringify([...fromByFact.keys()])) as { id: string, statement: string, document_id: string, title: string }[]
+
+  const factMap = new Map<string, string>()
+  const sourceMap = new Map<string, string>()
+  for (const r of rows) {
+    if (!factMap.has(r.id)) factMap.set(r.id, r.statement)
+    if (!sourceMap.has(r.document_id)) sourceMap.set(r.document_id, r.title)
+  }
+  const count = factMap.size
+  if (!count) return { count: 0, ids: new Set() }
+
+  if (typeof confirmPublished === 'number' && Number.isInteger(confirmPublished) && confirmPublished === count) {
+    return { count, ids: new Set(factMap.keys()) }
+  }
+
+  const sources = [...sourceMap.entries()].map(([document_id, title]) => ({ document_id, title }))
+  const facts = [...factMap.entries()].slice(0, 5).map(([id, statement]) => ({ id, statement }))
+  const fromIds = [...new Set([...factMap.keys()].map(id => fromByFact.get(id)!))]
+  const fromNames = fromIds.map(id => view.name(id))
+  const from = fromNames.length === 1 ? fromNames[0]! : fromNames.length === 2 ? `${fromNames[0]} and ${fromNames[1]}` : `${fromNames.length} timelines`
+  const toName = view.name(to)
+  const sourceText = sources.length === 1
+    ? `“${sources[0]!.title}”`
+    : sources.length === 2
+      ? `“${sources[0]!.title}” and “${sources[1]!.title}”`
+      : `“${sources[0]!.title}” and ${sources.length - 1} other published sources`
+  const first = `${count === 1 ? '1 fact' : `${count} facts`} published in ${sourceText} would move from ${from} to ${toName}.`
+  const second = to === 'main'
+    ? `${count === 1 ? 'It stays' : 'They stay'} canon on ${toName}; branches see ${count === 1 ? 'it' : 'them'} up to their branch point.`
+    : `${count === 1 ? 'It stays' : 'They stay'} canon; only ${toName} and its branches see ${count === 1 ? 'it' : 'them'}.`
+  throw createError({
+    statusCode: 409,
+    statusMessage: 'PUBLISHED_MOVE_CONFIRM',
+    message: `${first} ${second}`,
+    data: { code: 'PUBLISHED_MOVE_CONFIRM', count, sources, facts, from, to: toName },
+  })
 }
 
 // --- Unpublishing helper ----------------------------------------------------------------------------------------------------

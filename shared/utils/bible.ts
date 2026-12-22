@@ -71,7 +71,7 @@ export interface Bible {
   timelines?: { name: string, parent: string, branch_point: string, branch_point_own?: string | null, time_note?: string | null, document: string | null, facts: string[] }[]
   // The line under the timeline, in the project's story calendar (calendarTimelineNote). Optional: bibles built before it say Day 1.
   time_note?: string
-  conflicts: { rule: string, model: boolean, rationale: string, facts: string[] }[]
+  conflicts: { rule: string, model: boolean, between_drafts?: boolean, rationale: string, facts: string[] }[]
   sources: { document: string, file: string, folder: string | null, kind: string, version: number, latest_version: number, sha256: string, citations: { fact: string, line_from: number | null, line_to: number | null, quote: string }[] }[]
 }
 

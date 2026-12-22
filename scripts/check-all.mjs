@@ -122,7 +122,7 @@ async function startSiteAdmin(label, p, mode = 'mock', email = 'site-admin@admin
 const SEATS_ADMIN = 'site-admin@check-seats.test'
 const INVITING = new Set(['api-probe.mjs', 'authoring-probe.mjs', 'background-import-probe.mjs', 'continuity-probe.mjs', 'conversations-probe.mjs',
   'critic-probe.mjs', 'image-upload-probe.mjs', 'isolation-probe.mjs', 'library-probe.mjs', 'mcp-probe.mjs', 'recheck-probe.mjs', 'research-probe.mjs',
-  'review-probe.mjs', 'review-merge-probe.mjs', 'review-view-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs', 'library-types-probe.mjs', 'library-sidebar-probe.mjs', 'published-lock-probe.mjs'])
+  'review-probe.mjs', 'review-merge-probe.mjs', 'review-view-probe.mjs', 'search-probe.mjs', 'share-probe.mjs', 'tasks-probe.mjs', 'version-supersede-probe.mjs', 'voice-probe.mjs', 'meta-contract-probe.mjs', 'metering-probe.mjs', 'document-role-probe.mjs', 'library-types-probe.mjs', 'library-sidebar-probe.mjs', 'published-lock-probe.mjs', 'published-move-browser-probe.mjs', 'draft-conflicts-view-probe.mjs'])
 // settings: more site settings the same admin saves.
 async function openFreeSeats(email, settings = {}) {
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },

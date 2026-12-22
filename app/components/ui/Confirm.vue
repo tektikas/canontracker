@@ -13,6 +13,10 @@ function answer(ok: boolean) {
 <template>
   <UiDialog v-model:open="open" :title="req?.title ?? ''" @submit="answer(true)">
     <p v-if="req?.body">{{ req.body }}</p>
+    <ul v-if="req?.items?.length" class="confirm-items">
+      <li v-for="(item, i) in req.items" :key="i">{{ item }}</li>
+    </ul>
+    <p v-if="req?.more" class="small muted">{{ req.more }}</p>
     <template #actions>
       <UiButton variant="ghost" :autofocus="!!req?.danger" @click="answer(false)">{{ req?.cancel ?? 'Cancel' }}</UiButton>
       <!-- A danger confirm is not a primary action: no submit button, so Ctrl/⌘+Enter does nothing there. -->
@@ -21,3 +25,10 @@ function answer(ok: boolean) {
     </template>
   </UiDialog>
 </template>
+
+<style scoped>
+.confirm-items {
+  margin: 0; padding: 0 0 0 18px; display: grid; gap: 6px;
+  color: var(--ink); font-size: var(--text-sm); line-height: 1.45; overflow-wrap: anywhere;
+}
+</style>

@@ -134,8 +134,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
       <h2>Open conflicts <UiBadge tone="pencil">Not canon</UiBadge></h2>
       <p class="small muted">{{ b.conflicts.length ? 'Flagged as possible clashes in canon. Nobody has judged them yet; they are questions for the team, not canon.' : 'No open conflicts in this scope.' }}</p>
       <ul class="conflicts">
-        <li v-for="(c, i) in b.conflicts" :key="i">
-          <div class="row"><strong>{{ c.rule }}</strong><UiBadge v-if="c.model" tone="warn">Model-suggested</UiBadge></div>
+        <li v-for="(c, i) in b.conflicts" :key="i" :class="{ draft: c.between_drafts }">
+          <div class="row"><strong>{{ c.rule }}</strong><UiBadge v-if="c.between_drafts" tone="neutral">Possible dependency, both drafts</UiBadge><UiBadge v-if="c.model" tone="warn">Model-suggested</UiBadge></div>
           <p class="small">{{ c.rationale }}</p>
           <p class="small muted">Between <a v-for="(n, j) in c.facts" :key="n" :href="`#${n}`" class="mono">{{ n }}{{ j < c.facts.length - 1 ? ' and ' : '' }}</a></p>
         </li>
@@ -206,6 +206,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 .ref { padding-top: 2px; }
 .conflicts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .conflicts li { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--raised); break-inside: avoid; }
+.conflicts li.draft { border-left-color: var(--pencil); }
 .conflicts p { margin: var(--s-1) 0 0; }
 .source { padding: var(--s-3) 0; border-top: 1px solid var(--line); break-inside: avoid; }
 .source h3 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 2px; font-size: var(--text-base); overflow-wrap: anywhere; }

@@ -75,7 +75,7 @@ const steps = computed(() => {
     { key: 'import', label: 'Import', to: '/library', value: s.documents, caption: plural(s.documents, 'source'), done: s.documents > 0 },
     { key: 'review', label: 'Review', to: '/review', value: s.pending || null, caption: s.pending ? 'to review' : stillReading(s) ? 'AI reading' : s.canon - s.sample_canon + s.rejected ? 'all reviewed' : s.documents ? 'none proposed' : 'nothing yet', done: s.documents > 0 && s.pending === 0 && !stillReading(s) },
     { key: 'canon', label: 'Canon', to: '/canon', value: s.canon, caption: plural(s.canon, 'fact'), done: s.canon > 0 },
-    { key: 'conflicts', label: 'Conflicts', to: '/conflicts', value: s.open_conflicts || null, caption: s.open_conflicts ? `open · ${s.open_hard} hard · ${s.open_soft} soft` : found || scanned.value ? 'none open' : s.canon ? 'none open · scan to check' : 'nothing yet', done: s.canon > 0 && s.open_conflicts === 0 && (found > 0 || scanned.value), skip: s.canon > 0 && s.open_conflicts === 0 },
+    { key: 'conflicts', label: 'Conflicts', to: '/conflicts', value: s.open_conflicts || null, caption: s.open_conflicts ? `open · ${formatOpenConflictCounts(s)}` : found || scanned.value ? 'none open' : s.canon ? 'none open · scan to check' : 'nothing yet', done: s.canon > 0 && s.open_conflicts === 0 && (found > 0 || scanned.value), skip: s.canon > 0 && s.open_conflicts === 0 },
     { key: 'changes', label: 'Changes', to: '/changes', value: s.changes, caption: plural(s.changes, 'proposal'), done: s.changes > 0 },
     { key: 'metrics', label: 'Metrics', to: '/metrics', value: runs, caption: plural(runs, 'run'), done: runs > 0, siteAdmin: true },
   ]
@@ -101,9 +101,23 @@ const next = computed(() => {
         ? { title: 'Nothing is canon yet', text: 'No facts have been added from these sources yet. An editor on your team adds them; you’ll see them here as soon as they do.', to: '/library', action: 'Open the library' }
         : { title: 'Build your canon', text: 'No candidates for this project yet. Open a source and select the words that say something to add a fact, or re-extract after adding more.', manual: true }
     // only reachable with open conflicts: zero open is `done` or `skip`
-    case 'conflicts': return editor.value
-      ? { title: `Decide on ${s?.open_conflicts} possible ${plural(s?.open_conflicts ?? 0, 'conflict')}`, text: `${s?.open_hard} hard (breaks canon) and ${s?.open_soft} soft (worth a look). Start with the hard ones. Deciding never edits canon.`, to: '/conflicts', action: 'Resolve conflicts' }
-      : { title: `${s?.open_conflicts} possible ${plural(s?.open_conflicts ?? 0, 'conflict')} open`, text: `${s?.open_hard} hard and ${s?.open_soft} soft. An editor on your team confirms or dismisses each one. Deciding never edits canon.`, to: '/conflicts', action: 'View conflicts' }
+    case 'conflicts': {
+      const drafts = s?.open_between_drafts ?? 0
+      const ord = (s?.open_hard ?? 0) + (s?.open_soft ?? 0)
+      const edText = !drafts
+        ? `${s?.open_hard} hard (breaks canon) and ${s?.open_soft} soft (worth a look). Start with the hard ones. Deciding never edits canon.`
+        : ord
+          ? `${s?.open_hard} hard (breaks canon), ${s?.open_soft} soft (worth a look) and ${drafts} between drafts. Start with the hard ones. Deciding never edits canon.`
+          : `${drafts} between drafts (possible dependencies where one draft may still have to follow the other). Deciding never edits canon.`
+      const vwText = !drafts
+        ? `${s?.open_hard} hard and ${s?.open_soft} soft. An editor on your team confirms or dismisses each one. Deciding never edits canon.`
+        : ord
+          ? `${s?.open_hard} hard, ${s?.open_soft} soft and ${drafts} between drafts. An editor on your team confirms or dismisses each one. Deciding never edits canon.`
+          : `${drafts} between drafts. An editor on your team confirms or dismisses each one. Deciding never edits canon.`
+      return editor.value
+        ? { title: `Decide on ${s?.open_conflicts} possible ${plural(s?.open_conflicts ?? 0, 'conflict')}`, text: edText, to: '/conflicts', action: 'Resolve conflicts' }
+        : { title: `${s?.open_conflicts} possible ${plural(s?.open_conflicts ?? 0, 'conflict')} open`, text: vwText, to: '/conflicts', action: 'View conflicts' }
+    }
     case 'changes': if (!editor.value) return { title: 'No change proposals yet', text: 'When an editor proposes a canon change, its impact shows up on Changes. Meanwhile, ask canon a question.', to: '/ask', action: 'Ask canon' }
       return { title: 'Propose a canon change', text: 'See which facts and scenes a change would touch, up to two hops away, before it reaches a build.', to: '/changes', action: 'Propose a change' }
     case 'metrics': return { title: 'Measure the run', text: 'Score extraction, conflicts and impact against the gold set.', to: '/metrics', action: 'Open metrics' }

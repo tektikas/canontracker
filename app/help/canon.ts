@@ -14,7 +14,7 @@ export default [
       { label: 'Candidate', text: 'The proposed fact fixed above the text: its statement in plain words (no predicate arrows), its kind in plain words (“Who they are”, “Statement”, “Claim”), **Waiting for review**, its source’s type and state, and **Ask for an AI note** when it has no note yet. When another waiting candidate may say the same thing, a line shows it with **Compare** and **Not the same** (viewers see the line without buttons). A candidate from **Create entity** says which entity and document it came from (“Made by Create entity for …”), with a link to **This run’s candidates**; a fact stored once across several pages says **Also on:**.' },
       { label: 'AI note', text: 'A second AI reading of the candidate against its passage: **No issue found**, **Says reject** or **Says needs edit**, with one line on why. It is advice, not a check: “No issue found” doesn’t mean the fact is right, so read the quote yourself.' },
       { label: 'Source', text: 'The cited document in its own scrolling pane beside the queue (on wide screens, the whole document; on narrow screens and phones, the passage window with **Show more context** and **Show less**). Opening any candidate places its highlighted quote about a third from the top of the pane. **Back to quote** brings it back when you scroll away, and **Open document** opens the full reader.' },
-      { label: 'Decide bar', text: 'Fixed below the text (and at the bottom on phones): **Accept** (`A`), **Edit & accept** (`E`), **Reject…** (`R`), and the line “Accept = the text says this” naming the source’s type on wider screens. When a candidate contradicts published canon, a warning above the buttons shows what is published and asks you to tick a confirmation before **Accept** or **Save & accept** turns on; **Edit & accept** stays open so you can edit the clash away. Confirmations appear inline in the bar (never over the text or the next row) with **In canon** or **Undo** for a reject. Viewers see the warning without the tick and “View only”.' },
+      { label: 'Decide bar', text: 'Fixed below the text (and at the bottom on phones): **Accept** (`A`), **Edit & accept** (`E`), **Reject…** (`R`), and the line “Accept = the text says this” naming the source’s type on wider screens. When a candidate contradicts published canon, a warning above the buttons shows what is published and asks you to tick a confirmation before **Accept** or **Save & accept** turns on; **Edit & accept** stays open so you can edit the clash away. When it contradicts a finished (not published) work instead, a quiet line names the finished document without blocking **Accept** or bulk accept. Confirmations appear inline in the bar (never over the text or the next row) with **In canon** or **Undo** for a reject. Viewers see the warning without the tick and “View only”.' },
       { label: 'Language notice', text: 'A single notice line above the toolbar when some candidates aren’t in the project’s language, with **Show them**; editors also get **Re-phrase in** and a link to **Language settings**. See [Projects](/help/projects).' },
       { label: 'Rejected', text: 'Opened from the toolbar menu (**Rejected**): rejected candidates with who rejected them and why, automatic rejections linking to the newer version, and **Reopen** in the decide bar for editors.' },
     ],
@@ -346,10 +346,10 @@ export default [
     shot: { name: 'conflicts', alt: 'Conflict candidates in The Ashbell Pass sample: a hard, rule-based relationship conflict with Source A and Source B side by side.' },
     see: [
       { label: 'Tabs', text: '**To judge** (open conflicts) and **Decided**.' },
-      { label: 'Severity bar', text: 'Open hard and soft counts, a filter by severity and **Hard first** to sort. In a project with branches, **All timelines** shows only the conflicts one timeline sees.' },
-      { label: 'Conflict card', text: 'Severity, status, whether it is **Rule-based** or **AI-suggested**, the confidence, the rule it broke and one line on the clash.' },
+      { label: 'Severity bar', text: 'Open hard, soft and between-drafts counts, a filter by severity (including **Between drafts**) and **Hard first** to sort. In a project with branches, **All timelines** shows only the conflicts one timeline sees.' },
+      { label: 'Conflict card', text: 'Severity (or **Possible dependency** when both sides are drafts from different documents), status, whether it is **Rule-based** or **AI-suggested**, the confidence, the rule it broke and one line on the clash.' },
       { label: 'Source A and Source B', text: 'The two canon facts that clash, each with its verified quote and source.' },
-      { label: 'Decision', text: 'A required rationale and three decisions: **Confirm conflict**, **False alarm** or **Uncertain**.' },
+      { label: 'Decision', text: 'A required rationale and three decisions: **Confirm conflict**, **False alarm** or **Uncertain**, beside **Make this a change** (or **Change A** and **Change B**) to open a prefilled change proposal.' },
     ],
     tasks: [
       {
@@ -375,6 +375,14 @@ export default [
           'Say why, then make it hard or soft.',
         ],
       },
+      {
+        title: 'Turn an open conflict into a change proposal',
+        steps: [
+          'Select **Make this a change** when one side stands by precedence, or **Change A** / **Change B** when neither stands or both are published.',
+          'The Changes page opens with the fact picked, its current wording ready to edit, and the conflict’s rationale filled in.',
+          'Nothing is saved until you select **Analyze impact**, and the conflict itself stays open until someone judges it.',
+        ],
+      },
     ],
     sections: [
       {
@@ -383,7 +391,7 @@ export default [
           'In code: one person in two places at overlapping exact or approximate times, too little time to travel between places, a relationship used after it ended, someone acting after canon says they died, and one detail with two answers.',
           'With the AI: facts that break a world rule. These are marked **AI-suggested**.',
           'Facts with a day but no clock time are skipped by the overlap and travel checks. See [Conflict rules](/help/conflict-rules).',
-          'Hard conflicts break canon; soft ones are worth a look.',
+          'Hard conflicts break canon; soft ones are worth a look. When both sides come from draft works in different documents (and neither cites a finished, published or World source), the card shows **Possible dependency** after ordinary conflicts and is counted apart under **Between drafts**.',
         ],
       },
       {
@@ -453,9 +461,11 @@ export default [
         title: 'Changing published canon',
         points: [
           'A fact citing a **Published** chapter or scene cannot be overwritten directly. On Changes, choose **It changes from here on** (keeps the published fact untouched and adds the new fact beside it from a story time, a timeline or a document on, with an optional explanation) or **We read the text wrong** (replaces the old reading using a quote that appears word for word in the published document).',
+          'A fact citing a finished (not published) chapter or scene shows a quiet note before **Accept & apply** that accepting means that text will no longer match canon, without blocking.',
           'A published fact and its “from here on” update are linked on both facts, shown together in Ask and exports, and never reported as a conflict of each other.',
           'Reverting **It changes from here on** takes back only the added fact, leaving the published fact untouched. A normal change applied before a document was published cannot be reverted directly once published.',
-          'A fact changed before its text was published is protected once you add the sentence that says it, on the document’s page. See [Library](/help/library).',
+          'A fact changed before its text was published — or a “from here on” fact starting with that document — is protected once you add the sentence that says it, on the document’s page. See [Library](/help/library).',
+          'Moving a published fact to another timeline — from Canon, by moving a document in the Library, or when removing a branch — asks you to confirm (**Move** or **Cancel**) before anything moves.',
           'Accepting a candidate, adding a fact or accepting a change that contradicts published canon warns you first and asks you to confirm; confirmed clashes open a conflict right away. Bulk accept skips candidates that contradict published canon.',
           'Every conflict shows which side is published and which source stands by precedence (between two published works, the earlier in reading order). Precedence is for reference only: you still decide.',
         ],

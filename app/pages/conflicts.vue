@@ -25,10 +25,10 @@ const DECISIONS = [
 const STATUS_TONE: Record<string, string> = { open: 'warn', confirmed: 'bad', false_positive: 'good', uncertain: 'neutral', resolved_by_merge: 'good', resolved_by_timeline: 'good' }
 const STATUS_LABEL: Record<string, string> = { open: 'Open', confirmed: 'Confirmed conflict', false_positive: 'False alarm', uncertain: 'Uncertain', resolved_by_merge: 'Resolved by merge', resolved_by_timeline: 'Resolved by timeline' }
 const SEV_LABEL = { hard: 'Hard · breaks canon', soft: 'Soft · worth a look' } as const
-const sevFilter = ref<'all' | 'hard' | 'soft'>('all')
+const sevFilter = ref<'all' | 'hard' | 'soft' | 'drafts'>('all')
 const sevSort = ref(true) // hard first
-const openCount = (s: string) => (conflicts.value ?? []).filter(c => c.status === 'open' && c.severity === s).length
-const counts = computed(() => `${openCount('hard')} hard · ${openCount('soft')} soft`)
+const openCounts = computed(() => countOpenConflicts(conflicts.value ?? []))
+const counts = computed(() => formatOpenConflictCounts(openCounts.value))
 const sevEdit = reactive<Record<string, { open: boolean, reason: string, error: string, busy: boolean }>>({})
 const sev = (id: string) => (sevEdit[id] ??= { open: false, reason: '', error: '', busy: false })
 async function setSeverity(id: string, severity: string) {
@@ -53,12 +53,18 @@ const tabs = computed(() => [
   { value: 'open', label: 'To judge', count: (conflicts.value ?? []).filter(c => c.status === 'open').length },
   { value: 'decided', label: 'Decided', count: (conflicts.value ?? []).filter(c => c.status !== 'open').length },
 ])
-// Most likely first, so the clearest clash leads the list.
+// Ordinary conflicts first (most likely first), then possible dependencies between drafts.
 const rank = (s: string) => (s === 'hard' ? 0 : 1)
+const matchesFilter = (c: { severity: string, between_drafts?: boolean }) => {
+  if (sevFilter.value === 'all') return true
+  if (sevFilter.value === 'drafts') return !!c.between_drafts
+  return !c.between_drafts && c.severity === sevFilter.value
+}
 const inView = computed(() => (conflicts.value ?? []).some(c => (view.value === 'open') === (c.status === 'open')))
-const shown = computed(() => (conflicts.value ?? []).filter(c => (view.value === 'open') === (c.status === 'open') && (sevFilter.value === 'all' || c.severity === sevFilter.value))
-  .sort((a, b) => (sevSort.value ? rank(a.severity) - rank(b.severity) : 0) || b.confidence - a.confidence))
+const shown = computed(() => (conflicts.value ?? []).filter(c => (view.value === 'open') === (c.status === 'open') && matchesFilter(c))
+  .sort((a, b) => (a.between_drafts ? 1 : 0) - (b.between_drafts ? 1 : 0) || (sevSort.value ? rank(a.severity) - rank(b.severity) : 0) || b.confidence - a.confidence))
 const level = (n: number) => (n >= 0.8 ? 'High' : n >= 0.5 ? 'Medium' : 'Low')
+const changePath = (factId: string, conflictId: string) => `/changes?target=${encodeURIComponent(factId)}&conflict=${encodeURIComponent(conflictId)}`
 
 async function scan() {
   scanning.value = true
@@ -122,7 +128,7 @@ const calendar = useStoryCalendar() // example times in the project's calendar
     <div class="sevbar">
       <span class="small muted" data-test="sev-counts">Open: <b>{{ counts }}</b></span>
       <label class="small">Show
-        <select v-model="sevFilter" aria-label="Filter by severity"><option value="all">All severities</option><option value="hard">Hard only</option><option value="soft">Soft only</option></select>
+        <select v-model="sevFilter" aria-label="Filter by severity"><option value="all">All severities</option><option value="hard">Hard only</option><option value="soft">Soft only</option><option value="drafts">Between drafts</option></select>
       </label>
       <label class="small"><input v-model="sevSort" type="checkbox"> Hard first</label>
       <TimelineFilter v-model="tlF" />
@@ -133,10 +139,11 @@ const calendar = useStoryCalendar() // example times in the project's calendar
     </p>
 
     <div class="list">
-      <article v-for="c in shown" :key="c.id" class="conflict" :class="{ model: c.origin === 'model', decided: c.status !== 'open', soft: c.severity === 'soft' }" :data-tour="c.rule === 'EXACT_TIME_LOCATION_OVERLAP' && c.status === 'open' ? 'c1' : undefined">
+      <article v-for="c in shown" :key="c.id" class="conflict" :class="{ model: c.origin === 'model', decided: c.status !== 'open', soft: !c.between_drafts && c.severity === 'soft', draft: c.between_drafts }" :data-tour="c.rule === 'EXACT_TIME_LOCATION_OVERLAP' && c.status === 'open' ? 'c1' : undefined">
         <header class="head">
           <div class="row">
-            <UiBadge :tone="c.severity === 'hard' ? 'bad' : 'warn'" :title="c.severity === 'hard' ? 'Breaks canon' : 'Worth a look'">{{ SEV_LABEL[c.severity] }}</UiBadge>
+            <UiBadge v-if="c.between_drafts" tone="neutral" data-test="possible-dependency-badge" :title="`Possible dependency (both drafts) · ${SEV_LABEL[c.severity]}`">Possible dependency</UiBadge>
+            <UiBadge v-else :tone="c.severity === 'hard' ? 'bad' : 'warn'" :title="c.severity === 'hard' ? 'Breaks canon' : 'Worth a look'">{{ SEV_LABEL[c.severity] }}</UiBadge>
             <UiBadge :tone="STATUS_TONE[c.status] as any" dot>{{ STATUS_LABEL[c.status] }}</UiBadge>
             <UiBadge v-if="c.origin === 'model'" tone="pencil">AI-suggested</UiBadge>
             <UiBadge v-else>Rule-based</UiBadge>
@@ -150,6 +157,7 @@ const calendar = useStoryCalendar() // example times in the project's calendar
         </header>
         <h2>{{ RULES[c.rule] ?? c.rule }}</h2>
         <p class="clash"><UiIcon name="conflicts" :size="16" /><span>{{ c.rationale }}</span></p>
+        <p v-if="c.between_drafts" class="draft-note small muted" data-test="between-drafts-note">Both are drafts: one of them may still have to follow the other.</p>
         <p v-if="c.precedence?.reason" class="precedence small" data-test="conflict-precedence">
           <UiIcon name="lock" :size="14" />
           <span><b>Precedence:</b> {{ c.precedence.reason }} <span class="faint">For reference only: you decide.</span></span>
@@ -187,8 +195,32 @@ const calendar = useStoryCalendar() // example times in the project's calendar
           <UiField label="Your rationale (required)" hint="Write a short reason to enable these buttons." :error="state(c.id).error">
             <input v-model="state(c.id).rationale" type="text" placeholder="e.g. One source gives only an approximate time">
           </UiField>
-          <div class="row">
-            <UiButton v-for="d in DECISIONS" :key="d.value" :variant="(d.cls || 'secondary') as any" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, d.value)">{{ d.label }}</UiButton>
+          <div class="decide-actions">
+            <div class="row">
+              <UiButton v-for="d in DECISIONS" :key="d.value" :variant="(d.cls || 'secondary') as any" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, d.value)">{{ d.label }}</UiButton>
+            </div>
+            <template v-for="ct in [conflictChangeTargets(c)]" :key="c.id">
+              <div v-if="ct.options.length" class="make-change">
+                <UiButton
+                  v-if="ct.mode === 'single'"
+                  icon="changes"
+                  :to="changePath(ct.options[0]!.fact.id, c.id)"
+                  data-test="make-change-one"
+                  :title="`Propose a change to ${ct.options[0]!.side === 'left' ? 'Source A' : 'Source B'}: ${ct.options[0]!.fact.statement}`"
+                >Make this a change</UiButton>
+                <template v-else>
+                  <UiButton
+                    v-for="opt in ct.options"
+                    :key="opt.side"
+                    icon="changes"
+                    :to="changePath(opt.fact.id, c.id)"
+                    :data-test="opt.side === 'left' ? 'make-change-left' : 'make-change-right'"
+                    :title="`Propose a change to ${opt.side === 'left' ? 'Source A' : 'Source B'}: ${opt.fact.statement}`"
+                    class="change-side-btn"
+                  ><span class="change-side-text"><b>{{ opt.side === 'left' ? 'Change A' : 'Change B' }}:</b> {{ firstWords(opt.fact.statement) }}</span></UiButton>
+                </template>
+              </div>
+            </template>
           </div>
         </footer>
         <footer v-else-if="c.status === 'resolved_by_merge'" class="decide small muted">
@@ -218,6 +250,7 @@ const calendar = useStoryCalendar() // example times in the project's calendar
 .list { display: grid; gap: var(--s-5); margin-top: var(--s-4); }
 .conflict { background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: var(--r-lg); padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); min-width: 0; }
 .conflict.soft { border-left-color: var(--warn); }
+.conflict.draft { border-left-color: var(--pencil); }
 .conflict.model { border-left: 3px dashed var(--pencil); }
 /* Decided: the vermilion edge is for conflicts still waiting on someone. */
 .conflict.decided { border-left-color: var(--line-strong); }
@@ -228,6 +261,9 @@ h3 { margin: 0 0 var(--s-2); font-family: var(--font-ui); font-size: var(--text-
 .clash { display: flex; gap: var(--s-2); margin: 0; padding: 2px 0 2px var(--s-3); border-left: 3px solid var(--bad); color: var(--ink); font-size: var(--text-base); }
 .soft .clash { border-left-color: var(--warn); }
 .soft .clash :deep(svg) { color: var(--warn); }
+.draft .clash { border-left-color: var(--pencil); }
+.draft .clash :deep(svg) { color: var(--pencil); }
+.draft-note { margin: 0; }
 .decided .clash { border-left-color: var(--line-strong); }
 .decided .clash :deep(svg) { color: var(--faint); }
 .clash :deep(svg) { color: var(--bad); flex: none; margin-top: 2px; }
@@ -243,11 +279,18 @@ h3 { margin: 0 0 var(--s-2); font-family: var(--font-ui); font-size: var(--text-
 /* The two lines side by side with a red-pencil mark between them while someone still has to judge them. */
 .vs { align-self: center; display: grid; place-items: center; width: 30px; height: 30px; border: 1.5px solid var(--bad); border-radius: 50%; color: var(--bad); font-family: var(--font-heading); font-style: italic; font-size: var(--text-sm); font-weight: 600; }
 .soft .vs { border-color: var(--warn); color: var(--warn); }
+.draft .vs { border-color: var(--pencil); color: var(--pencil); }
 .decided .vs { border-color: var(--line-strong); color: var(--faint); }
 .decide { border-top: 1px solid var(--line); padding-top: var(--s-3); display: grid; gap: var(--s-3); }
+.decide-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.make-change { display: flex; flex-wrap: wrap; gap: var(--s-2); max-width: 100%; }
+.change-side-btn { max-width: 100%; }
+.change-side-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 720px) {
   .sides { grid-template-columns: 1fr; }
   .vs { justify-self: center; }
   .conf { justify-items: start; }
+  .make-change { width: 100%; }
+  .make-change :deep(.btn) { min-height: 44px; max-width: 100%; }
 }
 </style>

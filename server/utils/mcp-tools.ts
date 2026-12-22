@@ -147,10 +147,17 @@ const storyTime = (label: string | undefined, edge: 'from' | 'to', what: string,
 }
 
 // Open conflicts, each rationale in the calendar of the timeline the pair is seen from (calendars().forPair).
-const openConflicts = (cals: Calendars) => (useDb().prepare(`select c.id, c.rule, c.severity, c.origin, c.left_fact_id, c.right_fact_id, c.rationale, l.t_from lt, r.t_from rt from conflicts c
+const openConflicts = (cals: Calendars) => {
+  const rows = useDb().prepare(`select c.id, c.rule, c.severity, c.origin, c.left_fact_id, c.right_fact_id, c.rationale, l.t_from lt, r.t_from rt from conflicts c
     join facts l on l.id = c.left_fact_id join facts r on r.id = c.right_fact_id where c.project_id = ? and c.status = 'open' order by c.rowid`)
-  .all(pid()) as { id: string, rule: string, severity: string, origin: string, left_fact_id: string, right_fact_id: string, rationale: string, lt: number | null, rt: number | null }[])
-  .map(({ lt, rt, ...c }) => ({ ...c, ...rationaleFields(c.rationale, cals.forPair({ id: c.left_fact_id, t_from: lt }, { id: c.right_fact_id, t_from: rt })) }))
+    .all(pid()) as { id: string, rule: string, severity: string, origin: string, left_fact_id: string, right_fact_id: string, rationale: string, lt: number | null, rt: number | null }[]
+  const draftIds = betweenDraftsConflictIds(rows)
+  return rows.map(({ lt, rt, ...c }) => ({
+    ...c,
+    between_drafts: draftIds.has(c.id),
+    ...rationaleFields(c.rationale, cals.forPair({ id: c.left_fact_id, t_from: lt }, { id: c.right_fact_id, t_from: rt })),
+  }))
+}
 
 // scope.timeline: an in-process server for one timeline (a continuity run, server/utils/continuity.ts): every canon read below
 // (search, fact, document citations, entity brief, timeline, context pack) keeps only what that timeline sees, through
@@ -561,6 +568,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     return reply({ status_filter: s, count: page.total, next_cursor: page.next_cursor, conflicts: page.items.map((c) => {
       const l = fullFacts.get(c.left_fact_id)!, r = fullFacts.get(c.right_fact_id)!
       return { id: c.id, rule: c.rule, severity: c.severity, origin: c.origin === 'model' ? 'model-suggested' : 'rule', status: c.status, confidence: c.confidence,
+        between_drafts: conflictBetweenDrafts(l, r),
         ...rationaleFields(c.rationale, cals.forPair(l, r)), left: stmt(l), right: stmt(r), precedence: conflictPrecedence(l, r, orderMap, medium) }
     }) })
   })

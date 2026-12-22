@@ -1030,7 +1030,7 @@ const addF = async o => ok(await api('/api/facts', { method: 'POST', body: { to:
   ok(await api(`/api/timelines/${tlGreg.id}/calendar`, {
     method: 'PUT', body: { calendar: { kind: 'gregorian', start: '2030-01-01' }, calendar_version: tGreg.calendar_version },
   }), 'fix 3: set gregorian calendar on branch')
-  ok(await api(`/api/facts/${fOdoBranch.id}/timeline`, { method: 'POST', body: { timeline_id: tlGreg.id } }), 'fix 3: move fact to branch')
+  ok(await api(`/api/facts/${fOdoBranch.id}/timeline`, { method: 'POST', body: { timeline_id: tlGreg.id, confirm_published: 1 } }), 'fix 3: move fact to branch')
   const cGreg = ok(await api('/api/changes', { method: 'POST', body: {
     target_fact_id: fOdoBranch.id, proposed_statement: 'Odo guards the Harbor.', proposed_answer: 'Harbor', rationale: 'Branch move.',
   } }), 'fix 3: propose change on branch fact')
@@ -1442,7 +1442,321 @@ const addF = async o => ok(await api('/api/facts', { method: 'POST', body: { to:
   const bell2 = (await change(bell, 'The gull bell rings three times at dawn.')).r.data.new_fact_id
   ok(await setState([tide2], 'published'), '7: publish the first book again')
   check('7: the published side changed while unpublished is listed, the added fact still is not', await listed(tide2), [nira, bell2])
+
+  // ==========================================================================================================================
+  // 8. TAKE BACK "The text doesn't say this" (ask_again: true) — clears absent_version for THIS document only, audited
+  //    citation.published_reopened; viewers see unquoted_absent without write access; MCP refused.
+  // ==========================================================================================================================
+  {
+    const absentList = async (id, as = api) => ok(await as(`/api/documents/${id}`), '8: document').unquoted_absent
+    // Re-publish isle so nira is listed on BOTH tide2 and isle (prior_source on both).
+    // First remove the supporting citation on isle by working with a fresh pair of published books.
+    const bookA = await save('03-takeback-a.md', ['# Book A', '', 'Perrin keeps a copper lantern.', '', 'Perrin carries an iron lantern.'], 'draft')
+    const bookB = await save('04-takeback-b.md', ['# Book B', '', 'Perrin keeps a copper lantern.'], 'draft')
+    const p0 = await author(bookA, 'Perrin keeps a copper lantern.', 'Perrin')
+    const p1f = (await change(p0, 'Perrin keeps an iron lantern.')).r.data.new_fact_id
+    {
+      const w = new DatabaseSync(dbPath, { timeout: 5000 })
+      const pas = w.prepare(`select id, text from passages where document_id = ? and text like 'Perrin%'`).get(bookB)
+      w.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, 'prior_source', ?)`).run(`ev_tb_${run.padStart(12, '0').slice(-12)}`, p1f, bookB, pas.id, pas.text, p3)
+      w.close()
+    }
+    ok(await setState([bookA, bookB], 'published'), '8: publish both books')
+    check('8: listed on both books before marking absent', [await listed(bookA), await listed(bookB)], [[p1f], [p1f]])
+    ok(await send(bookA, { fact_id: p1f, absent: true }), '8: mark absent on Book A')
+    ok(await send(bookB, { fact_id: p1f, absent: true }), '8: mark absent on Book B')
+    check('8: absent on both books, viewer sees unquoted_absent too', [
+      await listed(bookA), await absentList(bookA), await absentList(bookA, v),
+      await listed(bookB), await absentList(bookB),
+    ], [[], [p1f], [p1f], [], [p1f]])
+
+    const beforeAskAgainRefuse = snap(p3)
+    check('8: viewer refused ask_again (403)', (await send(bookA, { fact_id: p1f, ask_again: true }, v)).status, 403)
+    check('8: ask_again on non-absent fact refused (409)', (await send(tide2, { fact_id: nira, ask_again: true })).status, 409)
+    check('8: bearer token on route refused (401)', (await fetch(`${base}/api/documents/${bookA}/published-quote`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok3.secret}` },
+      body: JSON.stringify({ fact_id: p1f, ask_again: true }),
+    })).status, 401)
+    assertUnchanged('8: ask_again refusals', beforeAskAgainRefuse, p3)
+
+    // Take back on Book A ONLY: back on Book A's list, STILL absent on Book B!
+    const reopened = ok(await send(bookA, { fact_id: p1f, ask_again: true }), '8: ask_again on Book A')
+    check('8: reopened on Book A only, Book B still absent', [
+      reopened.reopened,
+      await listed(bookA), await absentList(bookA),
+      await listed(bookB), await absentList(bookB),
+    ], [true, [p1f], [], [], [p1f]])
+    check('8: audited citation.published_reopened', log('citation.published_reopened').map(a => [a.actor, a.target_id, a.detail.document_id, a.detail.version]), [[me, p1f, bookA, 1]])
+    // Saving a quote on Book A now locks it and clears Book B's absent list too (now locked by a published book)
+    ok(await send(bookA, { fact_id: p1f, quote: 'Perrin carries an iron lantern.' }), '8: quote after ask_again locks it')
+    check('8: locked after quote, off both lists and absent lists', [(await fact(p1f)).locked, await listed(bookA), await absentList(bookB)], [true, [], []])
+  }
+
+  // ==========================================================================================================================
+  // 9. "FROM HERE ON" STARTING WITH A DOCUMENT (fact_overrides.start_kind = 'document'): listed on start document when
+  //    published (and counted in publish preview), absent & ask_again work without touching other doc's evidence, new version
+  //    asks again, and saving a quote locks it.
+  // ==========================================================================================================================
+  {
+    const absentList = async (id, as = api) => ok(await as(`/api/documents/${id}`), '9: document').unquoted_absent
+    const startDoc1 = await save('05-start-doc.md', ['# Book Next', '', 'The gull bell rings at midnight now.'], 'draft')
+    // bell2 is currently canon & locked by tide2? Let's lock a fresh fact in tide2 first.
+    const fStartBase = await author(tide2, 'The gull bell rings twice at dawn.', 'Gull bell')
+    const cStart = ok(await api('/api/changes', { method: 'POST', body: {
+      target_fact_id: fStartBase, proposed_statement: 'The gull bell rings at midnight now.', rationale: 'New era in Book Next.',
+    } }), '9: propose from_here with start_document_id')
+    const aStart = ok(await api(`/api/changes/${cStart.id}/decision`, { method: 'POST', body: {
+      decision: 'accept', rationale: 'From Book Next on.', mode: 'from_here', start_document_id: startDoc1,
+    } }), '9: apply from_here with start_document_id')
+    const fStartAdded = aStart.new_fact_id
+
+    // Publish preview counts it; draft lists none
+    const prevStart = ok(await setState([startDoc1], 'published', { preview: true }), '9: publish preview')
+    check('9: publish preview counts start_kind=document fact', prevStart.unquoted_facts, 1)
+    check('9: draft lists none', await listed(startDoc1), [])
+
+    // Publish Book Next -> listed in unquoted, exposed via unquoted_extra, not locked yet
+    ok(await setState([startDoc1], 'published'), '9: publish start doc')
+    const docStartRes = ok(await api(`/api/documents/${startDoc1}`), '9: get published start doc')
+    check('9: start_kind=document fact listed on start doc and in unquoted_extra', [
+      docStartRes.unquoted,
+      (docStartRes.unquoted_extra ?? []).some(f => f.id === fStartAdded),
+      (await fact(fStartAdded)).locked,
+    ], [[fStartAdded], true, false])
+
+    // "The text doesn't say this" works for it without touching prior_source evidence on tide2
+    const priorBefore = getDb().prepare(`select absent_version from evidence where fact_id = ?`).all(fStartAdded)
+    ok(await send(startDoc1, { fact_id: fStartAdded, absent: true }), '9: mark start_kind=document fact absent')
+    const priorAfter = getDb().prepare(`select absent_version from evidence where fact_id = ?`).all(fStartAdded)
+    check('9: absent hides start_kind=document fact, surfaces in unquoted_absent, leaves prior_source evidence untouched', [
+      await listed(startDoc1), await absentList(startDoc1), priorAfter,
+    ], [[], [fStartAdded], priorBefore])
+
+    // Take back with ask_again: back on unquoted, off unquoted_absent
+    ok(await send(startDoc1, { fact_id: fStartAdded, ask_again: true }), '9: ask_again on start_kind=document fact')
+    check('9: ask_again puts start_kind=document fact back on list', [await listed(startDoc1), await absentList(startDoc1)], [[fStartAdded], []])
+
+    // Mark absent again, then upload v2 -> asks again automatically
+    ok(await send(startDoc1, { fact_id: fStartAdded, absent: true }), '9: mark absent again')
+    const startDoc2 = await save('05-start-doc.md', ['# Book Next', '', 'The gull bell rings at midnight now.', '', 'The harbor sleeps.'])
+    check('9: new version of start document asks again', [await listed(startDoc2), await absentList(startDoc2)], [[fStartAdded], []])
+
+    // Quote from start document locks it and clears list
+    ok(await send(startDoc2, { fact_id: fStartAdded, quote: 'The gull bell rings at midnight now.' }), '9: save quote on start doc')
+    check('9: start_kind=document fact now locked and off list', [(await fact(fStartAdded)).locked, await listed(startDoc2)], [true, []])
+  }
+
   await mcp3.close()
+}
+
+// ============================================================================================================================
+// 10. ASK BEFORE A PROTECTED FACT MOVES TO ANOTHER TIMELINE: all three routes (facts/<id>/timeline, library/timeline,
+//     DELETE timelines/<id>?move_to=), stale counts, non-integer types, unprotected/pending/same-timeline never ask, viewer 403,
+//     MCP unchanged, audit published:<count>, conflict close & reopen, and 1,000-fact speed budget.
+// ============================================================================================================================
+{
+  const p4 = await createProject(api, `Protected Move ${run}`)
+  const tok4 = ok(await api('/api/agent-tokens', { method: 'POST', body: { name: `AgentMove ${run}`, level: 'full' } }), '10: full token')
+  const mcp4 = await mcpClient(tok4.secret)
+  const code = r => r.data?.statusMessage ?? r.data?.data?.code
+
+  const v4 = client()
+  ok(await v4('/api/auth/signup', { method: 'POST', body: { name: 'Move Viewer', email: `move-viewer-${run}@published-lock-probe.test`, password: 'correct horse battery staple' } }), '10: viewer signup')
+  const vLink = ok(await api('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } }), '10: viewer invite')
+  ok(await v4(`/api/invites/${vLink.token}/accept`, { method: 'POST' }), '10: viewer accept')
+  ok(await v4(`/api/projects/${p4}/switch`, { method: 'POST' }), '10: viewer switch')
+
+  const bookLines = [
+    '# Book One', '',
+    'Odo guards the Saltgate on Day 5 at 10:00.', '',
+    'Mara wears a silver brooch.', '',
+    'Tarin sails the northern sea.', '',
+    'Sora keeps the brass astrolabe.', '',
+    'Kael rides a grey mare.', '',
+    'Nira lights the harbour beacon.',
+  ]
+  const pubBook = ok(await api('/api/documents', { method: 'POST', form: form([['01-book-one.md', bookLines.join('\n')]], { type: 'works', work_state: 'published' }) }), '10: import published book').results[0].document_id
+  const drfBook = ok(await api('/api/documents', { method: 'POST', form: form([['02-draft-two.md', '# Draft Two\n\nOdo stands at the Harbor on Day 5 at 10:00.\n\nBram mends the sail.']], { type: 'works', work_state: 'draft' }) }), '10: import draft book').results[0].document_id
+
+  const addCanon = async (document_id, quote, subject, predicate, statement, extra = {}) =>
+    ok(await api('/api/facts', { method: 'POST', body: { to: 'canon', document_id, quote, kind: 'character', subject, predicate, statement, ...extra } }), `10: canon ${subject}`).id
+
+  const fOdo = await addCanon(pubBook, 'Odo guards the Saltgate on Day 5 at 10:00.', 'Odo', 'located_at', 'Odo is at the Saltgate.', { kind: 'event', object: 'Saltgate', time_from: 'D5 10:00', precision: 'exact' })
+  const fMara = await addCanon(pubBook, 'Mara wears a silver brooch.', 'Mara', 'item_is', 'Mara wears a silver brooch.', { value: 'silver brooch' })
+  const fTarin = await addCanon(pubBook, 'Tarin sails the northern sea.', 'Tarin', 'states', 'Tarin sails the northern sea.')
+  const fSora = await addCanon(pubBook, 'Sora keeps the brass astrolabe.', 'Sora', 'states', 'Sora keeps the brass astrolabe.')
+  const fKael = await addCanon(pubBook, 'Kael rides a grey mare.', 'Kael', 'states', 'Kael rides a grey mare.')
+  const fNira = await addCanon(pubBook, 'Nira lights the harbour beacon.', 'Nira', 'states', 'Nira lights the harbour beacon.')
+  const fDraft = await addCanon(drfBook, 'Bram mends the sail.', 'Bram', 'states', 'Bram mends the sail.')
+  // Create a conflict on Main after D2 (D5 10:00) so moving fOdo to Echo closes it and moving back reopens it
+  const fOdoDraft = ok(await api('/api/facts', { method: 'POST', body: {
+    to: 'canon', document_id: drfBook, quote: 'Odo stands at the Harbor on Day 5 at 10:00.',
+    kind: 'event', subject: 'Odo', predicate: 'located_at', object: 'Harbor',
+    time_from: 'D5 10:00', precision: 'exact', statement: 'Odo is at the Harbor.',
+    acknowledge_published: [fOdo],
+  } }), '10: draft conflicting Odo').id
+  // Pending candidate citing published Book One
+  const fPendingPub = ok(await api('/api/facts', { method: 'POST', body: {
+    to: 'review', document_id: pubBook, quote: 'Mara wears a silver brooch.',
+    kind: 'character', subject: 'Mara', predicate: 'states', statement: 'Mara owns a silver brooch.',
+  } }), '10: pending on published book').id
+
+  const echo = ok(await api('/api/timelines', { method: 'POST', body: { name: 'Echo', branch_point: 'D2' } }), '10: create Echo')
+  const shadow = ok(await api('/api/timelines', { method: 'POST', body: { name: 'Shadow', branch_point: 'D2' } }), '10: create Shadow')
+  const getAudit = type => getDb().prepare(`select detail from audit_events where project_id = ? and event_type = ? order by rowid desc limit 1`).get(p4, type)
+
+  // --- Route 1: POST /api/facts/<id>/timeline ---
+  // Unprotected canon and pending candidate on published doc NEVER ask
+  ok(await api(`/api/facts/${fDraft}/timeline`, { method: 'POST', body: { timeline_id: echo.id } }), '10.1: unprotected canon moves without asking')
+  ok(await api(`/api/facts/${fDraft}/timeline`, { method: 'POST', body: { timeline_id: null } }), '10.1: unprotected canon back without asking')
+  ok(await api(`/api/facts/${fPendingPub}/timeline`, { method: 'POST', body: { timeline_id: echo.id } }), '10.1: pending on published book moves without asking')
+  // Moving protected fact to the timeline it is ALREADY on never asks
+  ok(await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: 'main' } }), '10.1: setting protected fact to same timeline never asks')
+  ok(await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: null } }), '10.1: setting protected fact to document timeline (still main) never asks')
+
+  // Protected fact moving Main -> Echo: asks 409 PUBLISHED_MOVE_CONFIRM, DB unchanged
+  const snapFactAsk = snap(p4)
+  const ask1 = await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: echo.id } })
+  check('10.1: fact move asks 409 PUBLISHED_MOVE_CONFIRM with data', [
+    ask1.status, code(ask1), ask1.data?.data?.count, ask1.data?.data?.from, ask1.data?.data?.to,
+    ask1.data?.data?.sources, ask1.data?.data?.facts?.map(x => x.id),
+    String(ask1.data?.message ?? '').includes('Book One') && String(ask1.data?.message ?? '').includes('Echo'),
+  ], [409, 'PUBLISHED_MOVE_CONFIRM', 1, 'Main timeline', 'Echo', [{ document_id: pubBook, title: 'Book One' }], [fOdo], true])
+  // Non-integer / boolean / stale counts refused
+  for (const bad of [true, '1', 0, 2]) {
+    const r = await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: echo.id, confirm_published: bad } })
+    check(`10.1: fact move refuses confirm_published=${JSON.stringify(bad)}`, [r.status, code(r)], [409, 'PUBLISHED_MOVE_CONFIRM'])
+  }
+  // Viewer 403
+  check('10.1: viewer 403', (await v4(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: echo.id, confirm_published: 1 } })).status, 403)
+  // MCP refused FORBIDDEN before any confirmation
+  const mcpFactMove = await mcp4.call('ct_review', { action: 'move', fact_id: fOdo, timeline: echo.id })
+  check('10.1: MCP ct_review move on canon fact stays FORBIDDEN', [mcpFactMove.isError, mcpFactMove.data?.error?.code], [true, 'FORBIDDEN'])
+  assertUnchanged('10.1: refusals leave DB unchanged', snapFactAsk, p4)
+
+  // Confirm with 1: moves, closes conflict, audits published: 1
+  const moved1 = ok(await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: echo.id, confirm_published: 1 } }), '10.1: confirm fact move')
+  check('10.1: fact moved to Echo and conflict closed', [moved1.timeline_id, moved1.conflicts_closed], [echo.id, 1])
+  check('10.1: audit fact.timeline_moved records published: 1', JSON.parse(getAudit('fact.timeline_moved').detail).published, 1)
+
+  // Move back to document timeline (Main): asks with Echo -> Main timeline, then confirm reopens conflict!
+  const ask1Back = await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: null } })
+  check('10.1: moving back to Main asks with Echo -> Main timeline', [ask1Back.status, code(ask1Back), ask1Back.data?.data?.from, ask1Back.data?.data?.to], [409, 'PUBLISHED_MOVE_CONFIRM', 'Echo', 'Main timeline'])
+  const moved1Back = ok(await api(`/api/facts/${fOdo}/timeline`, { method: 'POST', body: { timeline_id: null, confirm_published: 1 } }), '10.1: confirm back to Main')
+  check('10.1: moved back to Main and conflict reopened', [moved1Back.timeline_id, moved1Back.conflicts_reopened], ['main', 1])
+
+  // --- Route 2: POST /api/library/timeline ---
+  // Unprotected draft doc moves without asking
+  ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [drfBook], timeline_id: shadow.id } }), '10.2: draft doc moves without asking')
+  ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [drfBook], timeline_id: 'main' } }), '10.2: draft doc back without asking')
+  // Published doc to same timeline (main) never asks
+  const sameLib = ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook], timeline_id: 'main' } }), '10.2: published doc to same timeline never asks')
+  check('10.2: same timeline moves 0 documents', sameLib.documents, 0)
+
+  // Published doc (6 protected facts) Main -> Echo: asks with count=6, first 5 facts, DB unchanged
+  const snapLibAsk = snap(p4)
+  const ask2 = await api('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook], timeline_id: echo.id } })
+  check('10.2: library move asks 409 PUBLISHED_MOVE_CONFIRM with count=6 and first 5 facts', [
+    ask2.status, code(ask2), ask2.data?.data?.count, ask2.data?.data?.facts?.length,
+    ask2.data?.data?.sources, ask2.data?.data?.from, ask2.data?.data?.to,
+  ], [409, 'PUBLISHED_MOVE_CONFIRM', 6, 5, [{ document_id: pubBook, title: 'Book One' }], 'Main timeline', 'Echo'])
+  for (const bad of [true, '6', 5, 7]) {
+    const r = await api('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook], timeline_id: echo.id, confirm_published: bad } })
+    check(`10.2: library move refuses confirm_published=${JSON.stringify(bad)}`, [r.status, code(r)], [409, 'PUBLISHED_MOVE_CONFIRM'])
+  }
+  check('10.2: viewer 403', (await v4('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook], timeline_id: echo.id, confirm_published: 6 } })).status, 403)
+  assertUnchanged('10.2: library refusals leave DB unchanged', snapLibAsk, p4)
+
+  // MCP ct_library set_timeline on published doc keeps canon where it was (no 409, canon stays on main!)
+  const mcpLib = await mcp4.call('ct_library', { action: 'set_timeline', documents: [pubBook], timeline: echo.id })
+  check('10.2: MCP ct_library set_timeline pins canon on main without asking', [mcpLib.isError, mcpLib.data.canon_kept, mcpLib.data.canon_moved], [false, 6, 0])
+  // Unpin the 6 facts back to follow pubBook and move pubBook back to main for the human test
+  for (const fid of [fOdo, fMara, fTarin, fSora, fKael, fNira]) {
+    // pubBook is on Echo now, facts are pinned on Main; move pubBook back to Main via MCP (no canon follows it) then clear pins
+  }
+  ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook], timeline_id: 'main' } }), '10.2: move pubBook back to main while facts are pinned on main (0 canon changes -> no ask)')
+  for (const fid of [fOdo, fMara, fTarin, fSora, fKael, fNira]) {
+    ok(await api(`/api/facts/${fid}/timeline`, { method: 'POST', body: { timeline_id: null } }), '10.2: unpin fact (stays on main -> no ask)')
+  }
+
+  // Human confirms moving pubBook + drfBook together to Echo: asks for 6, confirms, moves both, conflict closes, audit published: 6 on pubBook only
+  const moved2 = ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [pubBook, drfBook], timeline_id: echo.id, confirm_published: 6 } }), '10.2: confirm library move')
+  check('10.2: library move succeeded', [moved2.documents, moved2.canon_moved], [2, 8])
+  const pubDocAudit = getDb().prepare(`select detail from audit_events where project_id = ? and event_type = 'document.timeline_set' and target_id = ? order by rowid desc limit 1`).get(p4, pubBook)
+  const drfDocAudit = getDb().prepare(`select detail from audit_events where project_id = ? and event_type = 'document.timeline_set' and target_id = ? order by rowid desc limit 1`).get(p4, drfBook)
+  check('10.2: document.timeline_set audit has published: 6 on published doc and omits it on draft doc', [
+    JSON.parse(pubDocAudit.detail).published,
+    JSON.parse(drfDocAudit.detail).published ?? null,
+  ], [6, null])
+
+  // Move draft doc back to Main so fOdo (on Echo) vs fOdoDraft (on Main) are separated (conflict closed)
+  ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [drfBook], timeline_id: 'main' } }), '10.2: move draft doc back to Main')
+  const odoConfClosed = ok(await api('/api/conflicts'), '10.2: conflicts').find(c =>
+    (c.left_fact_id === fOdo && c.right_fact_id === fOdoDraft) || (c.left_fact_id === fOdoDraft && c.right_fact_id === fOdo))
+  check('10.2: conflict closed by timeline separation', odoConfClosed?.status, 'resolved_by_timeline')
+
+  // --- Route 3: DELETE /api/timelines/<id>?move_to=... ---
+  // Deleting a branch with ONLY unprotected canon never asks
+  const tempTl = ok(await api('/api/timelines', { method: 'POST', body: { name: 'TempBranch', branch_point: 'D2' } }), '10.3: create TempBranch')
+  ok(await api(`/api/facts/${fDraft}/timeline`, { method: 'POST', body: { timeline_id: tempTl.id } }), '10.3: put unprotected fact on TempBranch')
+  ok(await api(`/api/timelines/${tempTl.id}?move_to=main`, { method: 'DELETE' }), '10.3: delete branch with unprotected canon never asks')
+
+  // Deleting Echo (holds pubBook with 6 protected facts) without confirm_published -> 409 PUBLISHED_MOVE_CONFIRM, DB unchanged
+  const snapDelAsk = snap(p4)
+  const ask3 = await api(`/api/timelines/${echo.id}?move_to=main`, { method: 'DELETE' })
+  check('10.3: timeline delete asks 409 PUBLISHED_MOVE_CONFIRM with count=6', [
+    ask3.status, code(ask3), ask3.data?.data?.count, ask3.data?.data?.facts?.length,
+    ask3.data?.data?.from, ask3.data?.data?.to,
+  ], [409, 'PUBLISHED_MOVE_CONFIRM', 6, 5, 'Echo', 'Main timeline'])
+  for (const bad of ['true', '5', '7', '6.5', 'abc']) {
+    const r = await api(`/api/timelines/${echo.id}?move_to=main&confirm_published=${encodeURIComponent(bad)}`, { method: 'DELETE' })
+    check(`10.3: timeline delete refuses confirm_published=${bad}`, [r.status, code(r)], [409, 'PUBLISHED_MOVE_CONFIRM'])
+  }
+  check('10.3: viewer 403', (await v4(`/api/timelines/${echo.id}?move_to=main&confirm_published=6`, { method: 'DELETE' })).status, 403)
+  // MCP timeline_delete refused FORBIDDEN before any confirmation
+  const mcpDel = await mcp4.call('ct_project', { action: 'timeline_delete', timeline: echo.id, move_to: 'main' })
+  check('10.3: MCP timeline_delete with canon stays FORBIDDEN', [mcpDel.isError, mcpDel.data?.error?.code], [true, 'FORBIDDEN'])
+  assertUnchanged('10.3: timeline delete refusals leave DB unchanged', snapDelAsk, p4)
+
+  // Confirm delete with confirm_published=6: succeeds, audits published: 6, reopens conflict!
+  const delOk = ok(await api(`/api/timelines/${echo.id}?move_to=main&confirm_published=6`, { method: 'DELETE' }), '10.3: confirm timeline delete')
+  check('10.3: timeline deleted, moved to main, conflict reopened', [delOk.ok, delOk.moved_to, delOk.conflicts_reopened], [true, 'main', 1])
+  check('10.3: timeline.deleted audit records published: 6', JSON.parse(getAudit('timeline.deleted').detail).published, 6)
+
+  // --- Speed check: 1,000 canon facts from one published book ---
+  {
+    const pPerf = await createProject(api, `Move Perf ${run}`)
+    const perfPub = ok(await api('/api/documents', { method: 'POST', form: form([['big-book.md', '# Big Book\n\nA line repeated in canon.']], { type: 'works', work_state: 'published' }) }), '10.perf: import published').results[0].document_id
+    const perfDrf = ok(await api('/api/documents', { method: 'POST', form: form([['big-draft.md', '# Big Draft\n\nA draft line repeated in canon.']], { type: 'works', work_state: 'draft' }) }), '10.perf: import draft').results[0].document_id
+    const perfTl = ok(await api('/api/timelines', { method: 'POST', body: { name: 'PerfEcho', branch_point: 'D1' } }), '10.perf: timeline')
+    const w = new DatabaseSync(dbPath, { timeout: 5000 })
+    const pubPas = w.prepare('select id from passages where document_id = ? limit 1').get(perfPub).id
+    const drfPas = w.prepare('select id from passages where document_id = ? limit 1').get(perfDrf).id
+    const insF = w.prepare(`insert into facts (id, kind, subject, predicate, statement, status, origin, version, created_at, project_id) values (?, 'character', ?, 'states', ?, 'canon', 'human', 1, '2026-12-22T00:00:00Z', ?)`)
+    const insE = w.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, 'states', ?)`)
+    w.exec('begin')
+    for (let i = 0; i < 1000; i++) {
+      const pf = `fp_${run}_${i}`, df = `fd_${run}_${i}`
+      insF.run(pf, `Char${i}`, `Published fact ${i}.`, pPerf)
+      insE.run(`ep_${run}_${i}`, pf, perfPub, pubPas, 'A line repeated in canon.', pPerf)
+      insF.run(df, `Draft${i}`, `Draft fact ${i}.`, pPerf)
+      insE.run(`ed_${run}_${i}`, df, perfDrf, drfPas, 'A draft line repeated in canon.', pPerf)
+    }
+    w.exec('commit')
+    w.close()
+    // Warm up & compare unprotected 1000-fact move vs protected 1000-fact confirmed move
+    const tDrf0 = performance.now()
+    ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [perfDrf], timeline_id: perfTl.id } }), '10.perf: move 1000-fact draft')
+    const drfMs = Math.round((performance.now() - tDrf0) * 10) / 10
+    const tPub0 = performance.now()
+    const pubMoved = ok(await api('/api/library/timeline', { method: 'POST', body: { document_ids: [perfPub], timeline_id: perfTl.id, confirm_published: 1000 } }), '10.perf: move 1000-fact published')
+    const pubMs = Math.round((performance.now() - tPub0) * 10) / 10
+    const overhead = Math.round((pubMs - drfMs) * 10) / 10
+    check('10.perf: 1000 protected canon facts moved with <= 50 ms overhead', [pubMoved.canon_moved, overhead <= 50], [1000, true])
+    console.log(`timing 1000-fact library timeline move: draft=${drfMs} ms, published=${pubMs} ms, overhead=${overhead} ms`)
+  }
+
+  await mcp4.close()
 }
 
 // Final global invariant: NO active fact_overrides row points at a non-canon fact

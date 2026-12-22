@@ -2,20 +2,24 @@
 // Warning shown in the decide bar when a waiting candidate (or an edited form after 409) contradicts locked published canon.
 // Shows at most the first clash in full plus an "and N more" disclosure so the warning, tick and Accept button fit in view
 // without scrolling the source or adding a scroll box. Viewers see the warning without the tick.
+// When there is no published clash, a softer quiet line notes any contradiction against a finished Work (never blocking).
 const q = useReview()
 const expanded = ref(false)
+const expandedFin = ref(false)
 const ackInput = ref<HTMLInputElement>()
 
-const show = computed(() =>
+const active = computed(() =>
   !q.currentRejected.value
   && !!q.current.value
   && !q.currentRow.value?.decision
-  && q.mode.value !== 'reject'
-  && q.pubHits.value.length > 0,
+  && q.mode.value !== 'reject',
 )
-watch(() => [q.current.value?.id, q.mode.value, q.pubHits.value] as const, () => { expanded.value = false })
+const show = computed(() => active.value && q.pubHits.value.length > 0)
+const showFinished = computed(() => active.value && q.pubHits.value.length === 0 && q.finHits.value.length > 0)
+watch(() => [q.current.value?.id, q.mode.value, q.pubHits.value] as const, () => { expanded.value = false; expandedFin.value = false })
 const shownHits = computed(() => (expanded.value ? q.pubHits.value : q.pubHits.value.slice(0, 1)))
 const extraCount = computed(() => Math.max(0, q.pubHits.value.length - 1))
+const endPeriod = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`)
 
 function focusAck() {
   ackInput.value?.focus({ preventScroll: true })
@@ -51,6 +55,23 @@ defineExpose({ focusAck })
       <p v-if="q.pubAckNotice.value && q.editor.value" class="rv-pub-hint small" data-test="review-pub-ack-hint" role="status">{{ q.pubAckNotice.value }}</p>
     </div>
   </div>
+  <div v-else-if="showFinished" class="rv-fin small muted" role="status" data-test="review-finished-notice">
+    <p class="rv-fin-line">
+      <span>Doesn’t match “{{ q.finHits.value[0]!.source_title }}” (finished): {{ endPeriod(q.finHits.value[0]!.statement) }}</span>
+      <button
+        v-if="q.finHits.value.length > 1"
+        type="button"
+        class="linklike small rv-fin-toggle"
+        :aria-expanded="expandedFin"
+        @click="expandedFin = !expandedFin"
+      >
+        {{ expandedFin ? 'Show fewer' : `and ${q.finHits.value.length - 1} more` }}
+      </button>
+    </p>
+    <p v-for="h in expandedFin ? q.finHits.value.slice(1) : []" :key="`${h.fact_id}-${h.rule}`" class="rv-fin-line">
+      Doesn’t match “{{ h.source_title }}” (finished): {{ endPeriod(h.statement) }}
+    </p>
+  </div>
 </template>
 
 <style scoped>
@@ -68,10 +89,13 @@ defineExpose({ focusAck })
 .rv-pub-ack input { width: auto; min-width: 16px; min-height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--action); }
 .rv-pub-ack input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rv-pub-hint { margin: 0; color: var(--warn); font-weight: 600; line-height: 1.35; }
+.rv-fin { display: grid; gap: 2px; padding: 6px 10px; border-left: 2px solid var(--line-strong); background: var(--surface); border-radius: var(--r-sm); }
+.rv-fin-line { margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.rv-fin-toggle { margin-left: 6px; font-weight: 600; }
 .linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 @media (max-width: 639px) {
   .rv-pub { padding: 6px 10px; gap: 6px; }
   .rv-pub-lead { font-size: var(--text-xs); }
-  .rv-pub-hit, .rv-pub-ack, .rv-pub-more, .rv-pub-hint { font-size: var(--text-xs); }
+  .rv-pub-hit, .rv-pub-ack, .rv-pub-more, .rv-pub-hint, .rv-fin { font-size: var(--text-xs); }
 }
 </style>

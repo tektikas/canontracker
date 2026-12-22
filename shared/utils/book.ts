@@ -90,8 +90,10 @@ export function bibleBook(b: Bible): Book {
   }
   if (on.has('conflicts')) {
     const c = chapter('conflicts', 'Open conflicts (not canon)', b.conflicts.length ? 'Flagged as possible clashes in canon. Nobody has judged them yet; they are questions for the team, not canon.' : 'No open conflicts in this scope.')
-    for (const [i, x] of b.conflicts.entries())
-      c.sections.push(section(`conflict-${i}`, `${x.rule}${x.model ? ' (model-suggested)' : ''}`, { paras: [{ text: x.rationale }, { text: `Between ${x.facts.join(' and ')}`, kind: 'small' }] }))
+    for (const [i, x] of b.conflicts.entries()) {
+      const tags = [x.between_drafts && 'possible dependency, both drafts', x.model && 'model-suggested'].filter(Boolean).join('; ')
+      c.sections.push(section(`conflict-${i}`, `${x.rule}${tags ? ` (${tags})` : ''}`, { paras: [{ text: x.rationale }, { text: `Between ${x.facts.join(' and ')}`, kind: 'small' }] }))
+    }
   }
   // Facts only the timeline or conflicts refer to are given in full, so every number in the book can be looked up.
   const extra = b.facts.filter(f => !shownElsewhere(b, f.n)).map(f => f.n)

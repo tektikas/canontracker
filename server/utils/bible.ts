@@ -233,7 +233,18 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
       document: r.branch_document_id ? (db.prepare('select title from documents where id = ?').get(r.branch_document_id) as { title: string } | undefined)?.title ?? null : null,
       facts: facts.filter(f => f.timeline === r.name && (f.kind === 'rule' ? on.has('rules') : on.has('facts') || (on.has('timeline') && f.t_from != null))).map(f => f.n),
     })).filter(t => t.facts.length) }),
-    conflicts: openConflicts.map(c => ({ rule: CONFLICT_RULE_LABEL[c.rule] ?? c.rule, model: c.origin === 'model', rationale: calendarText(c.rationale, cals.forPair(byId.get(c.left_fact_id) ?? { id: c.left_fact_id }, byId.get(c.right_fact_id) ?? { id: c.right_fact_id })), facts: [num.get(c.left_fact_id)!, num.get(c.right_fact_id)!] })),
+    conflicts: openConflicts.map((c) => {
+      const l = byId.get(c.left_fact_id)
+      const r = byId.get(c.right_fact_id)
+      const between_drafts = l && r ? conflictBetweenDrafts(l, r) : false
+      return {
+        rule: CONFLICT_RULE_LABEL[c.rule] ?? c.rule,
+        model: c.origin === 'model',
+        ...(between_drafts && { between_drafts: true }),
+        rationale: calendarText(c.rationale, cals.forPair(l ?? { id: c.left_fact_id }, r ?? { id: c.right_fact_id })),
+        facts: [num.get(c.left_fact_id)!, num.get(c.right_fact_id)!],
+      }
+    }),
     sources: on.has('sources') ? [...docs.values()] : [],
   }
   return { bible, rows: new Map(shown.map(e => [keys.get(e.id)!, e])), cited: [...docs.values()].map(d => d.file) }
@@ -312,7 +323,10 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
   }
   if (on.has('conflicts')) {
     out.push('## Open conflicts (not canon)', '', b.conflicts.length ? 'Flagged as possible clashes; nobody has judged them yet. Not canon: a conflict is a question for the team, not a decision.' : 'No open conflicts in this scope.', '')
-    for (const c of b.conflicts) out.push(`- **${c.rule}**${c.model ? ' (model-suggested)' : ''}: ${c.facts.join(' and ')}. ${c.rationale}`)
+    for (const c of b.conflicts) {
+      const tags = [c.between_drafts && 'possible dependency, both drafts', c.model && 'model-suggested'].filter(Boolean).join('; ')
+      out.push(`- **${c.rule}**${tags ? ` (${tags})` : ''}: ${c.facts.join(' and ')}. ${c.rationale}`)
+    }
     if (b.conflicts.length) out.push('')
   }
   if (b.timelines?.length) {

@@ -75,24 +75,31 @@ export default defineEventHandler((event) => {
   const proposals = proposalsOf(facts)
   // A candidate entity generation made (origin "entity-run:<run id>", c182): the run, its instruction, document and entity.
   const runs = entityRunsOf(facts)
-  // Pending candidates: cheap check against locked published canon (short-circuits to [] when no published Works exist).
+  // Pending candidates: cheap check against locked published canon and finished Works canon
+  // (short-circuits immediately when no published/finished Works or canon citing them exist).
   const pubCtx = status === 'pending' ? lockedCanonContext() : null
+  const finCtx = status === 'pending'
+    ? worksCanonContext('finished', pid(), pubCtx ? { view: pubCtx.view, cals: pubCtx.cals, travel: pubCtx.travel } : undefined)
+    : null
+  const pubFactIds = pubCtx ? new Set(pubCtx.locked.map(x => x.id)) : undefined
   const survivors = mergedInto(facts as (typeof facts[number] & { merged_into?: string | null })[])
   const withProposal = facts.map((f) => {
     let published_contradictions: PublishedContradiction[] = []
-    if (status === 'pending' && pubCtx) {
+    let finished_contradictions: FinishedContradiction[] = []
+    if (status === 'pending' && (pubCtx || finCtx)) {
       const kept = { ...f }
       for (const idn of f.identity) kept[idn.role] = idn.to
       const ev = f.evidence.find(e => e.verified) ?? f.evidence[0]
-      published_contradictions = publishedContradictionsFor(pubCtx, kept as unknown as Fact, {
-        quote: ev?.quote ?? null,
-        sourceTitle: ev?.source.title ?? ev?.document_title ?? null,
-      })
+      const info = { quote: ev?.quote ?? null, sourceTitle: ev?.source.title ?? ev?.document_title ?? null }
+      if (pubCtx) published_contradictions = publishedContradictionsFor(pubCtx, kept as unknown as Fact, info)
+      if (finCtx && !published_contradictions.length) {
+        finished_contradictions = publishedContradictionsFor(finCtx, kept as unknown as Fact, info, { excludeIds: pubFactIds }).map(toFinishedContradiction)
+      }
     }
     return {
       ...f,
       merged_into: survivors.get(f.id) ?? null,
-      ...(status === 'pending' ? { published_contradictions } : {}),
+      ...(status === 'pending' ? { published_contradictions, finished_contradictions } : {}),
       entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null,
       entity_run: runs.get(f.id) ?? null,
     }

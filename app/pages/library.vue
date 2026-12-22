@@ -210,7 +210,17 @@ async function setTimeline(id: string, ids = [...selected.value]) {
   status.value = ''
   actionError.value = ''
   try {
-    const r = await $fetch<{ documents: number, canon_moved: number, conflicts_closed: number }>('/api/library/timeline', { method: 'POST', body: { document_ids: ids, timeline_id: id } })
+    const res = await withPublishedMoveConfirm(confirm_published =>
+      $fetch<{ documents: number, canon_moved: number, conflicts_closed: number }>('/api/library/timeline', {
+        method: 'POST',
+        body: { document_ids: ids, timeline_id: id, ...(confirm_published != null && { confirm_published }) },
+      }),
+    )
+    if (!res.ok) {
+      status.value = 'Nothing moved.'
+      return
+    }
+    const r = res.result
     await refreshAll()
     status.value = !r.documents ? `Already on ${tlName(id)}.` : [`Put ${nDocs(r.documents)} on ${tlName(id)}.`,
       r.canon_moved ? `${counted(r.canon_moved, 'canon fact')} moved with ${r.documents === 1 ? 'it' : 'them'}.` : '',

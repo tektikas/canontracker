@@ -24,6 +24,15 @@ export interface PublishedHit {
   candidate_source_title?: string | null
 }
 
+export interface FinishedHit {
+  fact_id: string
+  rule: string
+  rationale: string
+  statement: string
+  quote: string | null
+  source_title: string
+}
+
 const GROUPS: ReviewGroup[] = ['entity', 'document', 'none']
 export const GROUP_LABEL: Record<ReviewGroup, string> = { entity: 'Entity', document: 'Document', none: 'None' }
 export const REJECT_REASONS = [
@@ -386,6 +395,12 @@ export async function useReviewQueue() {
     mode.value === 'edit'
       ? pubExtra.value
       : (pubExtra.value.length ? pubExtra.value : ((current.value?.published_contradictions ?? []) as PublishedHit[]))
+  ))
+  // Quiet finished-Work notice: shown only when there is no published contradiction and not editing. Never blocks Accept or bulk accept.
+  const finHits = computed<FinishedHit[]>(() => (
+    mode.value === 'edit' || pubHits.value.length > 0
+      ? []
+      : (((current.value as (Cand & { finished_contradictions?: FinishedHit[] }) | undefined)?.finished_contradictions ?? []) as FinishedHit[])
   ))
   const needsPublishedAck = computed(() => pubHits.value.length > 0 && !ackPublished.value)
 
@@ -878,7 +893,7 @@ export async function useReviewQueue() {
     waitingTotal, elsewhere, criticFilter, criticFirst, criticCount, filterNotice, groups, flat, numberOf, doneCount, selectedId, current,
     currentRow, currentRejected, index, nextUndecided, mode, form, calendar, timeError, error, busy, guarded, open, cancel,
     comparing, openCompare, pendingMerge, startEditMerge, mergeCandidates, submitEditMerge, dismissDuplicate,
-    pubExtra, ackPublished, pubHits, needsPublishedAck, pubAckNotice,
+    pubExtra, ackPublished, pubHits, finHits, needsPublishedAck, pubAckNotice,
     last, confirmShown, decide, advanceFrom, reopening, reopenError, reopenNotice, reopen, undo, bulk, selecting, ticked,
     bulkGroup, bulkAll, bulkTicked, acceptBulk, groupOf, criticBusy, criticNote, unread, askCritic, moveError,
     moveCandidate, sourceSaved,

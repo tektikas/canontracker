@@ -28,6 +28,7 @@ const taskGroups = computed(() => {
   }
   return [...g.values()]
 })
+const taskTotal = computed(() => taskGroups.value.reduce((n, g) => n + g.n, 0))
 // Tags are labels on the document (every version): the organise call never touches text or hash.
 const { data: lib, refresh: refreshLib } = await useFetch('/api/library', { default: () => ({ tags: [] as { id: string, name: string }[] }) })
 const allTags = computed(() => lib.value.tags as { id: string, name: string }[])
@@ -391,9 +392,10 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
       <p v-if="transcribed" class="notice" :class="transcribed.tone" :role="transcribed.tone === 'bad' ? 'alert' : 'status'">{{ transcribed.text }}</p>
     </UiPanel>
 
-    <p v-for="g in taskGroups" :key="g.id" class="notice warn gap" role="status">
+    <p v-if="taskGroups.length" class="notice warn gap" role="status" data-test="doc-task-notice">
       <UiIcon name="tasks" :size="16" />
-      <span>{{ counted(g.n, 're-review task') }} from change “{{ g.statement.length > 70 ? `${g.statement.slice(0, 70)}…` : g.statement }}”. <NuxtLink :to="`/tasks?change=${g.id}&doc=${encodeURIComponent(doc.filename)}`">Open tasks</NuxtLink></span>
+      <span v-if="taskGroups.length === 1">{{ counted(taskGroups[0]!.n, 're-review task') }} from change “{{ taskGroups[0]!.statement.length > 70 ? `${taskGroups[0]!.statement.slice(0, 70)}…` : taskGroups[0]!.statement }}”. <NuxtLink :to="`/tasks?change=${taskGroups[0]!.id}&doc=${encodeURIComponent(doc.filename)}`">Open tasks</NuxtLink></span>
+      <span v-else>{{ counted(taskTotal, 're-review task') }} from {{ counted(taskGroups.length, 'change') }}. <NuxtLink :to="`/tasks?doc=${encodeURIComponent(doc.filename)}`">Open tasks</NuxtLink></span>
     </p>
     <p v-if="!latest" class="notice warn gap" role="status">
       <UiIcon name="file" :size="16" />

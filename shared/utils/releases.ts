@@ -25,6 +25,16 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.19',
+    date: '2026-12-22',
+    items: [
+      { title: 'Two drafts that disagree', text: 'A clash between two draft chapters is now a “Possible dependency”: quieter, last in the list and counted apart.' },
+      { title: 'Make this a change', text: 'Start a change right from an open conflict. The fact, its wording and the reason are already filled in.' },
+      { title: 'Finished chapters speak up', text: 'Review and Changes tell you when something no longer matches a finished chapter. You can still accept it.' },
+      { title: 'Published facts stay put', text: 'Moving a published fact to another timeline asks you first and says which book it comes from.' },
+    ],
+  },
+  {
     version: '1.1.18',
     date: '2026-12-22',
     items: [

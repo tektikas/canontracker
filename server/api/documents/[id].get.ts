@@ -29,7 +29,14 @@ export default defineEventHandler((event) => {
   const rec = doc.origin === 'recording' ? getRecording(doc.id) : undefined
   const script = rec?.script_key ? latestDocument(rec.script_key) : undefined
   const recording = rec ? { audio: `/api/documents/${doc.id}/audio`, duration_ms: rec.duration_ms, mode: rec.mode, script: script ? { id: script.id, title: script.title } : null } : null
-  // Published: the canon facts above that this text has no quote for yet (changed before publishing), so they are not locked.
+  // Published: the canon facts above (plus active "from here on" overrides starting with this document) that this text has no
+  // quote for yet, so they are not locked; and those a person said this version doesn't state ("Ask again").
   const unquoted = isPublishedSource(latest) ? unquotedFacts([doc.filename]) : []
-  return { ...doc, unquoted, recording, created_by_name: author, versions: history, tags, folder, latest: { id: latest.id, version: latest.version }, passages, facts, notes, cover: appliedImage('document', doc.id), original: existsSync(originalPath(pid(), doc.sha256)) }
+  const unquoted_absent = isPublishedSource(latest) ? absentUnquotedFacts(doc.filename) : []
+  const docFactIds = new Set(facts.map(f => f.id))
+  const missingQuoteIds = [...new Set([...unquoted, ...unquoted_absent])].filter(fid => !docFactIds.has(fid))
+  const unquoted_extra = missingQuoteIds.length
+    ? listFacts(`id in (select value from json_each(?))`, JSON.stringify(missingQuoteIds))
+    : []
+  return { ...doc, unquoted, unquoted_absent, unquoted_extra, recording, created_by_name: author, versions: history, tags, folder, latest: { id: latest.id, version: latest.version }, passages, facts, notes, cover: appliedImage('document', doc.id), original: existsSync(originalPath(pid(), doc.sha256)) }
 })

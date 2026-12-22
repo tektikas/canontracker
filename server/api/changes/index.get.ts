@@ -8,6 +8,7 @@ export default defineEventHandler(() => {
   const factById = db.prepare('select id, kind, predicate, object, value, timeline_id from facts where id = ? and project_id = ?')
   return rows.map((c) => {
     const lock = c.status === 'ready_for_review' ? publishedLock(c.target_fact_id) : null
+    const target_finished_source = c.status === 'ready_for_review' && !lock?.locked ? finishedTargetSource(c.target_fact_id) : null
     const override = c.apply_mode === 'from_here' ? overrideForChange(c.id) : null
     const target = factById.get(c.target_fact_id, pid()) as { id: string, kind: string, predicate: string, object: string | null, value: string | null, timeline_id: string | null } | undefined
     const curAns = target ? factAnswer(target) : null
@@ -30,6 +31,7 @@ export default defineEventHandler(() => {
       impact_stale: c.impact_stale ? JSON.parse(c.impact_stale) as { audit_id: string, from: string, into: string, at: string } : null,
       target_locked: !!lock?.locked,
       target_published_source: lock?.locked ? { document_id: lock.sources[0]!.document_id, title: lock.title } : null,
+      target_finished_source,
       target_timeline_id: target && view ? view.of(target) : 'main',
       before_answer,
       after_answer,

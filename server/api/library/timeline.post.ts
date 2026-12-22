@@ -5,7 +5,7 @@
 // close as resolved_by_timeline (ones a move closed whose facts meet again reopen). Audited document.timeline_set per document.
 export default defineEventHandler(async (event) => {
   requireRole('editor')
-  const body = await readObject<{ document_ids?: unknown, timeline_id?: unknown }>(event)
+  const body = await readObject<{ document_ids?: unknown, timeline_id?: unknown, confirm_published?: unknown }>(event)
   const docs = latestOf(body.document_ids)
   const to = timelineRef(body.timeline_id)
   const human = !event.context.mcpAccess
@@ -17,15 +17,22 @@ export default defineEventHandler(async (event) => {
       and (select d.filename from evidence e join documents d on d.id = e.document_id where e.fact_id = f.id order by e.rowid limit 1) = ?`)
     const pin = db.prepare('update facts set timeline_id = ? where id = ? and timeline_id is null')
     const set = db.prepare('update documents set timeline_id = ? where project_id = ? and filename = ?')
-    let moved = 0, canonMoved = 0, canonKept = 0
-    for (const d of docs) {
+    const entries = docs.map((d) => {
       const from = d.timeline_id && view.rows.some(r => r.id === d.timeline_id) ? d.timeline_id : MAIN
-      if (from === to) continue
-      const canon = following.all(pid(), d.filename) as { id: string }[]
+      const canon = from === to ? [] : following.all(pid(), d.filename) as { id: string }[]
+      return { d, from, canon }
+    }).filter(e => e.from !== to)
+    // MCP pins canon where it was (0 canon facts move), so confirm_published has no effect over MCP.
+    const pub = human
+      ? confirmPublishedTimelineMove(entries.flatMap(e => e.canon.map(f => ({ id: f.id, from: e.from }))), to, body.confirm_published, view)
+      : { count: 0, ids: new Set<string>() }
+    let moved = 0, canonMoved = 0, canonKept = 0
+    for (const { d, from, canon } of entries) {
       if (!human) for (const f of canon) pin.run(from, f.id)
       set.run(to === MAIN ? null : to, pid(), d.filename)
+      const pubCount = human ? canon.filter(f => pub.ids.has(f.id)).length : 0
       audit('document.timeline_set', 'document', d.id, { filename: d.name, title: d.title, from, from_name: view.name(from), to, to_name: view.name(to),
-        canon_moved: human ? canon.length : 0, canon_kept: human ? 0 : canon.length })
+        canon_moved: human ? canon.length : 0, canon_kept: human ? 0 : canon.length, ...(pubCount ? { published: pubCount } : {}) })
       moved++
       if (human) canonMoved += canon.length
       else canonKept += canon.length

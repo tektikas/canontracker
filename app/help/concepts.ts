@@ -250,6 +250,7 @@ export default [
           'A document is on the **Main timeline** until you put it on a branch from the [Library](/help/library) (**Put on timeline** in a document\'s menu or for a selection). Its new versions stay on that timeline, and its facts follow it.',
           'A single fact can be moved on its own from [Review](/help/review) (a candidate) or [Canon](/help/canon) (accepted canon).',
           'Moving accepted canon is always a person\'s decision in CanonTracker. A connected agent can move documents and candidates, never accepted canon.',
+          'When a move in Canon, the Library, or **Timelines** (removing a branch) would move facts published in a **Published** chapter or scene to another timeline, CanonTracker asks you to confirm (**Move** or **Cancel**) before anything changes.',
         ],
       },
       {

@@ -25,6 +25,7 @@ export default defineEventHandler((event) => {
       right,
       timeline_id: view.pairTimeline(left, right),
       precedence: conflictPrecedence(left, right, orderMap, medium),
+      between_drafts: conflictBetweenDrafts(left, right),
     }
   }).filter(c => !timeline || (view.visibleFrom(timeline, c.left) && view.visibleFrom(timeline, c.right)))
 })

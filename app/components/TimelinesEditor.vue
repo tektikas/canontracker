@@ -21,6 +21,7 @@ const removing = ref('')
 const calendarOpen = ref('')
 const busy = ref(false)
 const error = ref('')
+const status = ref('')
 const renameText = ref('')
 const moveTo = ref('main')
 
@@ -32,6 +33,7 @@ async function startAdd() {
   removing.value = ''
   calendarOpen.value = ''
   error.value = ''
+  status.value = ''
   Object.assign(form, { name: '', parent: 'main', day: '', clock: '', doc: '', passage: '' })
   adding.value = true
   docs.value = (await $fetch<{ id: string, title: string }[]>('/api/documents').catch(() => [])).map(d => ({ id: d.id, title: d.title }))
@@ -87,6 +89,7 @@ function startRename(t: TimelineItem) {
   removing.value = ''
   calendarOpen.value = ''
   error.value = ''
+  status.value = ''
   renameText.value = t.name
   renaming.value = t.id
 }
@@ -97,6 +100,7 @@ async function askRemove(t: TimelineItem) {
   renaming.value = ''
   calendarOpen.value = ''
   error.value = ''
+  status.value = ''
   if (inUse(t)) {
     moveTo.value = t.parent_id ?? 'main'
     removing.value = t.id
@@ -105,12 +109,32 @@ async function askRemove(t: TimelineItem) {
   if (!(await askConfirm({ title: `Remove ${t.name}?`, body: 'Nothing is on this timeline. You can add it again later.', confirm: 'Remove timeline', danger: true }))) return
   await run(() => $fetch(`/api/timelines/${t.id}`, { method: 'DELETE' }))
 }
-const remove = (t: TimelineItem) => run(() => $fetch(`/api/timelines/${t.id}`, { method: 'DELETE', query: { move_to: moveTo.value } }))
+async function remove(t: TimelineItem) {
+  busy.value = true
+  error.value = ''
+  status.value = ''
+  try {
+    const res = await withPublishedMoveConfirm(confirm_published =>
+      $fetch(`/api/timelines/${t.id}`, { method: 'DELETE', query: { move_to: moveTo.value, ...(confirm_published != null && { confirm_published }) } }),
+    )
+    if (!res.ok) {
+      status.value = 'Nothing moved.'
+      return
+    }
+    await refresh()
+    removing.value = ''
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    busy.value = false
+  }
+}
 function toggleCalendar(t: TimelineItem) {
   adding.value = false
   renaming.value = ''
   removing.value = ''
   error.value = ''
+  status.value = ''
   calendarOpen.value = calendarOpen.value === t.id ? '' : t.id
 }
 // A saved (or refused as stale) timeline calendar: the list and the signed-in state (every time on screen) read the new one.
@@ -151,6 +175,7 @@ const what = (t: TimelineItem) => [counted(t.documents, 'document'), `${t.canon}
             <input v-model="renameText" type="text" maxlength="60" required autofocus @keydown.esc="renaming = ''">
           </UiField>
           <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+          <p v-if="status" class="small muted" role="status" data-test="timeline-status">{{ status }}</p>
           <div class="row">
             <UiButton type="submit" size="sm" variant="primary" :loading="busy">Save</UiButton>
             <UiButton size="sm" variant="ghost" @click="renaming = ''">Cancel</UiButton>
@@ -164,6 +189,7 @@ const what = (t: TimelineItem) => [counted(t.documents, 'document'), `${t.canon}
             </select>
           </UiField>
           <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+          <p v-if="status" class="small muted" role="status" data-test="timeline-status">{{ status }}</p>
           <div class="row">
             <UiButton type="submit" size="sm" variant="danger" :loading="busy">Move and remove {{ t.name }}</UiButton>
             <UiButton size="sm" variant="ghost" @click="removing = ''">Cancel</UiButton>

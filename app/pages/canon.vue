@@ -49,14 +49,26 @@ const timelineFacts = computed(() => (canon.value ?? []).filter(f => matches(f) 
 // Moving an accepted fact to another timeline changes what conflicts with what: a person does it here (agents can't).
 const moving = ref('')
 const moveFailed = ref('')
-async function moveFact(id: string, to: string) {
-  moving.value = id
+async function moveFact(f: Fact, sel: HTMLSelectElement) {
+  const to = sel.value
+  const prev = f.timeline_set ? f.timeline_id : ''
+  moving.value = f.id
   moveFailed.value = ''
+  done.value = ''
   try {
-    const r = await $fetch(`/api/facts/${id}/timeline`, { method: 'POST', body: { timeline_id: to || null } })
+    const res = await withPublishedMoveConfirm(confirm_published =>
+      $fetch(`/api/facts/${f.id}/timeline`, { method: 'POST', body: { timeline_id: to || null, ...(confirm_published != null && { confirm_published }) } }),
+    )
+    if (!res.ok) {
+      sel.value = prev
+      done.value = 'Nothing moved.'
+      return
+    }
+    const r = res.result
     done.value = r.conflicts_closed ? `Moved. ${counted(r.conflicts_closed, 'conflict')} closed: the two facts no longer see each other.` : 'Moved.'
     await Promise.all([refreshCanon(), refreshTimelines(), loadSeen()])
   } catch (e) {
+    sel.value = prev
     moveFailed.value = errorMessage(e)
   } finally {
     moving.value = ''
@@ -202,8 +214,8 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
     <UiButton v-if="filtering" variant="ghost" @click="clearFilters">Clear</UiButton>
   </div>
 
+  <p v-if="tab === 'facts' && done" class="notice info canon-done" role="status" data-test="canon-done">{{ done }}</p>
   <div v-if="tab === 'facts' && recheckOnly" class="recheck-head">
-    <p v-if="done" class="notice info" role="status">{{ done }}</p>
     <p v-if="failed" class="notice bad" role="alert">{{ failed }}</p>
     <div v-if="unchanged.length" class="notice warn unchanged">
       <UiIcon name="check" :size="16" />
@@ -272,7 +284,7 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
               <div v-if="branched" class="tl-move small">
                 <TimelineChip :id="f.timeline_id" :shared="isShared(f)" />
                 <label v-if="editor">Move to
-                  <select :value="f.timeline_set ? f.timeline_id : ''" :disabled="moving === f.id" :aria-label="`Timeline of ${f.statement}`" @change="moveFact(f.id, ($event.target as HTMLSelectElement).value)">
+                  <select :value="f.timeline_set ? f.timeline_id : ''" :disabled="moving === f.id" :aria-label="`Timeline of ${f.statement}`" @change="moveFact(f, $event.target as HTMLSelectElement)">
                     <option value="">Its document’s timeline</option>
                     <option v-for="t in timelines" :key="t.id" :value="t.id">{{ t.name }}</option>
                   </select>
@@ -329,6 +341,7 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
 <style scoped>
 .tl-move { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .tl-move label { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); }
+.canon-done { margin: 0 0 var(--s-4); }
 .filter { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-4); }
 .filter input { flex: 1 1 240px; max-width: 420px; }
 .recheck-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised); color: var(--ink); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; }

@@ -22,7 +22,23 @@ const TASK_TAG: Record<string, [string, string]> = { open: ['Open', 'warn'], in_
 // --- Propose: pick a fact, write the new version, check the impact.
 const targetId = ref(String(route.query.target ?? ''))
 watch(() => route.query.target, t => (targetId.value = String(t ?? '')))
+const conflictId = ref(String(route.query.conflict ?? ''))
+watch(() => route.query.conflict, c => (conflictId.value = String(c ?? '')))
+const requestFetch = useRequestFetch()
+const { data: conflictList } = await useAsyncData(
+  'change-from-conflict',
+  () => (conflictId.value ? requestFetch('/api/conflicts').catch(() => []) : Promise.resolve([])),
+  { watch: [conflictId], default: () => [] },
+)
 const target = computed(() => canon.value?.find(f => f.id === targetId.value))
+const fromConflict = computed(() => {
+  if (!conflictId.value || !target.value) return null
+  const c = (conflictList.value ?? []).find(x => x.id === conflictId.value && x.status === 'open')
+  if (!c) return null
+  if (c.left.id === target.value.id) return { conflict: c, other: c.right }
+  if (c.right.id === target.value.id) return { conflict: c, other: c.left }
+  return null
+})
 const query = ref('')
 const LIMIT = 40
 const matches = computed(() => {
@@ -51,10 +67,30 @@ const targetAnswerLabel = computed(() => {
   return a ? `New ${a.label}` : 'New answer'
 })
 // The new wording starts empty, with the current wording shown above it; "Start from current wording" copies it in for a small edit.
-// When the chosen fact has an answer, the answer box starts prefilled with the current one.
-watch(target, () => {
-  proposed.value = ''
+// When opened from an open conflict (?target=...&conflict=...), the statement starts from the current wording and rationale is prefilled
+// from the conflict's rationale and the other side's statement (editable). Nothing is saved until the person proposes.
+const appliedPrefill = ref('')
+watch([target, fromConflict], ([t, fc]) => {
+  if (!t) {
+    proposed.value = ''
+    proposedAnswer.value = ''
+    return
+  }
   proposedAnswer.value = targetAnswer.value ?? ''
+  if (fc) {
+    const key = `${t.id}:${fc.conflict.id}`
+    if (appliedPrefill.value !== key) {
+      appliedPrefill.value = key
+      proposed.value = t.statement
+      rationale.value = conflictPrefillRationale(fc.conflict.rationale, fc.other.statement)
+    }
+  } else {
+    if (appliedPrefill.value) {
+      appliedPrefill.value = ''
+      rationale.value = ''
+    }
+    proposed.value = ''
+  }
 }, { immediate: true })
 const answerChanged = computed(() => targetAnswer.value != null && !!proposedAnswer.value.trim() && proposedAnswer.value.trim() !== targetAnswer.value)
 // The old wording said the answer, the new one doesn't, and the box still holds the old answer: it won't be kept (server rule, resolvedChangeFields).
@@ -86,6 +122,8 @@ async function propose() {
     fresh.value = id
     shown[id] = true
     targetId.value = ''
+    conflictId.value = ''
+    appliedPrefill.value = ''
     proposedAnswer.value = ''
     rationale.value = ''
     query.value = ''
@@ -323,7 +361,7 @@ async function reanalyze(id: string) {
               <summary class="expand">Source{{ target.evidence.length === 1 ? '' : 's' }} ({{ target.evidence.length }})</summary>
               <SourceRef v-for="ev in target.evidence" :key="ev.id" :ev="ev" />
             </details>
-            <div><UiButton size="sm" variant="ghost" @click="targetId = ''">Pick another fact</UiButton></div>
+            <div><UiButton size="sm" variant="ghost" @click="targetId = ''; conflictId = ''">Pick another fact</UiButton></div>
           </div>
           <template v-else>
             <p v-if="route.query.target && targetId" class="notice warn" role="status">That fact is not in canon any more (it may have been changed already). Pick the current one below.</p>
@@ -340,6 +378,9 @@ async function reanalyze(id: string) {
               <p v-else-if="matches.length > LIMIT" class="small muted pad">Showing {{ LIMIT }} of {{ matches.length }}. Type more to narrow it down.</p>
             </fieldset>
           </template>
+          <p v-if="fromConflict" class="notice info small" data-test="conflict-change-note">
+            <span>Started from an open conflict. Nothing is saved until you propose, and the conflict itself stays open until someone judges it.</span>
+          </p>
         </section>
 
         <!-- 2 · The new version -->
@@ -544,7 +585,12 @@ async function reanalyze(id: string) {
               </UiField>
             </div>
           </template>
-          <p v-else class="small muted">Accept &amp; apply writes the new version to canon and keeps the old one in history<template v-if="docs(c).length">, and opens a re-review task for each document above</template>. Reject leaves canon as it is.</p>
+          <template v-else>
+            <p v-if="c.target_finished_source" class="notice info" data-test="finished-target-notice">
+              <span>This fact is in “{{ c.target_finished_source.title }}”, which is finished. If you accept, that text no longer matches canon.</span>
+            </p>
+            <p class="small muted">Accept &amp; apply writes the new version to canon and keeps the old one in history<template v-if="docs(c).length">, and opens a re-review task for each document above</template>. Reject leaves canon as it is.</p>
+          </template>
           <div v-if="state(c.id).pubHits.length" class="notice warn pub-warn" role="alert" data-test="change-published-warning">
             <UiIcon name="lock" :size="16" />
             <div class="stack">

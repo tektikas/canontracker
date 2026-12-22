@@ -74,9 +74,8 @@ const keepFocusInView = (e: FocusEvent) => {
   })
 }
 
-// "2 hard · 3 soft" for the open conflicts; shared wording with Home and the Conflicts header.
-const severityCounts = (s?: { open_hard: number, open_soft: number } | null) => s && (s.open_hard || s.open_soft)
-  ? [s.open_hard && `${s.open_hard} hard`, s.open_soft && `${s.open_soft} soft`].filter(Boolean).join(' · ') : undefined
+// "2 hard · 3 soft" (or "2 hard · 3 soft · 4 between drafts") for the open conflicts; shared wording with Home and Conflicts.
+const severityCounts = sidebarConflictCounts
 
 interface NavLink { to: string, label: string, icon: IconName, count?: number, tone?: 'accent' | 'bad', sub?: string }
 const groups = computed<{ label?: string, links: NavLink[] }[]>(() => [
@@ -87,7 +86,7 @@ const groups = computed<{ label?: string, links: NavLink[] }[]>(() => [
       { to: '/review', label: 'Review', icon: 'review', count: stats.value?.pending || undefined, tone: 'accent' },
       { to: '/canon', label: 'Canon', icon: 'canon', count: stats.value?.canon || undefined },
       { to: '/entities', label: 'Entities', icon: 'entities', count: entities.value?.length || undefined },
-      { to: '/conflicts', label: 'Conflicts', icon: 'conflicts', count: stats.value?.open_conflicts || undefined, tone: 'bad', sub: severityCounts(stats.value) },
+      { to: '/conflicts', label: 'Conflicts', icon: 'conflicts', count: stats.value?.open_conflicts || undefined, tone: hasOrdinaryOpenConflicts(stats.value) ? 'bad' : undefined, sub: severityCounts(stats.value) },
       { to: '/changes', label: 'Changes', icon: 'changes', count: stats.value?.changes || undefined },
       { to: '/tasks', label: 'Tasks', icon: 'tasks', count: stats.value?.open_tasks || undefined },
       { to: '/notes', label: 'Notes', icon: 'note', count: stats.value?.open_notes || undefined },
@@ -271,7 +270,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
         <span>Ask</span>
       </button>
       <button type="button" class="bottom-link" :aria-expanded="navOpen" aria-controls="sidebar" @click="navOpen = true">
-        <span class="bottom-icon"><UiIcon name="menu" :size="22" /><span v-if="stats?.open_conflicts" class="bottom-badge bad dot" /></span>
+        <span class="bottom-icon"><UiIcon name="menu" :size="22" /><span v-if="hasOrdinaryOpenConflicts(stats)" class="bottom-badge bad dot" /></span>
         <span>More</span>
         <span v-if="stats?.open_conflicts" class="sr-only">({{ counted(stats.open_conflicts, 'open conflict') }})</span>
       </button>
