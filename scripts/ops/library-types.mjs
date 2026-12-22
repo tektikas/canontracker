@@ -436,7 +436,11 @@ async function main() {
   const folderText = ref => (ref === null ? 'Unfiled' : ref.startsWith('new:') ? `the new folder of ${labelOf.get(ref)}` : labelOf.has(ref) ? `${ref} (${labelOf.get(ref)})` : ref)
 
   // The type plan: one group per target, in the order they are changed (Works by state, World, Research, Notes), skipping documents
-  // already there.
+  // already there. Refuse to unpublish any published Works document before sending any change.
+  const unpublishing = docs.filter(d => d.type === 'works' && d.work_state === 'published' && !(want.get(d.id).type === 'works' && want.get(d.id).work_state === 'published'))
+  if (unpublishing.length) {
+    fail(`${plural(unpublishing.length, 'published document')} would be unpublished (${unpublishing.map(d => `${d.id} ${shown(d.filename, d.name)}`).join(', ')}); this script refuses to unpublish. Unpublish in CanonTracker with a reason instead. Nothing was changed`)
+  }
   const groups = []
   for (const type of TYPES) for (const state of type === 'works' ? STATES : [null]) {
     const all = docs.filter(d => want.get(d.id).type === type && want.get(d.id).work_state === state)

@@ -45,7 +45,7 @@ assert.deepEqual(transcriptionHints([{ title: 'x', names: ['', '   '], facts: 3 
     pid: () => 'prj_test',
     newId: (prefix: string) => `${prefix}_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
   })
-  const { storeAudio, audioPath, recordingDir } = await import('../server/utils/audio.ts')
+  const { CHUNK_MS, MAX_AUDIO_MS, VOICE_REQUEST_MAX_BYTES, wavChunks, storeAudio, audioPath, recordingDir } = await import('../server/utils/audio.ts')
   const prevCwd = process.cwd()
   const work = mkdtempSync(join(tmpdir(), 'audio-store-check-'))
   process.chdir(work)
@@ -76,6 +76,36 @@ assert.deepEqual(transcriptionHints([{ title: 'x', names: ['', '   '], facts: 3 
   } finally {
     process.chdir(prevCwd)
     rmSync(work, { recursive: true, force: true })
+  }
+
+  // wavChunks (server/utils/audio.ts): largest 24 kHz piece + 64 KB form overhead stays under 25 MiB; 30 min → 10 pieces, 10 min → 4 pieces,
+  // and a cut falls in a silent gap placed in the last 15 s of a piece.
+  {
+    const rate = 24_000
+    assert.equal(CHUNK_MS, 3 * 60_000)
+    const maxPiece = 44 + Math.floor(rate * CHUNK_MS / 1000) * 2
+    assert.equal(VOICE_REQUEST_MAX_BYTES, 26_214_400)
+    assert.ok(maxPiece + 64 * 1024 < VOICE_REQUEST_MAX_BYTES,
+      `largest 24 kHz piece (${maxPiece}) + 64 KB must stay under ${VOICE_REQUEST_MAX_BYTES}`)
+    const thirtyMin = { rate, data: Buffer.alloc(MAX_AUDIO_MS / 1000 * rate * 2), duration_ms: MAX_AUDIO_MS }
+    const chunks = [...wavChunks(thirtyMin)]
+    assert.equal(chunks.length, 10)
+    assert.deepEqual(chunks.map(c => c.offset_ms), Array.from({ length: 10 }, (_, i) => i * CHUNK_MS))
+    assert.ok(chunks.every(c => c.file.length + 64 * 1024 < VOICE_REQUEST_MAX_BYTES), 'every piece + 64 KB stays under 25 MiB')
+    assert.equal(chunks.reduce((n, c) => n + c.file.length - 44, 0), thirtyMin.data.length, 'no PCM lost or doubled')
+
+    // 10 min WAV with loud tone and a 500 ms silent gap at 172.0–172.5 s (inside the last 15 s of piece 1): 4 pieces, cut inside the gap.
+    const r16 = 16_000
+    const tenMinData = Buffer.alloc(10 * 60 * r16 * 2)
+    const samples = new Int16Array(tenMinData.buffer, tenMinData.byteOffset, 10 * 60 * r16)
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.round(Math.sin(i / 7) * 8000)
+    samples.fill(0, 172 * r16, Math.round(172.5 * r16))
+    const tenChunks = [...wavChunks({ rate: r16, data: tenMinData, duration_ms: 10 * 60_000 })]
+    assert.equal(tenChunks.length, 4, '10 min WAV splits into 4 pieces')
+    assert.ok(tenChunks[1]!.offset_ms >= 172_000 && tenChunks[1]!.offset_ms <= 172_500,
+      `first cut landed at ${tenChunks[1]!.offset_ms} ms, expected inside silent gap 172000..172500 ms`)
+    assert.ok(tenChunks.every(c => c.duration_ms <= CHUNK_MS), 'no piece exceeds CHUNK_MS')
+    assert.equal(tenChunks.reduce((n, c) => n + c.file.length - 44, 0), tenMinData.length, 'no overlap or lost PCM')
   }
 }
 

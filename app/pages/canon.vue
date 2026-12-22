@@ -252,6 +252,8 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
               <UiBadge v-if="groupBy !== 'kind'" class="kb">{{ f.kind }}</UiBadge>
               <span class="text">{{ plain(f) }}</span>
               <span class="flags">
+                <UiBadge v-if="f.locked && f.locked_source" tone="accent" data-test="published-lock">Published in {{ f.locked_source.title }}</UiBadge>
+                <UiBadge v-if="f.override_of" tone="pencil">From {{ f.override_of.start_label }} on</UiBadge>
                 <UiBadge v-if="f.recheck === 'outdated'" tone="bad" dot>Evidence outdated</UiBadge>
                 <UiBadge v-else-if="f.recheck === 'unchanged'" tone="warn">Source updated</UiBadge>
                 <UiBadge v-if="f.origin === 'sample'" tone="pencil" title="Sample canon (preloaded): its quote is verified, but no person reviewed or decided it.">Sample</UiBadge>
@@ -261,7 +263,7 @@ const successor = (id: string) => [...(canon.value ?? []), ...(superseded.value 
               </span>
             </button>
             <div v-if="open.has(f.id)" class="more">
-              <div class="row">
+              <div v-if="f.time_label || f.version > 1 || f.origin === 'sample'" class="row">
                 <UiBadge v-if="f.time_label" :tone="f.precision === 'approximate' ? 'warn' : 'neutral'">{{ calendar.factLabel(f) }}</UiBadge>
                 <UiBadge v-if="f.version > 1">v{{ f.version }}</UiBadge>
                 <UiBadge v-if="f.origin === 'sample'" tone="pencil">Sample canon (preloaded)</UiBadge>

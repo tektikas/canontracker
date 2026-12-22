@@ -28,10 +28,14 @@ export function useStoryCalendar(timeline?: MaybeRefOrGetter<string | null | und
   return {
     cal,
     version: () => entry.value.version,
+    versionFor: (t?: string | null) => resolve(me.value, t).version,
     label: <T extends string | null | undefined>(text: T) => calendarText(text, cal.value),
     toStory: (typed: string) => storyTime(typed, cal.value),
+    toStoryOn: (t: string | null | undefined, typed: string) => storyTime(typed, forTimeline(t)),
     example: (clock = true) => calendarExample(cal.value, clock),
+    exampleOn: (t?: string | null, clock = true) => calendarExample(forTimeline(t), clock),
     hint: () => calendarTimeHint(cal.value),
+    hintOn: (t?: string | null) => calendarTimeHint(forTimeline(t)),
     dayName: (day: number) => formatDay(day, cal.value),
     // How the timeline's axis reads, for its description.
     axisNote: () => (isDays(cal.value) ? 'Day 1 starts at 00:00; earlier days are D0, D-1, …' : `Day 1 is ${formatDay(1, cal.value)}; each day starts at 00:00`),

@@ -1,9 +1,19 @@
-// Review is one page scroll, with no scroll box inside it: node scripts/review-view-probe.mjs <baseUrl> [<evidence dir>]
-// From Umur (5 Dec 2026): "the Review screen has scroll areas stacked inside scroll areas and is unusable". In a headless browser at
-// 360×800, 412×915, 840×900 and 1280×800 on a long queue (Sherlock Holmes, 409 pending) this checks that
-// - the page is the only vertical scroller: no element has computed overflow auto/scroll with content past its box, on /review as
-//   opened, with the source context widened, with Filters open, with the Bulk accept… menu open; and with the confirmation dialog
-//   open the dialog's own body is the one scroller and nothing inside it scrolls (the list of 409 is in the sheet's flow);
+// Review scroll behaviour: node scripts/review-view-probe.mjs <baseUrl> [<evidence dir>]
+// From Umur (5 Dec 2026): "the Review screen has scroll areas stacked inside scroll areas and is unusable".
+// From Umur (6 Dec 2026): on desktop, scrolling the right-hand queue must not move the candidate and source on the left.
+// In a headless browser at 360×800, 412×915, 840×900, 1280×800 and 1280×600 on a long queue (Sherlock Holmes, 409 pending) this
+// checks that
+// - at 1100px and below (phones and tablet), the page is the only vertical scroller: no element has computed overflow auto/scroll
+//   with content past its box, on /review as opened, with the source context widened, with Filters open, with the Bulk accept… menu
+//   open, after Show 30 more, and with Edit & accept open;
+// - on wide screens (min-width: 1101px: 1280×800 and 1280×600), the queue panel sticks in the right column and .q-body is the ONLY
+//   element that scrolls on its own (no nested scroller); real wheel events over the queue move only the list (never window.scrollY,
+//   the card or the source, even past the list's end); real wheel events over the source move the page while the stuck queue stays
+//   fully in the window with its top and list scrollTop unchanged; J/K 15 times, ?fact= deep links and Accept from a scrolled list
+//   keep the open row inside .q-body; clicking a visible row does not move the list; Bulk accept… and Filters work from a scrolled
+//   list (visible and clickable via elementFromPoint); 1280×600 keeps a usable list height;
+// - with the confirmation dialog open, the dialog's own body is the one scroller and nothing inside it scrolls (the list of 409 is
+//   in the sheet's flow), and the page behind does not scroll;
 // - the source context is a few passages in the page's flow, "Show more context" widens it and "Show less" folds it back;
 // - the decide bar is one short row (≤ 80 px, 44 px buttons on touch widths; Accept's meaning one line in it, c192f), fully
 //   inside the window on a card taller than the window, only on screen while the card is, and never over the queue header or the
@@ -12,12 +22,11 @@
 //   top was off the window, and the bar does not move after it settles; the confirmation toast sits above the bar;
 // - the queue shows 30 rows and "Show 30 more" adds rows; the open candidate's row is shown past the slice (?fact= deep link);
 // - Edit & accept: the Note field sits above the bar; J/K/E/R and Esc still work on a wide screen;
-// - (attempt 2) at 1100px and below the source sits directly under the card, the queue after it; on a wide screen the card stays on
-//   screen while the queue is scrolled 1,500px, and stops being sticky when it is taller than the window; A with the card out of
-//   sight only brings it back; the clamped source holds the cited words, a long passage is cut around them, one "Show more
-//   context" adds at most ~1,700px at phone widths, and "Show less" stays in the window while the source is open; the page
-//   does not scroll under an open dialog; "Show 30 more" always adds 30, K from a far candidate never grows the slice; the
-//   Statement box of Edit & accept grows to its text. A filter that runs no scenario fails.
+// - at 1100px and below the source sits directly under the card, the queue after it; on a wide screen the card stays on screen
+//   while it fits and stops being sticky when it is taller than the window; A with the card out of sight only brings it back; the
+//   clamped source holds the cited words, a long passage is cut around them, one "Show more context" adds at most ~1,700px at phone
+//   widths, and "Show less" stays in the window while the source is open; "Show 30 more" always adds 30, K from a far candidate
+//   never grows the slice; the Statement box of Edit & accept grows to its text. A filter that runs no scenario fails.
 // Needs Playwright (playwright-core) and a Chromium. Neither found = one SKIP line and exit 0 (exit 1 with REVIEW_VIEW_REQUIRED=1),
 // never a silent pass. Playwright is looked up in the project, then in PLAYWRIGHT_MODULE (a directory holding `playwright-core`), then
 // next to a global `playwright-cli`; CHROMIUM_PATH / CHROMIUM_ARGS name the browser. Throwaway account; run on a server you started.
@@ -61,6 +70,7 @@ const SCREENS = [
   { name: 'phone-412', viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true },
   { name: 'tablet-840', viewport: { width: 840, height: 900 }, hasTouch: true },
   { name: 'desktop-1280', viewport: { width: 1280, height: 800 }, keys: true },
+  { name: 'desktop-1280x600', viewport: { width: 1280, height: 600 }, keys: true },
 ]
 const ROW = 25 // 1-based row to pick: inside the first 30, far enough down that the card is out of the window on a phone
 const POSITIONS = 10
@@ -78,7 +88,7 @@ const MEASURE = () => {
     if (!v && !h) continue
     const r = el.getBoundingClientRect()
     const sel = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].slice(0, 3).map(c => '.' + c).join('')
-    const item = { sel, v, h, height: Math.round(r.height), scrollH: el.scrollHeight }
+    const item = { sel, v, h, height: Math.round(r.height), scrollH: el.scrollHeight, isQueueBody: el.matches('.panel.queue > .q-body') }
     if (el.closest('.sidebar')) continue
     if (el.closest('dialog[open]')) dialogBoxes.push(item)
     else out.push(item)
@@ -111,13 +121,55 @@ async function scenario(screen) {
       await page.waitForLoadState('networkidle') // hydrated: a tap before that does nothing
     }
     await open()
+    const wide = screen.viewport.width > 1100
     const tap = (loc) => (screen.hasTouch ? loc.tap() : loc.click())
     const y = () => page.evaluate(() => Math.round(scrollY))
+    const qScroll = () => page.evaluate(() => Math.round(document.querySelector('.panel.queue > .q-body')?.scrollTop ?? 0))
     const noScrollers = async (label) => {
       const m = await page.evaluate(MEASURE)
-      check(`${label}: no element scrolls on its own, the page does`, m.boxes.length === 0 && m.page.scrollH > m.page.innerH, JSON.stringify(m))
+      if (wide) {
+        check(`${label}: only .q-body scrolls on its own (no nested scroller)`, m.boxes.length === 1 && m.boxes[0].isQueueBody && m.boxes[0].v && !m.boxes[0].h, JSON.stringify(m))
+      } else {
+        check(`${label}: no element scrolls on its own, the page does`, m.boxes.length === 0 && m.page.scrollH > m.page.innerH, JSON.stringify(m))
+      }
       return m
     }
+    const wheelOver = async (sel, totalY, steps = 5) => {
+      const pt = await page.evaluate((s) => {
+        const r = document.querySelector(s)?.getBoundingClientRect()
+        if (!r) return null
+        const top = Math.max(r.top + 8, 8)
+        const bottom = Math.min(r.bottom - 8, innerHeight - 8)
+        const left = Math.max(r.left + 8, 8)
+        const right = Math.min(r.right - 8, innerWidth - 8)
+        if (bottom <= top || right <= left) return null
+        return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) }
+      }, sel)
+      assert.ok(pt, `${sel} not visible in viewport for wheel`)
+      await page.mouse.move(pt.x, pt.y)
+      const step = Math.round(totalY / steps)
+      for (let i = 0; i < steps; i++) {
+        await page.mouse.wheel(0, step)
+        await page.waitForTimeout(40)
+      }
+      await page.waitForTimeout(150)
+    }
+    const rowVisibleInQueue = () => page.evaluate(() => {
+      const box = document.querySelector('.panel.queue > .q-body')?.getBoundingClientRect()
+      const row = document.querySelector('.queue-item[aria-current="true"]')
+      if (!box || !row) return { ok: false, reason: 'missing box or active row' }
+      const r = row.getBoundingClientRect()
+      return {
+        ok: r.top >= Math.max(box.top, 0) - 1 && r.bottom <= Math.min(box.bottom, innerHeight) + 1,
+        n: row.querySelector('.q-n')?.textContent?.trim(),
+        rTop: Math.round(r.top),
+        rBottom: Math.round(r.bottom),
+        boxTop: Math.round(box.top),
+        boxBottom: Math.round(box.bottom),
+        qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop),
+        scrollY: Math.round(scrollY),
+      }
+    })
 
     // What sits over the window: the phone top bar above, the bottom nav below. Everything is read in the page.
     const frame = () => page.evaluate(() => {
@@ -130,10 +182,21 @@ async function scenario(screen) {
     })
     const cardTop = () => page.evaluate(() => document.querySelector('[data-tour="candidate"]').getBoundingClientRect().top)
     const cardLabel = () => page.evaluate(() => document.querySelector('[data-tour="candidate"]')?.getAttribute('aria-label'))
+    // The server's answer moves the card on; how long that takes depends on the machine, so wait for it (≤ 5 s), not for a fixed time.
+    const labelChanges = async (was) => { const t = Date.now(); while (Date.now() - t < 5000 && (await cardLabel()) === was) await page.waitForTimeout(50); return Date.now() - t }
 
     // 1. As opened.
     await shot('1-opened')
     await noScrollers('/review as opened')
+    if (wide) {
+      const qGeom = await page.evaluate(() => {
+        const panel = document.querySelector('.panel.queue').getBoundingClientRect()
+        const body = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
+        const row = document.querySelector('.queue-item').getBoundingClientRect()
+        return { panelH: Math.round(panel.height), panelBottom: Math.round(panel.bottom), bodyH: Math.round(body.height), rowH: Math.round(row.height), vh: innerHeight }
+      })
+      check('wide screen: .q-body has a usable height (at least 3 rows and 250px)', qGeom.bodyH >= Math.max(250, qGeom.rowH * 3), JSON.stringify(qGeom))
+    }
     for (const t of ['candidate', 'decide', 'bulk']) check(`the tour target data-tour="${t}" is there`, (await page.locator(`[data-tour="${t}"]`).count()) > 0)
 
     // 2. The source context: a few passages in the page's flow, never a box.
@@ -226,7 +289,8 @@ async function scenario(screen) {
     const dm = await page.evaluate(MEASURE)
     const inList = await page.locator('dialog[open] .bulk-list li').count()
     check(`the confirmation lists ${inList} candidates`, inList > 300, `${inList}`)
-    check('the page behind it has no scroller of its own', dm.boxes.length === 0, JSON.stringify(dm.boxes))
+    if (wide) check('the page behind it has only .q-body as its scroller', dm.boxes.length === 1 && dm.boxes[0].isQueueBody, JSON.stringify(dm.boxes))
+    else check('the page behind it has no scroller of its own', dm.boxes.length === 0, JSON.stringify(dm.boxes))
     check('in the open dialog the sheet body is the one scroller and nothing inside it scrolls', dm.dialogBoxes.length === 1 && /ui-dialog-body/.test(dm.dialogBoxes[0].sel) && dm.dialogBoxes[0].v, JSON.stringify(dm.dialogBoxes))
     const lock = await page.evaluate(() => scrollY)
     await page.mouse.move(5, 300)
@@ -296,25 +360,176 @@ async function scenario(screen) {
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.waitForTimeout(150)
 
-    // 5b. Wide screen: the card stays on screen while the queue is scrolled (sticky while it fits).
-    if (screen.viewport.width > 1100) {
-      await page.evaluate(() => window.scrollTo(0, 0))
-      await page.evaluate(() => window.scrollBy(0, 1500))
-      await page.waitForTimeout(150)
+    // 5b. Wide screen: independent queue scroll with real wheel events, stuck queue while source scrolls, J/K, Accept, Bulk menu and Filters from scrolled list.
+    if (wide) {
+      await open()
+      const leftAndQueue = () => page.evaluate(() => {
+        const body = document.querySelector('.panel.queue > .q-body')
+        const br = body.getBoundingClientRect()
+        const firstRow = [...body.querySelectorAll('.queue-item')].find(el => el.getBoundingClientRect().bottom > br.top + 4)
+        const card = document.querySelector('[data-tour="candidate"]').getBoundingClientRect()
+        const passage = document.querySelector('.reader-panel .passage').getBoundingClientRect()
+        const qPanel = document.querySelector('.panel.queue').getBoundingClientRect()
+        return {
+          scrollY: Math.round(scrollY),
+          cardTop: Math.round(card.top),
+          passageTop: Math.round(passage.top),
+          qPanelTop: Math.round(qPanel.top),
+          qPanelBottom: Math.round(qPanel.bottom),
+          qPos: getComputedStyle(document.querySelector('.panel.queue')).position,
+          qScrollTop: Math.round(body.scrollTop),
+          qClientH: body.clientHeight,
+          qScrollH: body.scrollHeight,
+          firstRow: firstRow?.querySelector('.q-n')?.textContent?.trim() ?? null,
+          vh: innerHeight,
+        }
+      })
+
+      // a. Wheel over the queue 1,500px: page, card and source passage do not move; queue's first visible row changes.
+      const beforeW = await leftAndQueue()
+      if (screen.name === 'desktop-1280') await shot('before-wheel')
+      await wheelOver('.panel.queue > .q-body', 1500, 5)
+      const afterW = await leftAndQueue()
+      if (screen.name === 'desktop-1280') await shot('after-wheel')
+      check('wheel over queue 1,500px: window.scrollY, card top and source passage top are unchanged', afterW.scrollY === beforeW.scrollY && Math.abs(afterW.cardTop - beforeW.cardTop) <= 1 && Math.abs(afterW.passageTop - beforeW.passageTop) <= 1, JSON.stringify({ beforeW, afterW }))
+      check('wheel over queue 1,500px: queue scrolled and its first visible row changed', afterW.qScrollTop > beforeW.qScrollTop + 200 && afterW.firstRow !== beforeW.firstRow && Number(afterW.firstRow) > Number(beforeW.firstRow), JSON.stringify({ beforeW, afterW }))
+
+      // b. Keep wheeling at the end of the list: the page still does not move.
+      await wheelOver('.panel.queue > .q-body', 5000, 8)
+      await wheelOver('.panel.queue > .q-body', 1500, 5)
+      const atEnd = await leftAndQueue()
+      check('wheeling past the end of the list: .q-body reached its end and the page still did not move', atEnd.qScrollTop + atEnd.qClientH >= atEnd.qScrollH - 2 && atEnd.scrollY === beforeW.scrollY && Math.abs(atEnd.cardTop - beforeW.cardTop) <= 1 && Math.abs(atEnd.passageTop - beforeW.passageTop) <= 1, JSON.stringify({ beforeW, atEnd }))
+
+      // c. Wheel over the source text: the page moves, the stuck queue's top and list scrollTop are unchanged, and the queue stays fully in the window.
+      await wheelOver('.panel.queue > .q-body', -300, 2) // mid-list, not pinned to either end
+      for (let i = 0; i < 3; i++) await page.locator('.reader-panel button', { hasText: /^Show more context/ }).click()
+      await page.evaluate(() => window.scrollTo(0, 0)) // clicking Show more scrolled to the reader's foot; start wheeling from the top
+      await page.waitForTimeout(100)
+      await wheelOver('.reader-panel', 400, 2)
+      const stuck1 = await leftAndQueue()
+      await wheelOver('.reader-panel .reader', 1000, 4)
+      const stuck2 = await leftAndQueue()
+      check('wheel over source text: page moves, stuck queue top and list scrollTop stay unchanged, queue stays fully in the window', stuck1.scrollY > 0 && stuck2.scrollY > stuck1.scrollY + 200 && stuck2.qPos === 'sticky' && Math.abs(stuck2.qPanelTop - stuck1.qPanelTop) <= 1 && Math.abs(stuck2.qScrollTop - stuck1.qScrollTop) <= 1 && stuck2.qPanelTop >= -1 && stuck2.qPanelBottom <= stuck2.vh + 1, JSON.stringify({ stuck1, stuck2 }))
       const gp = await geometry()
-      check('the card (quote and buttons) is still on screen after the queue is scrolled 1,500px', (await sticky()) === 'sticky' && gp.cardTop >= -1 && gp.cardBottom <= gp.vh + 1 && gp.barBottom <= gp.vh && gp.hit.every(Boolean), JSON.stringify(gp))
-      await shot('5b-card-pinned')
+      if (gp.cardH + 120 < gp.vh) check('the card (quote and buttons) is still on screen after the source is scrolled', (await sticky()) === 'sticky' && gp.cardTop >= -1 && gp.barBottom <= gp.vh && gp.hit.every(Boolean), JSON.stringify(gp))
+      await noScrollers('after wheeling queue and source')
+
+      // e1. J/K 15 times: open row stays inside .q-body's visible area and window.scrollY never moves.
+      await open()
+      const yJK = await y()
+      let jkBad = []
+      let maxQScroll = 0
+      for (let i = 0; i < 15; i++) {
+        await page.keyboard.press('j')
+        await page.waitForTimeout(40)
+        const v = await rowVisibleInQueue()
+        if (v.qScroll > maxQScroll) maxQScroll = v.qScroll
+        if (!v.ok || v.scrollY !== yJK) jkBad.push(`J#${i + 1}:${JSON.stringify(v)}`)
+      }
+      for (let i = 0; i < 15; i++) {
+        await page.keyboard.press('k')
+        await page.waitForTimeout(40)
+        const v = await rowVisibleInQueue()
+        if (!v.ok || v.scrollY !== yJK) jkBad.push(`K#${i + 1}:${JSON.stringify(v)}`)
+      }
+      check('J/K 15 times: open row stays inside .q-body, .q-body scrolled for lower rows, page did not move', jkBad.length === 0 && maxQScroll > 0, jkBad.slice(0, 4).join(' ; ') || `maxQScroll=${maxQScroll}`)
+
+      // e2. Accept from a scrolled list: clicking a visible row does not move the list; Accept keeps list place and shows the new open row.
+      await open()
+      await wheelOver('.panel.queue > .q-body', 900, 3)
+      const qBeforePick = await qScroll()
+      const yBeforePick = await y()
+      const visibleVerified = await page.evaluate(() => {
+        const br = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
+        const top = Math.max(br.top, 0)
+        const bottom = Math.min(br.bottom, innerHeight)
+        const items = [...document.querySelectorAll('.queue-item')]
+        for (let i = 0; i < items.length; i++) {
+          const el = items[i]
+          const r = el.getBoundingClientRect()
+          if (r.top >= top + 4 && r.bottom <= bottom - 4 && !el.querySelector('.badge.bad')) return i
+        }
+        return -1
+      })
+      assert.ok(visibleVerified >= 0, 'expected a visible verified row in scrolled .q-body')
+      await rows.nth(visibleVerified).click()
+      await page.waitForTimeout(200)
+      const qAfterPick = await qScroll()
+      check('clicking a visible row in a scrolled list does not move .q-body or the page', Math.abs(qAfterPick - qBeforePick) <= 1 && (await y()) === yBeforePick, `qScroll ${qBeforePick}->${qAfterPick}, y ${yBeforePick}->${await y()}`)
+      const labelBeforeAccept = await cardLabel()
+      await page.locator('[data-tour="candidate"] [data-tour="decide"] button', { hasText: /^Accept/ }).first().click()
+      const acceptMs = await labelChanges(labelBeforeAccept)
+      await page.waitForTimeout(550) // past row leave animation
+      const afterAcceptVis = await rowVisibleInQueue()
+      check('Accept from a scrolled list: next candidate opened, open row stays inside .q-body, list kept its place and page did not move', (await cardLabel()) !== labelBeforeAccept && afterAcceptVis.ok && afterAcceptVis.qScroll > 100 && Math.abs(afterAcceptVis.qScroll - qAfterPick) <= 100 && afterAcceptVis.scrollY === yBeforePick, JSON.stringify({ qAfterPick, afterAcceptVis, acceptMs }))
+
+      // e3. Bulk accept… menu from a scrolled list is visible and clickable (elementFromPoint) without moving the page or list.
+      const yBeforeBulk = await y()
+      const qBeforeBulk = await qScroll()
+      await page.locator('.q-bulk-btn').click()
+      await page.waitForSelector('.q-bulk-menu')
+      await page.waitForTimeout(100)
+      const bulkHit = await page.evaluate(() => {
+        const menu = document.querySelector('.q-bulk-menu')
+        const choice = menu?.querySelector('.bulk-choice')
+        const close = menu?.querySelector('.bulk-close')
+        if (!menu || !choice || !close) return null
+        const hitOk = (el) => {
+          const r = el.getBoundingClientRect()
+          const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          return r.top >= 0 && r.bottom <= innerHeight && !!h && (h === el || el.contains(h))
+        }
+        const mr = menu.getBoundingClientRect()
+        return { inWindow: mr.top >= 0 && mr.bottom <= innerHeight, choiceOk: hitOk(choice), closeOk: hitOk(close), scrollY: Math.round(scrollY), qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop) }
+      })
+      check('Bulk accept menu from a scrolled list: visible, clickable (elementFromPoint), page and list did not move', !!bulkHit && bulkHit.inWindow && bulkHit.choiceOk && bulkHit.closeOk && bulkHit.scrollY === yBeforeBulk && Math.abs(bulkHit.qScroll - qBeforeBulk) <= 1, JSON.stringify({ yBeforeBulk, qBeforeBulk, bulkHit }))
+      await page.locator('.q-bulk-menu .bulk-close').click()
+      await page.waitForSelector('.q-bulk-menu', { state: 'detached' })
+
+      // e4. Opening Filters from a scrolled list brings them into view inside .q-body (visible and clickable) without moving the page.
+      const yBeforeFilters = await y()
+      check('list is still scrolled before opening Filters', (await qScroll()) > 100, `qScroll=${await qScroll()}`)
+      await page.locator('.q-filter-toggle').click()
+      await page.waitForSelector('#q-filters', { state: 'visible' })
+      await page.waitForTimeout(100)
+      const filtersHit = await page.evaluate(() => {
+        const box = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
+        const flt = document.querySelector('#q-filters')
+        const sel = flt?.querySelector('select')
+        if (!flt || !sel) return null
+        const fr = flt.getBoundingClientRect()
+        const sr = sel.getBoundingClientRect()
+        const hit = document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2)
+        return { inBox: fr.top >= box.top - 1 && sr.bottom <= box.bottom + 1, inWindow: sr.top >= 0 && sr.bottom <= innerHeight, hitOk: !!hit && (hit === sel || sel.contains(hit)), scrollY: Math.round(scrollY), qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop) }
+      })
+      check('Filters from a scrolled list: brought into view inside .q-body, clickable (elementFromPoint), page did not move', !!filtersHit && filtersHit.inBox && filtersHit.inWindow && filtersHit.hitOk && filtersHit.scrollY === yBeforeFilters, JSON.stringify({ yBeforeFilters, filtersHit }))
+      await page.locator('.q-filter-toggle').click()
       await page.evaluate(() => window.scrollTo(0, 0))
     }
 
     // 6. A row far down: its candidate opens and the card's top is in view.
-    await page.evaluate((n) => document.querySelectorAll('.queue-item')[n - 1].scrollIntoView({ block: 'center' }), ROW)
+    if (wide) {
+      await open()
+      for (let i = 0; i < 12; i++) {
+        const vis = await page.evaluate((n) => {
+          const br = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
+          const r = document.querySelectorAll('.queue-item')[n - 1].getBoundingClientRect()
+          return r.top >= br.top + 4 && r.bottom <= Math.min(br.bottom, innerHeight) - 4
+        }, ROW)
+        if (vis) break
+        await wheelOver('.panel.queue > .q-body', 200, 1)
+      }
+    } else {
+      await page.evaluate((n) => document.querySelectorAll('.queue-item')[n - 1].scrollIntoView({ block: 'center' }), ROW)
+    }
     await page.waitForTimeout(100)
     const row = rows.nth(ROW - 1)
     const rowText = (await row.locator('.q-text').textContent()).trim()
     const y0 = await y()
+    const q0 = wide ? await qScroll() : 0
     const fr = await frame()
-    check(`row ${ROW} is below the card's top before the click`, (await cardTop()) < fr.top || y0 > 0, `scrollY ${y0}`)
+    if (wide) check(`row ${ROW} reached inside .q-body without moving the page`, q0 > 0 && y0 === 0, `qScroll ${q0}, scrollY ${y0}`)
+    else check(`row ${ROW} is below the card's top before the click`, (await cardTop()) < fr.top || y0 > 0, `scrollY ${y0}`)
     await tap(row)
     await page.waitForTimeout(400)
     const ct = await cardTop()
@@ -322,6 +537,7 @@ async function scenario(screen) {
     check('the card top is in view, below the top bar', ct >= fr.top - 1 && ct < fr.floor - 100, `card top ${ct}, frame ${JSON.stringify(fr)}`)
     check('the card has focus after the tap', await page.evaluate(() => document.activeElement?.matches('[data-tour="candidate"]')))
     check('the selected row is the one clicked', (await page.locator('.queue-item[aria-current="true"] .q-text').textContent()).trim() === rowText)
+    if (wide) check(`clicking row ${ROW} kept .q-body and the page still`, Math.abs((await qScroll()) - q0) <= 1 && (await y()) === y0, `qScroll ${q0}->${await qScroll()}, scrollY ${y0}->${await y()}`)
     await shot('6-row-picked')
 
     // 7. Accept: the next card's top is in view; the page moves only if the top was off the window; the bar settles.
@@ -378,6 +594,10 @@ async function scenario(screen) {
     check('?fact= opens that candidate', /^Candidate \d+ of/.test((await cardLabel()) ?? '') && (await page.locator('[data-tour="candidate"]').getAttribute('data-fact')) === far.id)
     const rowsFar = await rows.count()
     check('its row is shown though it is past the first 30', rowsFar === 31 && (await page.locator('.queue-item[aria-current="true"]').count()) === 1, `${rowsFar} rows`)
+    if (wide) {
+      const farVis = await rowVisibleInQueue()
+      check('?fact= far candidate: its row is scrolled into view inside .q-body without moving the page', farVis.ok && farVis.scrollY === 0, JSON.stringify(farVis))
+    }
     await noScrollers('with a far candidate open')
     // Show 30 more always adds 30, also when the open row already sits just past the slice.
     await open(`/review?fact=${pending[45].id}`) // a few were decided above, so this sits just past row 30
@@ -393,7 +613,8 @@ async function scenario(screen) {
       const n401 = await num()
       await page.keyboard.press('k')
       await page.waitForTimeout(600) // the row that leaves fades out first
-      check('K from a far candidate moves the open row without growing the slice', r0 === 31 && (await rows.count()) === 31 && (await num()) === n401 - 1, `${r0} -> ${await rows.count()} ${n401} -> ${await num()}`)
+      const kVis = wide ? await rowVisibleInQueue() : { ok: true }
+      check('K from a far candidate moves the open row without growing the slice', r0 === 31 && (await rows.count()) === 31 && (await num()) === n401 - 1 && kVis.ok, `${r0} -> ${await rows.count()} ${n401} -> ${await num()} ${JSON.stringify(kVis)}`)
     }
     // Denser rows: a row of the same document as the one above leaves its source line out.
     await open()
@@ -481,7 +702,9 @@ async function scenario(screen) {
       await page.keyboard.press('r')
       check('r opens Reject', await page.locator('[data-tour="candidate"] form input[list="reject-reasons"]').isVisible())
       await page.keyboard.press('Escape')
+      const beforeA = await cardLabel()
       await page.keyboard.press('a')
+      await labelChanges(beforeA)
       await page.waitForTimeout(500)
       check('a accepts and opens the next candidate', (await cardLabel()) !== n0 || (await page.locator('p.last').textContent()).includes('Accepted'))
     }
@@ -588,6 +811,10 @@ async function bulkFlagsScenario() {
       await page.goto('/review')
       await page.waitForSelector('.queue-item')
       await page.waitForLoadState('networkidle')
+      if (shots && vp.name === 'mobile-390') {
+        mkdirSync(shots, { recursive: true })
+        await page.screenshot({ path: join(shots, `mobile-${vp.viewport.width}x${vp.viewport.height}-opened.png`) })
+      }
       const bulkBtn = page.locator('.q-bulk-btn')
       await bulkBtn.scrollIntoViewIfNeeded()
       await (vp.hasTouch ? bulkBtn.tap() : bulkBtn.click())

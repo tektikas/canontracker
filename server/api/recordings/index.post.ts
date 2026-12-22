@@ -24,7 +24,10 @@ export default defineEventHandler(async (event) => {
     const scriptKey = scriptKeyOf(field('script_document_id'))
     const name = file.filename.replace(/^.*[\\/]/, '').slice(0, 200)
     const wav = await toMuseWav(file.path, name)
-    // background=1 (the web uploader): the transcript is stored when transcription returns; extraction runs after the response.
-    return { results: [await importRecording(name, wav, { folderId, scriptKey, target: { type: 'recording', id: wav.sha256 }, background: field('background') === '1' })] }
+    const background = field('background') === '1'
+    const run = () => importRecording(name, wav, { folderId, scriptKey, target: { type: 'recording', id: wav.sha256 }, background })
+    // background=1 (the web uploader): keep the answer alive while transcription runs; extraction queues after it is stored.
+    if (background) return keepAliveJson(event, async () => ({ results: [await run()] }), error => ({ results: [{ filename: name, status: 'error', error }] }))
+    return { results: [await run()] }
   })
 })

@@ -78,7 +78,7 @@ export default [
       {
         title: 'Keeps your place',
         points: [
-          'Review is one page and the page is the only thing that scrolls: nothing scrolls inside a box of its own. On a wide screen the candidate and its source run down the left and the queue down the right, and the candidate stays on screen while you scroll the queue, as long as it fits in the window (with a form open it scrolls with the page). On a phone or tablet it is one column: the candidate, then its source, then the queue.',
+          'On a wide screen, the candidate and its source scroll with the page on the left while the queue scrolls on its own on the right: browsing the queue doesn’t move the text, and reading the source doesn’t move the queue. While the candidate fits in the window it stays on screen as you read the source under it (with a form open it scrolls with the page). On a phone or tablet Review is one column and only the page scrolls: the candidate, then its source, then the queue.',
           '**Accept**, **Edit & accept** and **Reject…** stay at the bottom of the window while any of the candidate is on screen, so they are always in reach, even on a long card.',
           'Pick a candidate in the queue and the page scrolls to the top of its card. If the card is out of sight, `A`, `E` and `R` only bring it back into view first, so you always see the quote you decide on. After **Accept**, **Edit & accept** or **Reject…** the next candidate opens; the page scrolls to its top only if that top was off the window, and stays put otherwise. A short confirmation (**Accepted into canon**, **Rejected**) appears above the buttons and goes away on its own. While a dialog such as the **Bulk accept…** confirmation is open, the page behind it stays still.',
           'The queue shows 30 candidates at a time; **Show 30 more** adds the next 30 and says how many are left. The candidate you have open is always listed.',
@@ -182,6 +182,7 @@ export default [
         points: [
           'Only facts a person accepted, plus a sample project’s preloaded canon, which is marked **Sample**.',
           'Every fact has at least one quote that appears word for word in its source.',
+          'Facts cited from a **Published** chapter or scene show a “Published in …” badge and cannot be overwritten directly. Translating a locked fact keeps the published original as canon and stores the translation beside it.',
           'Canon changes only through Review (new facts) and Changes (rewrites). A fact whose evidence went out of date stays in canon until someone proposes a change.',
         ],
       },
@@ -314,6 +315,7 @@ export default [
           'A merge is a decision that two names are one: canon facts and later candidates under the old name move to the kept page. See [Merges](/help/merges).',
           'A page that canon still names can’t be deleted, because it would come straight back; merge it instead.',
           'Image generation may not be available on every instance; uploading always works.',
+          'The image AI may decline requests because of its content rules — blood, nudity, intimacy and drugs are often declined: describe the appearance, clothes or setting instead, or upload your own picture.',
         ],
       },
     ],
@@ -435,6 +437,16 @@ export default [
           'Every item carries its path, its evidence and a rationale.',
           'An empty result reads “no impact found”: nothing was found within 2 hops, which is not a guarantee that nothing is affected.',
           'If a merge changes the names involved after the analysis ran, the proposal says **Impact out of date.** and can’t be accepted until you select **Re-run analysis**. See [Change impact](/help/change-impact).',
+        ],
+      },
+      {
+        title: 'Changing published canon',
+        points: [
+          'A fact citing a **Published** chapter or scene cannot be overwritten directly. On Changes, choose **It changes from here on** (keeps the published fact untouched and adds the new fact beside it from a story time, a timeline or a document on, with an optional explanation) or **We read the text wrong** (replaces the old reading using a quote that appears word for word in the published document).',
+          'A published fact and its “from here on” update are linked on both facts, shown together in Ask and exports, and never reported as a conflict of each other.',
+          'Reverting **It changes from here on** takes back only the added fact, leaving the published fact untouched. A normal change applied before a document was published cannot be reverted directly once published.',
+          'Accepting a candidate, adding a fact or accepting a change that contradicts published canon warns you first and asks you to confirm; confirmed clashes open a conflict right away. Bulk accept skips candidates that contradict published canon.',
+          'Every conflict shows which side is published and which source stands by precedence (between two published works, the earlier in reading order). Precedence is for reference only: you still decide.',
         ],
       },
       {

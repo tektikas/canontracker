@@ -57,6 +57,10 @@ function present(f: FullFact, cals: Calendars) {
     ...(f.speaker ? { speaker: f.speaker } : {}), // a claim's speaker (c184); left out elsewhere so other answers read as before
     ...timeFields(f.time_label, cals.forFact(f)), version: f.version, origin: f.origin, // 'sample' = preloaded with a sample project, no person decided it
     support_lost: f.support_lost,
+    ...(f.locked ? { locked: true, locked_source: f.locked_source } : {}),
+    ...(f.override_of ? { override_of: f.override_of } : {}),
+    ...(f.overridden_by.length ? { overridden_by: f.overridden_by } : {}),
+    ...(f.translated_statement ? { translated_statement: f.translated_statement, translated_language: f.translated_language } : {}),
     // c206: Create entity stored this sentence once; also_on = the other pages it shows on as a link, kept_on = the page that keeps it.
     ...(f.also_on.length ? { kept_on: f.kept_on, also_on: f.also_on } : {}),
     evidence: f.evidence.filter(e => e.verified).map(cite),
@@ -69,7 +73,14 @@ function present(f: FullFact, cals: Calendars) {
 // row of /api/facts and cite() above (card c180), so a cited id never travels with another version's title or type.
 const brief = (f: FullFact, cals: Calendars) => {
   const e = f.evidence.find(x => x.verified)
-  return { fact_id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)), source: e ? { quote: e.quote, document_id: e.document_id, file: e.document_filename, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, source: e.source } : null }
+  return {
+    fact_id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)),
+    ...(f.locked ? { locked: true, locked_source: f.locked_source } : {}),
+    ...(f.override_of ? { override_of: f.override_of } : {}),
+    ...(f.overridden_by.length ? { overridden_by: f.overridden_by } : {}),
+    ...(f.translated_statement ? { translated_statement: f.translated_statement, translated_language: f.translated_language } : {}),
+    source: e ? { quote: e.quote, document_id: e.document_id, file: e.document_filename, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, source: e.source } : null,
+  }
 }
 
 const terms = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 2))]
@@ -235,7 +246,14 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const hits = scope.timeline ? seen(searchCanon(query, Infinity)).slice(0, limit ?? 10) : searchCanon(query, limit ?? 10)
     const cals = calendars()
     return reply({ status: hits.length ? 'ok' : 'unknown', query, ...(hits.length ? {} : { message: UNKNOWN }),
-      facts: hits.map(f => ({ id: f.id, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object, ...(f.speaker ? { speaker: f.speaker } : {}), ...timeFields(f.time_label, cals.forFact(f)), origin: f.origin })) })
+      facts: hits.map(f => ({
+        id: f.id, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object,
+        ...(f.speaker ? { speaker: f.speaker } : {}), ...timeFields(f.time_label, cals.forFact(f)), origin: f.origin,
+        ...(f.locked ? { locked: true, locked_source: f.locked_source } : {}),
+        ...(f.override_of ? { override_of: f.override_of } : {}),
+        ...(f.overridden_by.length ? { overridden_by: f.overridden_by } : {}),
+        ...(f.translated_statement ? { translated_statement: f.translated_statement, translated_language: f.translated_language } : {}),
+      })) })
   })
 
   server.registerTool('ct_get_fact', {
@@ -535,12 +553,15 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
       .all(...(s === 'all' ? [pid()] : [pid(), s])) as unknown as ConflictRow[]
     const page = paginate(rows, at, limit ?? 50)
     const cals = calendars()
-    const row = (id: string) => useDb().prepare('select id, statement, time_label, t_from from facts where id = ? and project_id = ?').get(id, pid()) as { id: string, statement: string, time_label: string | null, t_from: number | null }
-    const stmt = (f: ReturnType<typeof row>) => ({ id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)) })
+    const factIds = [...new Set(page.items.flatMap(c => [c.left_fact_id, c.right_fact_id]))]
+    const fullFacts = factIds.length ? new Map(listFacts(`f.id in (select value from json_each(?))`, JSON.stringify(factIds)).map(f => [f.id, f])) : new Map<string, FullFact>()
+    const orderMap = page.items.length ? documentReadingOrder() : new Map<string, number>()
+    const medium = access().project.medium
+    const stmt = (f: FullFact) => ({ id: f.id, statement: f.statement, ...timeFields(f.time_label, cals.forFact(f)), ...(f.locked ? { locked: true, locked_source: f.locked_source } : {}) })
     return reply({ status_filter: s, count: page.total, next_cursor: page.next_cursor, conflicts: page.items.map((c) => {
-      const l = row(c.left_fact_id), r = row(c.right_fact_id)
+      const l = fullFacts.get(c.left_fact_id)!, r = fullFacts.get(c.right_fact_id)!
       return { id: c.id, rule: c.rule, severity: c.severity, origin: c.origin === 'model' ? 'model-suggested' : 'rule', status: c.status, confidence: c.confidence,
-        ...rationaleFields(c.rationale, cals.forPair(l, r)), left: stmt(l), right: stmt(r) }
+        ...rationaleFields(c.rationale, cals.forPair(l, r)), left: stmt(l), right: stmt(r), precedence: conflictPrecedence(l, r, orderMap, medium) }
     }) })
   })
 

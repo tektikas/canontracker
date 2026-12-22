@@ -1,5 +1,7 @@
 // ?timeline=main|<timeline id>: conflicts whose two facts that timeline sees. Every conflict carries timeline_id: the timeline its
-// pair is seen from (server/utils/timelines.ts pairTimeline; null when a later assignment separated them).
+// pair is seen from (server/utils/timelines.ts pairTimeline; null when a later assignment separated them), and precedence: which
+// side is published and which one stands (shared/utils/precedence.ts comparePrecedence; between two published Works the earlier
+// in reading order). Precedence decides nothing.
 export default defineEventHandler((event) => {
   const timeline = timelineFilter(getQuery(event).timeline)
   const view = timelineView()
@@ -11,11 +13,18 @@ export default defineEventHandler((event) => {
   // A rationale the rules wrote names story times as "D<day>": shown in the calendar of the timeline the pair is seen from
   // (server/utils/calendar.ts forPair; stored text unchanged).
   const cals = calendars(pid(), view)
-  return conflicts.map(c => ({
-    ...c,
-    rationale: calendarText(c.rationale, cals.forPair(facts.get(c.left_fact_id)!, facts.get(c.right_fact_id)!)),
-    left: facts.get(c.left_fact_id)!, // facts are never deleted
-    right: facts.get(c.right_fact_id)!,
-    timeline_id: view.pairTimeline(facts.get(c.left_fact_id)!, facts.get(c.right_fact_id)!),
-  })).filter(c => !timeline || (view.visibleFrom(timeline, c.left) && view.visibleFrom(timeline, c.right)))
+  const orderMap = conflicts.length ? documentReadingOrder() : new Map<string, number>()
+  const medium = access().project.medium
+  return conflicts.map((c) => {
+    const left = facts.get(c.left_fact_id)!
+    const right = facts.get(c.right_fact_id)!
+    return {
+      ...c,
+      rationale: calendarText(c.rationale, cals.forPair(left, right)),
+      left, // facts are never deleted
+      right,
+      timeline_id: view.pairTimeline(left, right),
+      precedence: conflictPrecedence(left, right, orderMap, medium),
+    }
+  }).filter(c => !timeline || (view.visibleFrom(timeline, c.left) && view.visibleFrom(timeline, c.right)))
 })

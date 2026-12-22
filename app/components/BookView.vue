@@ -66,7 +66,7 @@ const anchorOf = computed(() => {
           <p v-else :class="p.kind"><EmText :text="p.text" /></p>
         </template>
         <p v-for="f in s.facts" :id="anchorOf.get(f.n) === `${c.id}\0${s.id}` ? f.n : undefined" :key="f.n" class="fact">
-          <span class="n">{{ f.n }}</span><span v-if="f.label" class="lab" :class="{ approx: f.approx }">{{ f.label }}</span>{{ f.statement }}<em v-if="f.sample" class="sample"> (sample canon)</em><em v-if="f.linked_from" class="linked"> (Linked from {{ f.linked_from }})</em><sup v-for="k in f.notes" :key="k" class="ref"><a :href="`#fn-${c.id}-${k}`">{{ k }}</a></sup>
+          <span class="n">{{ f.n }}</span><span v-if="f.label" class="lab" :class="{ approx: f.approx }">{{ f.label }}</span>{{ f.statement }}<em v-if="f.sample" class="sample"> (sample canon)</em><em v-if="f.linked_from || f.note_text" class="linked"><template v-if="f.note_text"> ({{ f.note_text }})</template><template v-if="f.linked_from"> (Linked from {{ f.linked_from }})</template></em><sup v-for="k in f.notes" :key="k" class="ref"><a :href="`#fn-${c.id}-${k}`">{{ k }}</a></sup>
         </p>
       </article>
       <ol v-if="c.notes.length" class="notes" aria-label="Notes">

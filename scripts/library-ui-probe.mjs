@@ -118,6 +118,18 @@ async function scenario(screen) {
     await open()
     await page.setInputFiles('input[type=file]', { name: 'S02.md', mimeType: 'text/markdown', buffer: asset('S02.md') })
     const dlg = page.locator('dialog[open]')
+    // Confirm in the type dialog. Taking Published off asks for a reason first (#802): until one is written the button stays off.
+    const confirmType = async () => {
+      const button = dlg.locator('[data-test=type-confirm]')
+      const why = dlg.locator('[data-test=unpublish-reason]')
+      if (await why.count()) {
+        check('unpublishing: the button stays off until a reason is written', await button.isDisabled())
+        await why.fill('Probe: pulled back for another edit')
+        unpublished++
+      }
+      await button.click()
+    }
+    let unpublished = 0
     await dlg.waitFor()
     check('upload asks the type, with the four types', (await dlg.locator('[data-test=type-pick] input[type=radio][name$="-type"]').count()) === 4
       && await dlg.getByText('Scene', { exact: true }).isVisible() && await dlg.getByText('World', { exact: true }).isVisible()
@@ -311,7 +323,7 @@ async function scenario(screen) {
     check('the change dialog says nothing about roles', !ROLE_WORDS.test(await dlg.innerText()), await dlg.innerText())
     await noScrollers('change-type dialog')
     await shot('change-type')
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
     await page.locator('.status-line', { hasText: 'Set 1 document to Notes' }).waitFor({ timeout: 15_000 })
     const status = await page.locator('.status-line').innerText()
     check('the status line names the type and the closed candidates', status.includes('Set 1 document to Notes.') && status.includes(`${apiPreview.closing} waiting candidate`), status)
@@ -343,7 +355,7 @@ async function scenario(screen) {
     await shot('bulk-sheet')
     const bulkWords = await dlg.locator('[data-test=type-preview]').innerText()
     check('the preview for two documents says 2 documents will change, and that the notes one is read again', bulkWords.includes('2 documents will be Scene · published') && /reads it again|AI reads/i.test(bulkWords), bulkWords)
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
     await page.locator('.status-line', { hasText: 'Set 2 documents to Scene · published' }).waitFor({ timeout: 15_000 })
     const after = await get('/api/documents')
     check('both are Scene · published in the API', after.every(d => d.type === 'works' && d.work_state === 'published'), JSON.stringify(after.map(d => [d.name, d.type, d.work_state])))
@@ -402,7 +414,8 @@ async function scenario(screen) {
     await dlg.waitFor()
     await tap(dlg.locator('[data-test=type-research]'))
     await dlg.getByText('will be Research', { exact: false }).waitFor()
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
+    check('taking Published off asked for a reason', unpublished === 1, String(unpublished))
     await page.locator('.status-line[role=alert]').waitFor({ timeout: 15_000 })
     const okLine = page.locator('.status-line[role=status]')
     check('a failed document shows with its reason', (await page.locator('.status-line[role=alert]').innerText()).includes(`“${lore.title}” didn’t change: Probe: this document could not be changed.`))
@@ -427,7 +440,7 @@ async function scenario(screen) {
     await dlg.waitFor()
     await dlg.locator('[data-test=type-works]').check()
     await dlg.getByText('will be Scene', { exact: false }).waitFor()
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
     await page.locator('[data-test=type-failed]').waitFor({ timeout: 15_000 })
     check('the document page shows a failed document with its reason', (await page.locator('[data-test=type-failed]').innerText()).includes('didn’t change: Probe: not changed.'))
     const okText = await page.locator('[data-test=type-ok]').innerText()
@@ -471,7 +484,7 @@ async function scenario(screen) {
     await dlg.waitFor()
     await dlg.locator('[data-test=type-notes]').check()
     await dlg.getByText('will be Notes', { exact: false }).waitFor()
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
     await page.locator('.status-line', { hasText: 'Set 1 document to Notes' }).waitFor({ timeout: 15_000 })
     const archStatus = await page.locator('.status-line').innerText()
     check('Archived on: the cleared-filter line shows', archStatus.includes('The type filter is cleared so you still see the change.'), archStatus)
@@ -488,7 +501,7 @@ async function scenario(screen) {
     await dlg.waitFor()
     await dlg.locator('[data-test=type-works]').check()
     await dlg.getByText('will be Scene', { exact: false }).waitFor()
-    await dlg.locator('[data-test=type-confirm]').click()
+    await confirmType()
     await page.locator('[data-test=type-ok]').waitFor({ timeout: 15_000 })
     await page.goBack()
     await page.waitForURL('**/library**')

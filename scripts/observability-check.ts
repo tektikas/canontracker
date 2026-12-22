@@ -64,6 +64,10 @@ assert.equal(tx.spans?.[0]?.description, 'GET https://x.test/api/public/share/[t
 for (const e of [{ statusCode: 401 }, { statusCode: 404 }, { status: 409 }, { statusCode: 302 }]) assert.equal(isClientError(e), true, JSON.stringify(e))
 for (const e of [{ statusCode: 500 }, { status: 503 }, new Error('x'), null, 'x', {}]) assert.equal(isClientError(e), false, JSON.stringify(e))
 assert.equal(scrubError({ request: { url: '/api/stats' } }, { originalException: Object.assign(new Error('Log in to continue.'), { statusCode: 401 }) }), null, '4xx dropped')
+for (const e of [
+  Object.assign(new Error('The image AI declined this request because of its content rules.'), { statusCode: 422, statusMessage: 'IMAGE_DECLINED', data: { code: 'IMAGE_DECLINED' } }),
+  { status: 422, data: { statusMessage: 'IMAGE_DECLINED', data: { code: 'IMAGE_DECLINED' } } },
+]) assert.equal(scrubError({ request: { url: '/api/images' } }, { originalException: e }), null, '422 IMAGE_DECLINED dropped')
 assert.deepEqual(scrubError({ request: { url: '/share/t?x=1' } }, { originalException: new Error('boom') }), { request: { url: '/share/[token]' } }, 'errors kept, scrubbed')
 // A model without a price (503 MODEL_UNPRICED) or a missing provider key (503 MODEL_NOT_CONFIGURED) is a configuration state, not a
 // crash: dropped on both sides, however the code arrives.

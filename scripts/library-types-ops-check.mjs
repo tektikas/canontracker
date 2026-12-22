@@ -700,5 +700,25 @@ const olderDocs = () => {
   check('fix-2 usage errors: no request at all', s.calls.length, 0)
 }
 
+// Published canon lock: library-types.mjs refuses to unpublish a published Works document (exit 1, zero writes sent).
+{
+  const docs = btcDocs()
+  docs.find(d => d.filename === 'k1-b1-sahne-1.md').type = 'works'
+  docs.find(d => d.filename === 'k1-b1-sahne-1.md').work_state = 'published'
+  await scenario('refuse unpublish: published -> finished', docs, {}, ['--apply'], (r, calls) => {
+    check('refuse unpublish: exit 1, zero POST requests sent', [r.code, calls.filter(c => c.method === 'POST').length, r.out.includes('refuses to unpublish'), r.out.includes('Nothing was changed')], [1, 0, true, true])
+  })
+  // Moving a published document to Notes (omitting it from --works) is also refused.
+  const s = await standIn(docs)
+  const r = await run(['--base', `http://127.0.0.1:${s.port}`, '--project', PROJECT, '--as', USER, '--works', 'bo-lu-m-2:finished,sahne-2.md:draft', '--apply'])
+  s.server.close()
+  check('refuse unpublish to notes: exit 1, zero POST requests sent', [r.code, s.calls.filter(c => c.method === 'POST').length, r.out.includes('refuses to unpublish')], [1, 0, true])
+  // Keeping a published document published is still allowed.
+  const s2 = await standIn(docs)
+  const r2 = await run(['--base', `http://127.0.0.1:${s2.port}`, '--project', PROJECT, '--as', USER, '--works', 'k1-b1-sahne-1.md:published,bo-lu-m-2:finished,sahne-2.md:draft'])
+  s2.server.close()
+  check('keeping published document published: exit 0', r2.code, 0)
+}
+
 console.log(failures ? `\n${failures} failed` : '\nall passed')
 process.exit(failures ? 1 : 0)

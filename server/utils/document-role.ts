@@ -186,12 +186,17 @@ const same = (a: TypeTarget, b: TypeTarget) =>
   && visibleWorldLabel(a) === visibleWorldLabel(b)
 const labelOnly = (a: TypeTarget, b: TypeTarget) => a.type === 'world' && b.type === 'world' && visibleWorldLabel(a) !== visibleWorldLabel(b)
 
-/** What a switch would do, for the confirm step: nothing changes. Counts as c168's role preview, plus the type changes. */
+const isUnpublishing = (cur: TypeTarget, to: TypeTarget) =>
+  cur.type === 'works' && cur.work_state === 'published' && (to.type !== 'works' || to.work_state !== 'published')
+
+/** What a switch would do, for the confirm step: nothing changes. Counts as c168's role preview, plus the type changes and
+ * unpublishing protection counts. */
 export function typePreview(docs: DocumentRow[], target: Target) {
   const plan = docs.map(d => ({ d, cur: typeOfRow(d), to: target(d) }))
   const changing = plan.filter(p => !same(p.cur, p.to))
   const toRef = changing.filter(p => roleOfType(p.cur.type) === 'canon' && roleOfType(p.to.type) === 'reference').map(p => p.d.filename)
   const toCanon = changing.filter(p => roleOfType(p.cur.type) === 'reference' && roleOfType(p.to.type) === 'canon')
+  const unpubKeys = changing.filter(p => isUnpublishing(p.cur, p.to)).map(p => p.d.filename)
   // The project's auto_extract (c203): off = a switch to a canon source reads nothing, and nothing half-done is picked up.
   const reads = autoExtractOn(pid())
   // Half-done (c168): a canon source whose switch back never got read is read now, unless only a World label changes.
@@ -207,6 +212,8 @@ export function typePreview(docs: DocumentRow[], target: Target) {
     closing, keeping: toRef.length ? citing(toRef, 'pending') - closing : 0, canon_citing: toRef.length ? citing(toRef, 'canon') : 0,
     // to canon (works / world): documents the AI reads again; with auto_extract off, documents that become canon sources unread
     reading: reads ? toCanon.length + resuming : 0, not_read: reads ? 0 : toCanon.length,
+    // unpublishing: published Works moving to any other state or type, and canon facts losing their published protection
+    unpublishing: unpubKeys.length, unprotecting_facts: unpubKeys.length ? unprotectingFactCount(unpubKeys) : 0,
   }
 }
 
@@ -222,12 +229,33 @@ interface TypeResult {
 export const closesCandidatesReason = (docs: number, type: LibraryType, closing: number) =>
   `Changing ${docs === 1 ? 'it' : 'them'} to ${typeLabel({ type })} would close ${closing} candidate${closing === 1 ? '' : 's'} waiting for review; a person does that in CanonTracker.`
 
+export const unpublishConfirmError = (unpublishing: number, unprotectingFacts: number) =>
+  createError({
+    statusCode: 409,
+    statusMessage: 'UNPUBLISH_CONFIRM',
+    message: `Unpublishing ${unpublishing === 1 ? 'this document' : `${unpublishing} documents`} removes published protection from ${unprotectingFacts === 1 ? '1 canon fact' : `${unprotectingFacts} canon facts`}. Add a short reason (up to 500 characters) and confirm that you want to unpublish.`,
+    data: { code: 'UNPUBLISH_CONFIRM', unpublishing, unprotecting_facts: unprotectingFacts },
+  })
+
+/** Validates unpublishing confirmation on a request body: returns the trimmed reason (1..500 chars) when unpublishing is
+ * confirmed, or throws 409 UNPUBLISH_CONFIRM (or 403 FORBIDDEN for MCP) before anything is changed. */
+export function checkUnpublishConfirm(event: Parameters<typeof requireHuman>[0], preview: { unpublishing: number, unprotecting_facts: number }, body: { unpublish?: unknown, reason?: unknown }): string | undefined {
+  if (!preview.unpublishing) return undefined
+  requireHuman(event, 'UNPUBLISH_HUMAN_ONLY', 'Unpublishing a document is a decision a person makes in CanonTracker, not through an agent.')
+  const reason = typeof body.reason === 'string' ? body.reason.replace(/\s+/g, ' ').trim() : ''
+  if (body.unpublish !== true || !reason || reason.length > 500) {
+    throw unpublishConfirmError(preview.unpublishing, preview.unprotecting_facts)
+  }
+  return reason
+}
+
 /** The switch. Per document key one transaction holds the type, state and role change, the candidates a move to reference closes,
- * the audit (document.type_set; document.role_set when the role changes) and (a move back to a canon source) the queued
+ * the audit (document.type_set; document.role_set when the role changes; document.unpublished when leaving published) and (a move back to a canon source) the queued
  * extraction row, so they succeed or fail together; the job starts once it has committed. A document that fails is reported
  * (`outcome: 'failed'`, a plain `reason`) and the others still switch: the call never fails half-way. With `refuseClose` (agents),
- * a document whose switch would close a waiting candidate is refused inside its transaction before anything is written. */
-export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { via?: 'role', refuseClose?: boolean } = {}) {
+ * a document whose switch would close a waiting candidate is refused inside its transaction before anything is written.
+ * Unpublishing without `unpublishReason` (or for an agent) throws immediately so nothing is modified. */
+export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { via?: 'role', refuseClose?: boolean, refuseUnpublish?: boolean, unpublishReason?: string } = {}) {
   const db = useDb()
   const switchId = newId(opts.via === 'role' ? 'rsw' : 'tsw')
   const { user } = access()
@@ -248,6 +276,11 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         const role = roleOfType(to.type)
         const typeChanges = !same(now0, to)
         const roleChanges = roleFrom !== role
+        const unpub = typeChanges && isUnpublishing(now0, to)
+        if (unpub) {
+          if (opts.refuseUnpublish) throw fail(403, 'FORBIDDEN', 'Unpublishing a document is a decision a person makes in CanonTracker, not through an agent.')
+          if (!opts.unpublishReason) throw unpublishConfirmError(1, unprotectingFactCount([d.filename]))
+        }
         // The project's auto_extract as it is at this switch (c203): off = nothing is read, and the switch says so in its audit.
         const reads = autoExtractOn(pid())
         const resume = reads && !labelOnly(now0, to) && !roleChanges && role === 'canon' && unfinishedSwitch(latest)
@@ -255,6 +288,7 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         const toClose = typeChanges && roleChanges && role === 'reference' ? closable([d.filename]) : []
         if (opts.refuseClose && toClose.length)
           throw fail(403, 'TYPE_CHANGE_CLOSES_CANDIDATES', closesCandidatesReason(1, to.type, toClose.length))
+        const unprotected = unpub ? unprotectingFactCount([d.filename]) : 0
         let closed = 0
         let kept = 0
         let plan: 'queue' | 'after' | 'running' | null = null
@@ -280,6 +314,11 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
             ...where, kind_from: now0.kind, kind_to: to.kind, type_from: now0.type, type_to: to.type, state_from: now0.work_state, state_to: to.work_state, role_from: roleFrom, role_to: role, ...(opts.via && { via: opts.via }),
             ...(roleChanges && role === 'canon' && !reads && { reextract: 'off' }),
           })
+          if (unpub) {
+            audit('document.unpublished', 'document', latest.id, {
+              ...where, type_to: to.type, state_to: to.work_state, reason: opts.unpublishReason, unprotected_facts: unprotected,
+            })
+          }
           if (roleChanges) {
             audit('document.role_set', 'document', latest.id, {
               ...where, from: roleFrom, to: role,
@@ -310,7 +349,9 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         outcome: !r.plan ? 'switched' : r.resume ? 'resumed' : r.plan === 'after' ? 'queued_after_current' : r.plan === 'running' ? 'already_running' : 'queued',
       })
     } catch (e) {
-      if ((e as { statusMessage?: string })?.statusMessage !== 'TYPE_CHANGE_CLOSES_CANDIDATES') console.error('[document-type] switch failed', d.id, e)
+      const code = (e as { statusMessage?: string })?.statusMessage
+      if (code === 'UNPUBLISH_CONFIRM' || code === 'FORBIDDEN') throw e
+      if (code !== 'TYPE_CHANGE_CLOSES_CANDIDATES') console.error('[document-type] switch failed', d.id, e)
       const t = target(d)
       out.push({ id: d.id, title: d.title, from: roleOfType(cur.type), to: roleOfType(t.type), type_from: cur.type, type_to: t.type, state_from: cur.work_state, state_to: t.work_state, kind_from: cur.kind, kind_to: t.kind, closed: 0, outcome: 'failed', reason: plainOf(e) })
     }
@@ -325,6 +366,6 @@ export function rolePreview(docs: DocumentRow[], role: DocumentRole) {
 }
 /** c168's role switch: canon = works for a scene-like kind (else world), reference = notes; a document whose role already
  * matches keeps its type. */
-export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole) {
-  return { role, ...setDocumentTypes(docs, roleTarget(role), { via: 'role' }) }
+export function setDocumentRoles(docs: DocumentRow[], role: DocumentRole, opts: { unpublishReason?: string } = {}) {
+  return { role, ...setDocumentTypes(docs, roleTarget(role), { via: 'role', unpublishReason: opts.unpublishReason }) }
 }

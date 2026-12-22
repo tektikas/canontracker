@@ -453,7 +453,7 @@ const s06 = byName('S06.md')
 const s06Pending = (await pendingOf(s06.id)).length
 assert.ok(s06Pending > 0, 'S06 has pending candidates')
 const notesPreview = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id, s05.id], type: 'notes', preview: true } }), 'notes preview')
-const toNotes = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id, s05.id], type: 'notes' } }), 'to notes')
+const toNotes = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id, s05.id], type: 'notes', unpublish: true, reason: 'Moving published scene to notes in probe.' } }), 'to notes')
 check('preview = result: two documents to Notes, the pending candidates closed', [notesPreview.changing, notesPreview.role_changing, notesPreview.closing, toNotes.documents, toNotes.closed], [2, 2, toNotes.closed, 2, s06Pending + s05Pending])
 check('nothing pending cites them', [(await pendingOf(s06.id)).length, (await pendingOf(s05.id)).length], [0, 0])
 check('both Notes, no state', [typeOf(s06.id), typeOf(s05.id)], [['notes', null], ['notes', null]])

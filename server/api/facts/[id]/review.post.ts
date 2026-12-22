@@ -9,6 +9,7 @@ interface Body {
   // CALENDAR_CHANGED if stale). timeline_id: the timeline the form showed the candidate on (409 when it moved since).
   calendar_version?: string
   timeline_id?: string
+  acknowledge_published?: string[]
 }
 
 export default defineEventHandler(async (event) => {
@@ -59,7 +60,28 @@ export default defineEventHandler(async (event) => {
       const p = range.from == null && range.to == null ? null : precision === 'approximate' ? 'approximate' : 'exact'
       corrected.time = { t_from: range.from, t_to: range.to, time_label: timeLabel(range.from, range.to, p, range.day), precision: p }
     }
-    acceptCandidate(fact, body.decision as 'accept' | 'correct_and_accept', corrected, rationale)
+    // Check deterministic rules against locked published canon (with edited fields, kept merge identity, and effective timeline).
+    const cCheck = body.decision === 'correct_and_accept' ? corrected : {}
+    const typedCheck = cCheck.object !== undefined ? cCheck.object : cCheck.value
+    const { value: checkVal, ...afterCheck } = asDetail({
+      statement: cCheck.statement?.trim() || fact.statement,
+      subject: cCheck.subject?.trim() || fact.subject,
+      predicate: cCheck.predicate?.trim() || fact.predicate,
+      object: typedCheck === undefined ? fact.object : (typedCheck?.trim() || null),
+      value: fact.value,
+    })
+    const checkIdn = identityOf(afterCheck)
+    for (const i of checkIdn) afterCheck[i.role] = i.to
+    const checkTime = cCheck.time ?? { t_from: fact.t_from, t_to: fact.t_to, time_label: fact.time_label, precision: fact.precision }
+    const candEv = db.prepare(`select e.quote, d.title from evidence e join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 order by e.rowid limit 1`).get(id) as { quote: string, title: string } | undefined
+    const pubHits = publishedContradictions(
+      { ...fact, ...afterCheck, value: checkVal ?? null, ...checkTime, timeline_id: onTimeline },
+      { quote: candEv?.quote ?? null, sourceTitle: candEv?.title ?? null },
+    )
+    const acked = requirePublishedAcknowledged(pubHits, body.acknowledge_published)
+
+    acceptCandidate(fact, body.decision as 'accept' | 'correct_and_accept', corrected, rationale, acked.length ? { published_acknowledged: acked } : {})
+    if (pubHits.length) openPublishedConflicts(fact.id, pubHits)
     return { id, status: 'canon' }
   })
   if (result instanceof Error) throw result

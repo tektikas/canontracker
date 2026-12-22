@@ -151,6 +151,14 @@ create table if not exists changes (
   created_at text not null, decided_at text, decision_rationale text, reverted_at text, revert_rationale text,
   decided_by text, reverted_by text, project_id text not null
 );
+-- Published-canon "from here on" overrides (server/utils/published.ts): the published fact stays canon untouched, and a new
+-- canon fact starts from a story time, a timeline or a document on. The linked pair never reports as a conflict of each other.
+create table if not exists fact_overrides (
+  id text primary key, published_fact_id text not null references facts(id), new_fact_id text not null references facts(id),
+  change_id text not null references changes(id), start_kind text not null, start_value text not null,
+  explanation text, decided_by text not null, created_at text not null, ended_at text, project_id text not null
+);
+create index if not exists fact_overrides_project on fact_overrides (project_id, ended_at);
 -- Entity wiki pages. Editorial metadata only (summary, aliases, fields, notes, portrait): never canon, never used by
 -- conflicts or impact. origin: canon (filed automatically for a name in accepted canon) | manual.
 -- analysis_name: the one name analysis (facts, conflicts, impact, merges) knows this entity by. Set once — when canon files
@@ -624,7 +632,14 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   ['entity_runs', 'unsupported_words', 'text'],
   // fact_entities.linked_from (c206): on a link Create entity made instead of a second copy of the same sentence (shared/utils/
   // store-once.ts), the page that keeps the fact; null on every other link. Read as "Linked from <page>" / "Also on: <page>".
-  ['fact_entities', 'linked_from', 'text']] as const
+  ['fact_entities', 'linked_from', 'text'],
+  // changes.apply_mode: null for a normal change; 'from_here' or 'misread' for a change applied to a locked published fact.
+  ['changes', 'apply_mode', 'text'],
+  // changes.proposed_answer: optional new answer (value, or object for located_at) when proposing a change to a fact with an answer.
+  ['changes', 'proposed_answer', 'text'],
+  // facts.translated_*: confirmed translation stored beside a locked published fact so the published original stays canon.
+  ['facts', 'translated_statement', 'text'], ['facts', 'translated_language', 'text'],
+  ['facts', 'translated_by', 'text'], ['facts', 'translated_at', 'text']] as const
 
 // The connection is shared only once it is fully set up: if the upgrade fails, it is closed and the next request tries again.
 // A refused database (guardSchema) is never opened for writing, and stays refused.
@@ -1041,7 +1056,7 @@ export function resetData() {
     useDb().prepare(`update model_calls set detached_at = ?, input = null, output_summary = null, error = null, input_refs = '[]'
       where project_id = ? and detached_at is null and usage_source in ('provider', 'estimate', ?)`).run(now(), pid(), RETIRED_USAGE_SOURCE)
     useDb().prepare(`delete from model_calls where project_id = ? and detached_at is null`).run(pid())
-    for (const t of ['fact_entities', 'entity_runs', 'entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
+    for (const t of ['fact_overrides', 'fact_entities', 'entity_runs', 'entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
       useDb().prepare(`delete from ${t} where project_id = ?`).run(pid())
   })
   rmSync(portraitDir(), { recursive: true, force: true })
@@ -1080,6 +1095,10 @@ export interface Fact {
   timeline_id?: string | null // stored: the per-fact override; listFacts returns the effective timeline (timelines.ts)
   speaker?: string | null // a claim's speaker (kind 'claim', c184); null on every other fact
   participants?: string | null // JSON array of the other names a sentence involves (c184); null on facts without any
+  translated_statement?: string | null // confirmed translation stored beside a locked published fact
+  translated_language?: string | null
+  translated_by?: string | null
+  translated_at?: string | null
 }
 
 export interface DocumentRow {
@@ -1114,7 +1133,7 @@ export interface ChangeRow {
   id: string, target_fact_id: string, before_statement: string, proposed_statement: string, rationale: string, status: string
   impact: string | null, impact_stale: string | null, new_fact_id: string | null, reverted_fact_id: string | null, created_at: string, decided_at: string | null
   decision_rationale: string | null, reverted_at: string | null, revert_rationale: string | null
-  decided_by: string | null, reverted_by: string | null, project_id: string
+  decided_by: string | null, reverted_by: string | null, project_id: string, apply_mode?: 'from_here' | 'misread' | null, proposed_answer?: string | null
 }
 export interface AuditRow { id: string, event_type: string, target_type: string, target_id: string, actor: string, detail: string, created_at: string, project_id: string }
 export interface ModelCallRow {
@@ -1199,9 +1218,10 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
   const d = useDb()
   const facts = d.prepare(`select f.*, (select name from users u where u.id = f.decided_by) decided_by_name,
       (select name from users u where u.id = f.created_by) created_by_name,
+      (select name from users u where u.id = f.translated_by) translated_by_name,
       (select name from api_tokens t where t.id = f.proposed_by_token) agent_name, (select name from users u where u.id = f.proposed_by_user) proposed_by_name,
       (select name from api_tokens t where t.id = f.decided_token) decided_via from facts f
-    where f.project_id = ? and (${where}) order by f.rowid`).all(pid(), ...params) as unknown as (Fact & { decided_by_name: string | null, created_by_name: string | null, agent_name: string | null, proposed_by_name: string | null, decided_via: string | null })[]
+    where f.project_id = ? and (${where}) order by f.rowid`).all(pid(), ...params) as unknown as (Fact & { decided_by_name: string | null, created_by_name: string | null, translated_by_name: string | null, agent_name: string | null, proposed_by_name: string | null, decided_via: string | null })[]
   const ev = d.prepare(`
     select e.id, e.passage_id, e.quote, e.verified, e.support, e.repinned_to, e.document_id, doc.name document_filename, doc.filename document_key, doc.folder_id,
       doc.title document_title, doc.kind document_kind, doc.version document_version, p.start_line, p.end_line, p.start_ms, p.end_ms,
@@ -1223,6 +1243,8 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
   const timelines = facts.length ? timelineView() : undefined
   // c206: the pages a fact shows on only as a link (Create entity stored the sentence once), and the page that keeps it.
   const twins = twinLinksOf(facts.map(f => f.id))
+  // Published-canon overrides (server/utils/published.ts): active "from here on" links, read once per listFacts call.
+  const { overrideOf, overriddenBy } = overridesOf(facts.map(f => f.id), timelines)
   return facts.map((f) => {
     const all = (ev.all(f.id) as unknown as (EvidenceRow & { folder_id: string | null, source_json: string })[]).map(({ folder_id, source_json, ...e }) => {
       const c = stale.get(e.id)
@@ -1239,7 +1261,13 @@ export function listFacts(where = '1 = 1', ...params: (string | number)[]) {
     // support_lost (c181): canon only; a quote is gone from the latest version of its source (or now repeated) and nobody kept it.
     // Derived from the citations, never stored, so a later version that restores the sentence clears it.
     const twin = twins.get(f.id)
-    return { ...f, kept_on: twin?.kept_on ?? null, also_on: twin?.also_on ?? [], timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, support_lost: recheck === 'outdated', evidence, evidence_history, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null }
+    const { locked, locked_source, locked_sources } = lockFromEvidence(f.status, evidence)
+    return {
+      ...f, locked, locked_source, locked_sources,
+      override_of: overrideOf.get(f.id) ?? null,
+      overridden_by: overriddenBy.get(f.id) ?? [],
+      kept_on: twin?.kept_on ?? null, also_on: twin?.also_on ?? [], timeline_id: timelines?.of(f) ?? 'main', timeline_set: f.timeline_id != null, recheck, support_lost: recheck === 'outdated', evidence, evidence_history, auto_rejected: f.status === 'rejected' && f.auto_rejected_doc ? autoRejected(f.auto_rejected_doc, f.auto_rejected_reason) : null,
+    }
   })
 }
 // The cited document's standing (card c180): its type and Works state, read from its LATEST version (derived on every read, never

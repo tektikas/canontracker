@@ -18,11 +18,13 @@ const worldLabel = (d: Doc) => (d.type === 'world' && isWorldKind(d.kind) ? d.ki
 const mixedLabels = computed(() => new Set(docs.value.map(worldLabel)).size > 1)
 const recording = computed(() => docs.value.every(d => d.kind === 'recording' || d.origin === 'recording'))
 const preview = ref<TypePreview | null>(null)
+const unpublishReason = ref('')
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
 let seq = 0
 
+const unpublishing = computed(() => (preview.value?.unpublishing ?? 0) > 0)
 const body = () => ({ document_ids: docs.value.map(d => d.id), ...typeFields({ type: type.value, state: state.value, kind: kind.value }) })
 
 async function ask() {
@@ -48,6 +50,7 @@ function open(list: Doc[]) {
   const labels = new Set(list.map(worldLabel))
   kind.value = labels.size > 1 ? 'keep' : ([...labels][0] ?? null)
   preview.value = null
+  unpublishReason.value = ''
   shown.value = true
   void ask()
 }
@@ -93,15 +96,26 @@ const lines = computed(() => {
   } else {
     out.push(`Waiting candidates ${one.value ? 'from it ' : ''}stay in Review and canon doesn’t change.`)
   }
+  if ((p.unpublishing ?? 0) > 0) {
+    const n = p.unprotecting_facts ?? 0
+    out.push(n > 0
+      ? `Unpublishing removes published protection from ${counted(n, 'canon fact')}.`
+      : 'No canon facts currently rely on this published protection.')
+  }
   return out
 })
 
 async function confirm() {
   if (!preview.value?.changing || saving.value) return
+  if (unpublishing.value && !unpublishReason.value.trim()) {
+    error.value = 'Say why you are unpublishing before confirming.'
+    return
+  }
   saving.value = true
   error.value = ''
   try {
-    const r = await $fetch<TypeChange>('/api/library/type', { method: 'POST', body: body() })
+    const payload = unpublishing.value ? { ...body(), unpublish: true, reason: unpublishReason.value.trim() } : body()
+    const r = await $fetch<TypeChange>('/api/library/type', { method: 'POST', body: payload })
     shown.value = false
     emit('changed', r)
   } catch (e) {
@@ -119,10 +133,13 @@ async function confirm() {
       <p v-if="loading && !preview" class="small faint">Checking what this changes…</p>
       <p v-for="(l, i) in lines" :key="i" class="small" :class="i === 0 ? 'lead' : 'muted'">{{ l }}</p>
     </div>
+    <UiField v-if="unpublishing" label="Why are you unpublishing this? (required)" hint="Recorded in the audit trail. Published canon from these documents will no longer be locked.">
+      <input v-model="unpublishReason" type="text" maxlength="500" placeholder="e.g. Pulled back for second-edition copyedit" data-test="unpublish-reason">
+    </UiField>
     <p v-if="error" class="field-error" role="alert">{{ error }}</p>
     <template #actions>
       <UiButton variant="ghost" @click="shown = false">Cancel</UiButton>
-      <UiButton type="submit" variant="primary" :disabled="!preview?.changing || loading" :loading="saving" autofocus data-test="type-confirm">{{ preview && !preview.changing ? 'Nothing to change' : `Change to ${target}` }}<UiSendKey /></UiButton>
+      <UiButton type="submit" variant="primary" :disabled="!preview?.changing || loading || (unpublishing && !unpublishReason.trim())" :loading="saving" autofocus data-test="type-confirm">{{ preview && !preview.changing ? 'Nothing to change' : unpublishing ? `Unpublish and change to ${target}` : `Change to ${target}` }}<UiSendKey /></UiButton>
     </template>
   </UiDialog>
 </template>

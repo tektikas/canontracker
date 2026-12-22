@@ -82,6 +82,7 @@ A page for every character, place, item, faction and event, filed from canon aut
 - **Same detail, two answers**: one subject, two answers for a single-valued detail at the same time (a wound in the shoulder and in the leg). "Left shoulder" agrees with "shoulder".
 - **Fact breaks a world rule**: the AI reads each world rule against the canon it touches and suggests violations, labelled as AI-suggested and soft by default.
 - Both facts and both sources side by side; decide **Confirm conflict**, **False alarm** or **Uncertain** with a reason. Hard and soft severity, with per-project defaults per rule.
+- Every conflict shows which side is published and which source stands by precedence (published > finished > draft > World > Notes; between two published works, the earlier in reading order). Precedence is for reference and decides nothing.
 
 ## Change impact
 
@@ -90,6 +91,7 @@ See what a change touches before it happens.
 - **Propose a change** to a canon fact (on **Changes**, from Home, or from a version diff). Impact stays inside accepted canon, at most two hops, and every item carries its path, evidence and rationale. Empty reads "no impact found", not "no impact".
 - Impact lists every document citing what it touches, grouped by kind (scenes, lore, quests, episodes, recordings).
 - **Accept & apply** writes the new wording and keeps the old fact as superseded, and opens a re-review task per affected document; **Reject** leaves canon alone; **Revert this change…** restores the original wording as a new version.
+- **Published canon protection**: canon facts backed by a **Published** work are locked (**Published in …**) and cannot be overwritten directly. On **Changes**, pick **It changes from here on** (keeps the published fact untouched and adds the new canon fact beside it from a story time, timeline or document on, linked on both facts and never conflicting with each other) or **We read the text wrong** (corrects the reading with a quote word for word from the published text). Accepting a candidate, adding a fact or accepting a change that contradicts published canon warns before the click and opens the conflict on confirmation; bulk accept skips those candidates. Translating a locked fact stores the translation beside the published original. Unpublishing a document requires a human confirmation with a reason and shows how many facts lose protection.
 - Export the impact manifest as JSON, CSV or Markdown. **Tasks** tracks the re-reviews.
 
 ## Writing and notes

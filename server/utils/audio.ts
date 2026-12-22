@@ -11,8 +11,9 @@ import { join } from 'node:path'
 // WAV the model heard, so turn timestamps play back exactly.
 
 export const AUDIO_EXTENSIONS = ['wav', 'mp3', 'm4a', 'ogg', 'oga', 'opus', 'webm', 'flac', 'aac'] as const
-export const MAX_AUDIO_MS = 30 * 60_000 // one recording; longer than 10 minutes is sent in chunks
-export const CHUNK_MS = 9 * 60_000 + 30_000 // under the API's 10-minute cap
+export const MAX_AUDIO_MS = 30 * 60_000 // one recording; longer than CHUNK_MS is sent in chunks
+export const VOICE_REQUEST_MAX_BYTES = 25 * 1024 * 1024 // our gateway's 25 MiB per-request limit (whole request, form included)
+export const CHUNK_MS = 3 * 60_000 // 8.64 MB at 24 kHz; stays under the provider's ~120 s request limit and our gateway's 25 MiB per-request limit
 
 const bad = (statusCode: number, statusMessage: string, message: string) => createError({ statusCode, statusMessage, message })
 export const UNSUPPORTED = 'Unsupported audio. Upload MP3, WAV, M4A, OGG, WebM or FLAC.'
@@ -197,11 +198,52 @@ export async function toMuseWav(input: Buffer | string, filename: string, { maxM
   }
 }
 
-/** Pieces of at most CHUNK_MS, each a WAV of its own, with where it starts in the whole recording. */
+const CHUNK_QUIET_SEARCH_MS = 15_000
+const CHUNK_QUIET_WINDOW_MS = 200
+
+// Quietest 200 ms window within the last 15 s before `maxEnd` (sample indices), returning its midpoint.
+// If every window in the search range has the same energy (e.g. uniform silence), cut at `maxEnd`.
+function quietCutSample(data: Buffer, rate: number, start: number, maxEnd: number): number {
+  const win = Math.floor(rate * CHUNK_QUIET_WINDOW_MS / 1000)
+  const search = Math.floor(rate * CHUNK_QUIET_SEARCH_MS / 1000)
+  const from = Math.max(start, maxEnd - search)
+  if (win <= 0 || maxEnd - from <= win) return maxEnd
+  let energy = 0
+  for (let i = from; i < from + win; i++) {
+    const s = data.readInt16LE(i * 2)
+    energy += s * s
+  }
+  let minEnergy = energy, maxEnergy = energy, bestStart = from, bestEnd = from
+  const lastStart = maxEnd - win
+  for (let s = from + 1; s <= lastStart; s++) {
+    const outSample = data.readInt16LE((s - 1) * 2)
+    const inSample = data.readInt16LE((s + win - 1) * 2)
+    energy += inSample * inSample - outSample * outSample
+    if (energy < minEnergy) { minEnergy = energy; bestStart = s; bestEnd = s }
+    else if (energy === minEnergy) {
+      if (s === bestEnd + 1) bestEnd = s
+      else { bestStart = s; bestEnd = s }
+    }
+    if (energy > maxEnergy) maxEnergy = energy
+  }
+  if (minEnergy === maxEnergy) return maxEnd
+  return Math.floor((bestStart + bestEnd) / 2) + Math.floor(win / 2)
+}
+
+/** Pieces of at most CHUNK_MS, each a WAV of its own, cut at the quietest 200 ms in the last 15 s (no overlap). */
 export function* wavChunks(w: Wav) {
-  const step = Math.floor(w.rate * CHUNK_MS / 1000) * 2
-  for (let at = 0; at < w.data.length; at += step)
-    yield { offset_ms: Math.round(at / 2 / w.rate * 1000), file: wavFile(w.rate, w.data.subarray(at, at + step)) }
+  const totalSamples = Math.floor(w.data.length / 2)
+  const maxSamples = Math.floor(w.rate * CHUNK_MS / 1000)
+  for (let at = 0; at < totalSamples;) {
+    const end = at + maxSamples >= totalSamples ? totalSamples : quietCutSample(w.data, w.rate, at, at + maxSamples)
+    const slice = w.data.subarray(at * 2, end * 2)
+    yield {
+      offset_ms: Math.round(at / w.rate * 1000),
+      duration_ms: Math.round((end - at) / w.rate * 1000),
+      file: wavFile(w.rate, slice),
+    }
+    at = end
+  }
 }
 
 // One turn per passage: whitespace folded to single spaces, a leading # dropped (it would turn the passage into a heading).

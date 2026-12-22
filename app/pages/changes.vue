@@ -8,6 +8,9 @@ const { data: canon, refresh: refreshCanon } = await useFetch('/api/facts', { qu
 // Superseded facts keep their sources: an applied change's impact still cites them.
 const { data: superseded, refresh: refreshSuperseded } = await useFetch('/api/facts', { query: { status: 'superseded' } })
 const { data: changes, refresh } = await useFetch('/api/changes')
+const { data: documents } = await useFetch('/api/documents', { default: () => [] })
+await useTimelines()
+const { timelines } = useTimelineNames()
 const fill = useFillAction()
 const { data: tasks, refresh: refreshTasks } = await useFetch('/api/tasks', { default: () => [] })
 // Re-review tasks of one applied change: closed (done or won't fix) out of the live ones; "not needed" ones left a reverted change.
@@ -30,13 +33,42 @@ const matches = computed(() => {
   })
 })
 const proposed = ref('')
+const proposedAnswer = ref('')
 const rationale = ref('')
 const busy = ref(false)
 const error = ref('')
 const fresh = ref('') // the proposal just analysed: the guided tour points at its impact
+const targetAnswer = computed(() => {
+  const f = target.value
+  if (!f) return null
+  if (f.predicate === 'located_at') return f.object?.trim() || null
+  return f.value?.trim() || null
+})
+const targetAnswerLabel = computed(() => {
+  const f = target.value
+  if (!f) return 'New answer'
+  const a = attributeOf(f)
+  return a ? `New ${a.label}` : 'New answer'
+})
 // The new wording starts empty, with the current wording shown above it; "Start from current wording" copies it in for a small edit.
-watch(target, () => { proposed.value = '' })
-const unchanged = computed(() => !!target.value && proposed.value.trim() === target.value.statement)
+// When the chosen fact has an answer, the answer box starts prefilled with the current one.
+watch(target, () => {
+  proposed.value = ''
+  proposedAnswer.value = targetAnswer.value ?? ''
+}, { immediate: true })
+const answerChanged = computed(() => targetAnswer.value != null && !!proposedAnswer.value.trim() && proposedAnswer.value.trim() !== targetAnswer.value)
+// The old wording said the answer, the new one doesn't, and the box still holds the old answer: it won't be kept (server rule, resolvedChangeFields).
+const answerLeftBehind = computed(() => {
+  const a = targetAnswer.value?.toLowerCase()
+  return !!a && !answerChanged.value && !!proposed.value.trim() && !!target.value?.statement.toLowerCase().includes(a) && !proposed.value.toLowerCase().includes(a)
+})
+// Neither wording says the answer ("yes" for "Tarin is alive."): it stays as the box shows it, so the person is asked to look.
+const answerNotSaid = computed(() => {
+  const a = targetAnswer.value?.toLowerCase()
+  return !!a && !answerChanged.value && !!proposedAnswer.value.trim() && !!proposed.value.trim() && proposed.value.trim() !== target.value?.statement
+    && !target.value?.statement.toLowerCase().includes(a) && !proposed.value.toLowerCase().includes(a)
+})
+const unchanged = computed(() => !!target.value && proposed.value.trim() === target.value.statement && !answerChanged.value)
 const step = computed(() => (!target.value ? 1 : !proposed.value.trim() || unchanged.value || !rationale.value.trim() ? 2 : 3))
 const STEPS = ['Pick a fact', 'Write the new version', 'Check the impact']
 
@@ -44,10 +76,17 @@ async function propose() {
   busy.value = true
   error.value = ''
   try {
-    const id = (await $fetch('/api/changes', { method: 'POST', body: { target_fact_id: targetId.value, proposed_statement: proposed.value, rationale: rationale.value } })).id
+    const body: Record<string, unknown> = {
+      target_fact_id: targetId.value,
+      proposed_statement: proposed.value,
+      rationale: rationale.value,
+      ...(targetAnswer.value != null ? { proposed_answer: proposedAnswer.value.trim() || null } : {}),
+    }
+    const id = (await $fetch('/api/changes', { method: 'POST', body })).id
     fresh.value = id
     shown[id] = true
     targetId.value = ''
+    proposedAnswer.value = ''
     rationale.value = ''
     query.value = ''
     await Promise.all([refresh(), refreshNuxtData('stats')])
@@ -75,8 +114,44 @@ const tabs = computed(() => [
 const visible = computed(() => changes.value?.filter(c => view.value === 'all' || GROUP[c.status] === view.value) ?? [])
 const EMPTY: Record<View, string> = { open: 'Nothing waiting for a decision.', applied: 'No change has been applied yet.', closed: 'No change has been rejected or reverted.', all: '' }
 
-const ui = reactive<Record<string, { rationale: string, error: string, busy: boolean }>>({})
-const state = (id: string) => (ui[id] ??= { rationale: '', error: '', busy: false })
+interface PubHit { published_fact_id: string, rule: string, rationale: string, published_statement: string, published_quote: string | null, published_source_title: string }
+interface ChangeDecisionState {
+  rationale: string
+  error: string
+  busy: boolean
+  mode: '' | 'from_here' | 'misread'
+  startKind: 'time' | 'timeline' | 'document'
+  startTime: string
+  startTimeline: string
+  startDocument: string
+  explanation: string
+  quote: string
+  lockedNow: boolean
+  lockedTitle: string
+  pubHits: PubHit[]
+  ackPublished: boolean
+}
+const ui = reactive<Record<string, ChangeDecisionState>>({})
+const state = (id: string) => (ui[id] ??= {
+  rationale: '', error: '', busy: false, mode: '', startKind: 'time', startTime: '', startTimeline: '', startDocument: '', explanation: '', quote: '', lockedNow: false, lockedTitle: '', pubHits: [], ackPublished: false,
+})
+const clearPubHits = (id: string) => { const s = state(id); s.pubHits = []; s.ackPublished = false }
+const isLocked = (c: Record<string, any>) => !!(c.target_locked || state(c.id).lockedNow)
+const lockedTitle = (c: Record<string, any>) => state(c.id).lockedTitle || c.target_published_source?.title || 'a published work'
+const stillCanon = (c: Record<string, any>) => c.status === 'applied' && c.apply_mode === 'from_here' && !!c.override
+const canAccept = (c: Record<string, any>) => {
+  const s = state(c.id)
+  if (s.busy || !s.rationale.trim() || c.impact_stale) return false
+  if (s.pubHits.length > 0 && !s.ackPublished) return false
+  if (!isLocked(c)) return true
+  if (s.mode === 'from_here') {
+    if (s.startKind === 'time') return !!s.startTime.trim()
+    if (s.startKind === 'timeline') return !!s.startTimeline
+    return !!s.startDocument
+  }
+  if (s.mode === 'misread') return !!s.quote.trim()
+  return false
+}
 const STATUS_TONE: Record<string, string> = { ready_for_review: 'warn', applied: 'good', rejected: 'bad', reverted: 'neutral' }
 const STATUS_LABEL: Record<string, string> = { ready_for_review: 'Waiting for a decision', applied: 'Applied', rejected: 'Rejected', reverted: 'Reverted' }
 // Pencil while proposed, ink once applied, neutral when rejected/reverted (DESIGN.md).
@@ -123,18 +198,68 @@ const evidence = computed(() => {
 })
 const sources = (i: Item) => i.evidence_ids.map(id => evidence.value.get(id)).filter(e => !!e)
 
-async function decide(id: string, decision: 'accept' | 'reject' | 'revert') {
+async function decide(id: string, decision: 'accept' | 'reject' | 'revert', c?: Record<string, any>) {
   const s = state(id)
   s.busy = true
   s.error = ''
   try {
-    if (decision === 'revert') await $fetch(`/api/changes/${id}/revert`, { method: 'POST', body: { rationale: s.rationale } })
-    else await $fetch(`/api/changes/${id}/decision`, { method: 'POST', body: { decision, rationale: s.rationale } })
+    if (decision === 'revert') {
+      await $fetch(`/api/changes/${id}/revert`, { method: 'POST', body: { rationale: s.rationale } })
+    } else if (decision === 'reject') {
+      await $fetch(`/api/changes/${id}/decision`, { method: 'POST', body: { decision, rationale: s.rationale } })
+    } else {
+      const payload: Record<string, unknown> = { decision, rationale: s.rationale }
+      if (s.ackPublished && s.pubHits.length) {
+        payload.acknowledge_published = [...new Set(s.pubHits.map(h => h.published_fact_id))]
+      }
+      if (c && isLocked(c)) {
+        payload.mode = s.mode
+        if (s.mode === 'from_here') {
+          if (s.startKind === 'time') {
+            const tl = c.target_timeline_id
+            payload.start_time = calendar.toStoryOn(tl, s.startTime) ?? s.startTime.trim()
+            payload.calendar_version = calendar.versionFor(tl)
+            if (tl) payload.timeline_id = tl
+          } else if (s.startKind === 'timeline') {
+            payload.start_timeline_id = s.startTimeline
+          } else {
+            payload.start_document_id = s.startDocument
+          }
+          if (s.explanation.trim()) payload.explanation = s.explanation.trim()
+        } else if (s.mode === 'misread') {
+          payload.quote = s.quote.trim()
+        }
+      }
+      await $fetch(`/api/changes/${id}/decision`, { method: 'POST', body: payload })
+    }
     s.rationale = ''
+    s.mode = ''
+    s.startTime = ''
+    s.startTimeline = ''
+    s.startDocument = ''
+    s.explanation = ''
+    s.quote = ''
+    s.pubHits = []
+    s.ackPublished = false
     reverting[id] = false
     // Follow the proposal to the tab it moves to, so the decision and its history stay in view.
     view.value = decision === 'accept' ? 'applied' : 'closed'
-  } catch (e) {
+  } catch (e: any) {
+    const code = e?.data?.statusMessage ?? e?.data?.data?.code
+    if (code === 'PUBLISHED_LOCKED' && decision === 'accept') {
+      s.lockedNow = true
+      s.lockedTitle = e?.data?.data?.published_source?.title ?? s.lockedTitle
+    }
+    if (code === 'CONTRADICTS_PUBLISHED' && Array.isArray(e?.data?.data?.contradictions)) {
+      s.pubHits = e.data.data.contradictions
+      s.ackPublished = false
+    }
+    const changed = await calendar.changed(e)
+    if (changed) {
+      await refresh()
+      s.error = changed
+      return
+    }
     s.error = errorMessage(e)
     return
   } finally {
@@ -188,7 +313,11 @@ async function reanalyze(id: string) {
         <section class="block">
           <h3>Which fact?</h3>
           <div v-if="target" class="picked">
-            <div class="row"><UiBadge tone="accent">{{ target.kind }}</UiBadge><UiBadge v-if="target.time_label">{{ calendar.factLabel(target) }}</UiBadge></div>
+            <div class="row">
+              <UiBadge tone="accent">{{ target.kind }}</UiBadge>
+              <UiBadge v-if="target.locked && target.locked_source" tone="accent" data-test="published-lock"><UiIcon name="lock" :size="12" /> Published in {{ target.locked_source.title }}</UiBadge>
+              <UiBadge v-if="target.time_label">{{ calendar.factLabel(target) }}</UiBadge>
+            </div>
             <div class="statement">{{ target.statement }}</div>
             <details v-if="target.evidence?.length" class="src">
               <summary class="expand">Source{{ target.evidence.length === 1 ? '' : 's' }} ({{ target.evidence.length }})</summary>
@@ -204,7 +333,7 @@ async function reanalyze(id: string) {
                 <input v-model="targetId" type="radio" name="target" :value="f.id">
                 <span class="pick-body">
                   <span class="statement">{{ f.statement }}</span>
-                  <span class="small faint">{{ f.kind }}<template v-if="f.time_label"> · {{ calendar.factLabel(f) }}</template></span>
+                  <span class="small faint">{{ f.kind }}<template v-if="f.locked && f.locked_source"> · Published in {{ f.locked_source.title }}</template><template v-if="f.time_label"> · {{ calendar.factLabel(f) }}</template></span>
                 </span>
               </label>
               <p v-if="!matches.length" class="small muted pad">No canon fact matches “{{ query.trim() }}”.</p>
@@ -216,14 +345,23 @@ async function reanalyze(id: string) {
         <!-- 2 · The new version -->
         <section v-if="target" class="block">
           <h3>What should it say?</h3>
-          <UiField label="New version" :hint="unchanged ? 'Same as the current wording. Edit it to propose a change.' : undefined">
-            <textarea v-model="proposed" rows="3" placeholder="Write the fact as it should read" />
-          </UiField>
+          <div :class="{ 'propose-fields': targetAnswer != null }">
+            <UiField label="New version" :hint="unchanged ? 'Same as the current wording. Edit it to propose a change.' : undefined">
+              <textarea v-model="proposed" rows="3" placeholder="Write the fact as it should read" />
+            </UiField>
+            <UiField v-if="targetAnswer != null" :label="targetAnswerLabel" :hint="answerLeftBehind ? `The new version no longer says “${targetAnswer}”. Write the new answer, or it will be left empty.` : answerNotSaid ? `Stays “${targetAnswer}”. Change it if the new version means something else.` : `Current: ${targetAnswer}`">
+              <input v-model="proposedAnswer" type="text" :maxlength="target.predicate === 'located_at' ? 80 : 200" :placeholder="targetAnswer" data-test="proposed-answer">
+            </UiField>
+          </div>
           <div v-if="!proposed.trim()"><UiButton size="sm" @click="proposed = target.statement">Start from current wording</UiButton></div>
           <div v-else-if="!unchanged" class="compare" aria-label="Before and after">
             <div><span class="small faint">Now</span><div class="statement diff-old">{{ target.statement }}</div></div>
             <div><span class="small faint">Proposed</span><div class="statement diff-new">{{ proposed }}</div></div>
           </div>
+          <p v-if="answerChanged && targetAnswer != null" class="small answer-diff" data-test="propose-answer-diff">
+            <b>{{ targetAnswerLabel.replace(/^New /, '').replace(/^./, ch => ch.toUpperCase()) }}:</b>
+            <span class="diff-old">{{ targetAnswer }}</span> → <span class="diff-new">{{ proposedAnswer.trim() }}</span>
+          </p>
           <UiField label="Why change it? (required)"><input v-model="rationale" type="text" placeholder="e.g. Make the memory rule conditional"></UiField>
         </section>
 
@@ -251,9 +389,13 @@ async function reanalyze(id: string) {
         </header>
 
         <div class="compare">
-          <div><span class="small faint">{{ c.status === 'applied' ? 'Was' : 'Now' }}</span><div class="statement diff-old">{{ c.before_statement }}</div></div>
-          <div><span class="small faint">{{ c.status === 'applied' ? 'Canon now' : 'Proposed' }}</span><div class="statement diff-new">{{ c.proposed_statement }}</div></div>
+          <!-- "From here on" replaces nothing: the published fact is still canon, so it is never shown as gone. -->
+          <div><span class="small faint">{{ stillCanon(c) ? 'Published, still canon' : c.status === 'applied' ? 'Was' : 'Now' }}</span><div class="statement" :class="{ 'diff-old': !stillCanon(c) }">{{ c.before_statement }}</div></div>
+          <div><span class="small faint">{{ stillCanon(c) ? `From ${c.override!.start_label} on` : c.status === 'applied' ? 'Canon now' : 'Proposed' }}</span><div class="statement diff-new">{{ c.proposed_statement }}</div></div>
         </div>
+        <p v-if="c.before_answer && c.before_answer !== c.after_answer" class="small answer-diff" data-test="change-answer-diff">
+          <b>{{ c.answer_label || 'Answer' }}:</b> <span :class="{ 'diff-old': !stillCanon(c) }">{{ c.before_answer }}</span> → <span class="diff-new">{{ c.after_answer ?? 'none' }}</span>
+        </p>
         <p class="small muted why">Why: {{ c.rationale }}</p>
 
         <section class="impact" :class="{ stale: c.impact_stale }">
@@ -346,26 +488,96 @@ async function reanalyze(id: string) {
         <p v-if="c.status === 'ready_for_review' && !editor" class="decide small muted">Waiting for an editor to accept or reject.</p>
         <div v-else-if="c.status === 'ready_for_review'" class="decide" @focusin="revealPanel($event.currentTarget)">
           <h3>Decide</h3>
-          <p class="small muted">Accept &amp; apply writes the new version to canon and keeps the old one as superseded<template v-if="docs(c).length">, and opens a re-review task for each document above</template>. Reject leaves canon as it is.</p>
+          <template v-if="isLocked(c)">
+            <p class="notice warn" data-test="published-lock-notice">
+              <UiIcon name="lock" :size="16" />
+              <span><b>Published in {{ lockedTitle(c) }}.</b> Published canon cannot be overwritten directly. Choose how this change applies, or reject the proposal.</span>
+            </p>
+            <fieldset class="pub-modes" data-test="published-mode">
+              <legend class="small"><b>How does this change published canon?</b></legend>
+              <label class="mode-opt" :class="{ on: state(c.id).mode === 'from_here' }">
+                <input v-model="state(c.id).mode" type="radio" :name="`mode-${c.id}`" value="from_here" @change="clearPubHits(c.id)">
+                <span>
+                  <b>It changes from here on</b>
+                  <span class="small muted">Keep the published fact as canon and add this new fact beside it, starting from a story time, timeline, or document.</span>
+                </span>
+              </label>
+              <label class="mode-opt" :class="{ on: state(c.id).mode === 'misread' }">
+                <input v-model="state(c.id).mode" type="radio" :name="`mode-${c.id}`" value="misread" @change="clearPubHits(c.id)">
+                <span>
+                  <b>We read the text wrong</b>
+                  <span class="small muted">Correct our reading of the published text using a quote that appears word for word in the published document.</span>
+                </span>
+              </label>
+            </fieldset>
+
+            <div v-if="state(c.id).mode === 'from_here'" class="mode-fields stack" data-test="from-here-fields">
+              <div class="row start-kind">
+                <label class="small"><input v-model="state(c.id).startKind" type="radio" :name="`sk-${c.id}`" value="time" @change="clearPubHits(c.id)"> Story time</label>
+                <label class="small"><input v-model="state(c.id).startKind" type="radio" :name="`sk-${c.id}`" value="timeline" @change="clearPubHits(c.id)"> Timeline</label>
+                <label class="small"><input v-model="state(c.id).startKind" type="radio" :name="`sk-${c.id}`" value="document" @change="clearPubHits(c.id)"> From a document on</label>
+              </div>
+              <UiField v-if="state(c.id).startKind === 'time'" label="Starts at story time (required)" :hint="calendar.hintOn(c.target_timeline_id)">
+                <input v-model="state(c.id).startTime" type="text" :placeholder="`e.g. ${calendar.exampleOn(c.target_timeline_id)}`" data-test="start-time" @input="clearPubHits(c.id)">
+              </UiField>
+              <UiField v-else-if="state(c.id).startKind === 'timeline'" label="Starts on timeline (required)">
+                <select v-model="state(c.id).startTimeline" data-test="start-timeline" @change="clearPubHits(c.id)">
+                  <option value="">Choose a timeline…</option>
+                  <option value="main">Main timeline</option>
+                  <option v-for="t in timelines" :key="t.id" :value="t.id">{{ t.name }}</option>
+                </select>
+              </UiField>
+              <UiField v-else label="Starts from document (required)">
+                <select v-model="state(c.id).startDocument" data-test="start-document" @change="clearPubHits(c.id)">
+                  <option value="">Choose a document…</option>
+                  <option v-for="d in documents" :key="d.id" :value="d.id">{{ d.title }}</option>
+                </select>
+              </UiField>
+              <UiField label="In-story explanation (optional)" hint="Up to 2,000 characters.">
+                <textarea v-model="state(c.id).explanation" rows="2" maxlength="2000" placeholder="e.g. After the winter siege, the rule changes" data-test="from-here-explanation" />
+              </UiField>
+            </div>
+
+            <div v-if="state(c.id).mode === 'misread'" class="mode-fields stack" data-test="misread-fields">
+              <UiField :label="`Exact quote from “${lockedTitle(c)}” (required)`" hint="Must appear word for word in one paragraph of the latest version of the published document.">
+                <textarea v-model="state(c.id).quote" rows="2" placeholder="Paste the exact words from the published document" data-test="misread-quote" @input="clearPubHits(c.id)" />
+              </UiField>
+            </div>
+          </template>
+          <p v-else class="small muted">Accept &amp; apply writes the new version to canon and keeps the old one in history<template v-if="docs(c).length">, and opens a re-review task for each document above</template>. Reject leaves canon as it is.</p>
+          <div v-if="state(c.id).pubHits.length" class="notice warn pub-warn" role="alert" data-test="change-published-warning">
+            <UiIcon name="lock" :size="16" />
+            <div class="stack">
+              <span><b>Contradicts published canon.</b> Applying this opens {{ counted(state(c.id).pubHits.length, 'conflict') }} right away.</span>
+              <div v-for="h in state(c.id).pubHits" :key="`${h.published_fact_id}-${h.rule}`" class="small">
+                <div><b>Published ({{ h.published_source_title }}):</b> {{ h.published_statement }}</div>
+                <div v-if="h.published_quote" class="faint">“{{ h.published_quote }}”</div>
+                <div class="muted">{{ h.rationale }}</div>
+              </div>
+              <label class="pub-ack small"><input v-model="state(c.id).ackPublished" type="checkbox" data-test="change-ack-published"><span>I’ve seen this clash with published canon. Apply with an open conflict.</span></label>
+            </div>
+          </div>
           <UiField label="Why (required)" :error="state(c.id).error"><input v-model="state(c.id).rationale" type="text" placeholder="e.g. Impact list reviewed with the writers"></UiField>
           <div class="row">
-            <UiButton variant="primary" :disabled="state(c.id).busy || !state(c.id).rationale.trim() || !!c.impact_stale" :title="c.impact_stale ? 'Re-run the impact analysis first' : undefined" @click="decide(c.id, 'accept')">Accept &amp; apply</UiButton>
-            <UiButton variant="danger" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, 'reject')">Reject</UiButton>
+            <UiButton variant="primary" :disabled="!canAccept(c)" :title="c.impact_stale ? 'Re-run the impact analysis first' : undefined" @click="decide(c.id, 'accept', c)">{{ isLocked(c) ? (state(c.id).mode === 'from_here' ? 'Add from here on' : state(c.id).mode === 'misread' ? 'Correct reading' : 'Choose an option above') : 'Accept & apply' }}</UiButton>
+            <UiButton variant="danger" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, 'reject', c)">Reject</UiButton>
           </div>
         </div>
         <div v-else class="decide">
           <h3>History</h3>
+          <p v-if="c.override" class="small muted" data-test="change-override-summary">{{ c.override.summary }}<template v-if="c.override.explanation">: {{ c.override.explanation }}</template></p>
+          <p v-else-if="c.apply_mode === 'from_here' && c.status === 'reverted'" class="small muted" data-test="change-override-ended">This “from here on” change was taken back and no longer applies. The published fact stands on its own.</p>
           <ol class="history small">
             <li><span class="faint">{{ dateTime(c.created_at) }}</span> Proposed: {{ c.rationale }}</li>
-            <li v-if="c.decided_at"><span class="faint">{{ dateTime(c.decided_at) }}</span> {{ c.status === 'rejected' ? 'Rejected' : 'Accepted and applied' }}<template v-if="c.decided_by_name"> by {{ c.decided_by_name }}<template v-if="c.decided_via"> via agent “{{ c.decided_via }}”</template></template>: {{ c.decision_rationale }}<template v-if="c.status !== 'rejected'"> · new canon version created; the old fact is kept as superseded.</template></li>
-            <li v-if="c.reverted_at"><span class="faint">{{ dateTime(c.reverted_at) }}</span> Reverted<template v-if="c.reverted_by_name"> by {{ c.reverted_by_name }}<template v-if="c.reverted_via"> via agent “{{ c.reverted_via }}”</template></template>: {{ c.revert_rationale }} · the original wording is canon again as a new version.</li>
+            <li v-if="c.decided_at"><span class="faint">{{ dateTime(c.decided_at) }}</span> {{ c.status === 'rejected' ? 'Rejected' : c.apply_mode === 'from_here' ? 'Added from here on' : c.apply_mode === 'misread' ? 'Corrected published reading' : 'Accepted and applied' }}<template v-if="c.decided_by_name"> by {{ c.decided_by_name }}<template v-if="c.decided_via"> via agent “{{ c.decided_via }}”</template></template>: {{ c.decision_rationale }}<template v-if="c.status !== 'rejected'"> · {{ c.apply_mode === 'from_here' ? 'published fact kept untouched; new fact added beside it.' : 'new canon version created; the old fact was replaced and kept in history.' }}</template></li>
+            <li v-if="c.reverted_at"><span class="faint">{{ dateTime(c.reverted_at) }}</span> Reverted<template v-if="c.reverted_by_name"> by {{ c.reverted_by_name }}<template v-if="c.reverted_via"> via agent “{{ c.reverted_via }}”</template></template>: {{ c.revert_rationale }} · {{ c.apply_mode === 'from_here' ? 'the added fact was taken back and no longer applies; the published fact stayed untouched.' : 'the original wording is canon again as a new version.' }}</li>
           </ol>
           <template v-if="c.status === 'applied' && editor">
             <div v-if="!reverting[c.id]"><UiButton size="sm" icon="history" @click="reverting[c.id] = true">Revert this change…</UiButton></div>
             <template v-else>
               <UiField label="Why revert? (required)" :error="state(c.id).error"><input v-model="state(c.id).rationale" type="text" placeholder="e.g. Playtest showed the old rule reads better"></UiField>
               <div class="row">
-                <UiButton variant="danger" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, 'revert')">Revert to original</UiButton>
+                <UiButton variant="danger" :disabled="state(c.id).busy || !state(c.id).rationale.trim()" @click="decide(c.id, 'revert', c)">{{ c.apply_mode === 'from_here' ? 'Take back the added fact' : 'Revert to original' }}</UiButton>
                 <UiButton variant="ghost" @click="reverting[c.id] = false">Cancel</UiButton>
               </div>
             </template>
@@ -442,7 +654,23 @@ h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
 .decide p { margin: 0; }
 .history { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); color: var(--muted); }
 .history .faint { margin-right: var(--s-2); }
+.pub-modes { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.pub-modes legend { padding: 0 0 var(--s-1); }
+.mode-opt { display: grid; grid-template-columns: auto 1fr; gap: var(--s-2); align-items: start; padding: var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); cursor: pointer; }
+.mode-opt.on { border-color: var(--accent); background: var(--raised); }
+.mode-opt input { margin-top: 3px; width: auto; }
+.mode-opt > span { display: grid; gap: 2px; min-width: 0; }
+.mode-fields { padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.start-kind { flex-wrap: wrap; gap: var(--s-3); }
+.start-kind label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.start-kind input { width: auto; }
+.propose-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.answer-diff { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.pub-warn { align-items: flex-start; }
+.pub-ack { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-weight: 500; }
+.pub-ack input { width: auto; margin-top: 3px; flex: none; }
 @media (max-width: 720px) {
+  .propose-fields { grid-template-columns: 1fr; }
   .proposal { padding: var(--s-3); }
   .compare { grid-template-columns: 1fr; }
   .chain { flex-direction: column; align-items: stretch; }

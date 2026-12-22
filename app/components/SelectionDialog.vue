@@ -123,6 +123,41 @@ const existing = computed(() => lookup.value.byName.get(normName(f.name)))
 const line = computed(() => `line ${props.selection.passage.start_line}${props.selection.passage.end_line !== props.selection.passage.start_line ? `–${props.selection.passage.end_line}` : ''}`)
 const busy = ref<'' | 'canon' | 'review' | 'note' | 'entity'>('')
 const error = ref('')
+interface PubHit { published_fact_id: string, rule: string, rationale: string, published_statement: string, published_quote: string | null, published_source_title: string, candidate_statement: string, candidate_quote: string | null, candidate_source_title: string | null }
+const pubHits = ref<PubHit[]>([])
+const ackPublished = ref(false)
+let pubSeq = 0
+let pubTimer: ReturnType<typeof setTimeout> | undefined
+
+// Check against locked published canon BEFORE the person clicks "Add to canon".
+async function checkPublished() {
+  if (props.mode !== 'fact' || !f.subject.trim()) { pubHits.value = []; ackPublished.value = false; return }
+  const mine = ++pubSeq
+  try {
+    const r = await $fetch<{ contradictions: PubHit[] }>('/api/facts/check-published', {
+      method: 'POST',
+      body: {
+        document_id: props.selection.doc.id, quote: props.selection.quote, kind: kindForPredicate(pred.value),
+        subject: f.subject, predicate: pred.value, object: f.object, value: f.value, statement: f.statement,
+        subject_entity_id: link.subject?.id, object_entity_id: link.object?.id,
+        time_from: calendar.toStory(f.time_from) ?? '', time_to: calendar.toStory(f.time_to) ?? '', precision: f.approximate ? 'approximate' : 'exact',
+        timeline_id: props.selection.doc.timeline_id ?? undefined,
+      },
+    })
+    if (mine === pubSeq) {
+      const prevIds = pubHits.value.map(x => x.published_fact_id).sort().join(',')
+      const nextIds = (r.contradictions ?? []).map(x => x.published_fact_id).sort().join(',')
+      pubHits.value = r.contradictions ?? []
+      if (prevIds !== nextIds) ackPublished.value = false
+    }
+  } catch { /* server re-checks on submit */ }
+}
+watch([() => f.subject, () => f.relation, () => f.object, () => f.value, () => f.time_from, () => f.time_to, () => f.approximate, () => link.subject?.id, () => link.object?.id], () => {
+  if (props.mode !== 'fact') return
+  clearTimeout(pubTimer)
+  pubTimer = setTimeout(() => { void checkPublished() }, 180)
+}, { immediate: true })
+onBeforeUnmount(() => clearTimeout(pubTimer))
 
 async function submit(to: 'canon' | 'review' | 'note' | 'entity') {
   if (busy.value || !canSave.value) return
@@ -160,11 +195,16 @@ async function submit(to: 'canon' | 'review' | 'note' | 'entity') {
           // The calendar these times were read with, and the timeline it is for: 409 CALENDAR_CHANGED if it changed meanwhile or
           // the document moved to another timeline.
           calendar_version: calendar.version(), timeline_id: props.selection.doc.timeline_id ?? undefined,
+          ...(to === 'canon' && ackPublished.value && pubHits.value.length ? { acknowledge_published: [...new Set(pubHits.value.map(h => h.published_fact_id))] } : {}),
         },
       })
       emit('saved', 'fact', { ...fact, statement: f.statement, to })
     }
-  } catch (e) {
+  } catch (e: any) {
+    if ((e?.data?.statusMessage ?? e?.data?.data?.code) === 'CONTRADICTS_PUBLISHED' && Array.isArray(e?.data?.data?.contradictions)) {
+      pubHits.value = e.data.data.contradictions
+      ackPublished.value = false
+    }
     // The calendar changed in another tab: it is reloaded, the typed times stay in the form for the person to check.
     const changed = await calendar.changed(e)
     if (changed) more.value = true // the times are where the person checks them
@@ -279,13 +319,25 @@ const TITLE = { fact: 'Add a fact', entity: 'Add an entity', note: 'Add a note' 
         </details>
       </template>
 
+      <section v-if="mode === 'fact' && pubHits.length" class="notice warn pub-warn" role="alert" data-test="add-fact-published-warning">
+        <div class="stack">
+          <p class="small"><b>Contradicts published canon.</b> Adding this to canon will open {{ counted(pubHits.length, 'conflict') }} right away.</p>
+          <div v-for="h in pubHits" :key="`${h.published_fact_id}-${h.rule}`" class="pub-hit small">
+            <p><b>Published ({{ h.published_source_title }}):</b> {{ h.published_statement }}</p>
+            <p v-if="h.published_quote" class="faint">“{{ h.published_quote }}”</p>
+            <p class="muted">{{ h.rationale }}</p>
+          </div>
+          <label class="pub-ack small"><input v-model="ackPublished" type="checkbox" data-test="add-fact-ack-published"> I’ve seen this clash with published canon. Add to canon with an open conflict.</label>
+        </div>
+      </section>
+
       <p v-if="error" class="notice bad" role="alert">{{ error }}</p>
 
       <footer class="sel-actions">
         <UiButton v-if="mode === 'note'" type="submit" variant="primary" icon="note" :loading="busy === 'note'" :disabled="!canSave || !!busy">Add note<UiSendKey /></UiButton>
         <UiButton v-else-if="mode === 'entity'" type="submit" variant="primary" icon="entities" :loading="busy === 'entity'" :disabled="!canSave || !!busy">{{ existing ? 'Open page' : 'Create page' }}<UiSendKey /></UiButton>
         <template v-else>
-          <UiButton type="submit" variant="primary" icon="canon" :loading="busy === 'canon'" :disabled="!canSave || !!busy">Add to canon<UiSendKey /></UiButton>
+          <UiButton type="submit" variant="primary" icon="canon" :loading="busy === 'canon'" :disabled="!canSave || !!busy || (pubHits.length > 0 && !ackPublished)">{{ pubHits.length ? 'Add to canon with conflict' : 'Add to canon' }}<UiSendKey /></UiButton>
           <UiButton icon="review" :loading="busy === 'review'" :disabled="!canSave || !!busy" @click="submit('review')">Send to review</UiButton>
         </template>
         <UiButton variant="ghost" @click="dialog?.close()">Cancel</UiButton>
@@ -330,6 +382,11 @@ const TITLE = { fact: 'Add a fact', entity: 'Add an entity', note: 'Add a note' 
 .link-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--text-xs); font-weight: 400; color: var(--muted); }
 .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .linkish:hover { text-decoration-color: currentColor; }
+.pub-warn { display: block; }
+.pub-warn p { margin: 0; }
+.pub-hit { padding-left: var(--s-2); border-left: 2px solid var(--warn); display: grid; gap: 2px; }
+.pub-ack { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; font-weight: 500; }
+.pub-ack input { width: auto; margin-top: 2px; }
 @media (max-width: 720px) {
   .sel-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: var(--s-4); }
   .triple-fields { grid-template-columns: 1fr; grid-template-areas: "s" "sl" "p" "o" "ol"; }

@@ -146,6 +146,10 @@ export function buildBible(opts: BibleOptions, portrait: (e: EntityRow) => strin
     const e = f.kind === 'rule' ? undefined : owner(f)
     return {
       ...(!view.none && { timeline: branchOf(f) }),
+      ...(f.locked && f.locked_source && { published_in: f.locked_source.title }),
+      ...(f.override_of && { override_from: { start_label: f.override_of.start_label, published_statement: f.override_of.published_statement, explanation: f.override_of.explanation } }),
+      ...(f.overridden_by.length && { overridden_from: f.overridden_by.map(o => ({ start_label: o.start_label, new_statement: o.new_statement, explanation: o.explanation })) }),
+      ...(f.translated_statement && { translation: { language: f.translated_language ?? 'Translation', statement: f.translated_statement } }),
       n: num.get(f.id)!, kind: f.kind, statement: f.statement, subject: f.subject, predicate: f.predicate, object: f.object,
       time_label: calendarText(f.time_label, cals.forFact(f)), approximate: f.precision === 'approximate', t_from: f.t_from ?? f.t_to, version: f.version, sample: f.origin === 'sample',
       entity: e ? keys.get(e.id)! : null,
@@ -247,8 +251,11 @@ export function bibleMarkdown(b: Bible, imageFile: (e: BibleEntity) => string | 
     quoteBlock(`Read-only export. Only accepted canon, each fact with the verbatim source quote it rests on.${b.counts.sample ? ' Facts marked “Sample canon (preloaded)” came with a sample project: their quotes are verified, but no person decided them.' : ''}`), '']
   const factBlock = (n: string, linkedFrom?: string) => {
     const f = fact.get(n)!
-    const tags = [f.kind, f.time_label && `${f.time_label}${f.approximate ? ' (approximate)' : ''}`, f.version > 1 && `v${f.version}`, f.sample && 'Sample canon (preloaded)', linkedFrom && `Linked from ${linkedFrom}`].filter(Boolean).join(' · ')
+    const tags = [f.kind, f.published_in && `Published in ${f.published_in}`, f.override_from && `From ${f.override_from.start_label} on`, f.time_label && `${f.time_label}${f.approximate ? ' (approximate)' : ''}`, f.version > 1 && `v${f.version}`, f.sample && 'Sample canon (preloaded)', linkedFrom && `Linked from ${linkedFrom}`].filter(Boolean).join(' · ')
     out.push(`**${f.n}** · ${tags}`, '', f.statement, '')
+    if (f.translation) out.push(`*Translation (${f.translation.language}):* ${f.translation.statement}`, '')
+    if (f.override_from) out.push(`*Published:* ${f.override_from.published_statement} · *From ${f.override_from.start_label} on:* ${f.statement}${f.override_from.explanation ? ` (${f.override_from.explanation})` : ''}`, '')
+    for (const o of f.overridden_from ?? []) out.push(`*From ${o.start_label} on:* ${o.new_statement}${o.explanation ? ` (${o.explanation})` : ''}`, '')
     for (const c of f.citations) out.push(quoteBlock(`“${c.quote}”`), `> — ${citeLine(c)}`, '')
   }
 
@@ -411,7 +418,7 @@ export function bookEpub(book: Book, images: Map<string, { file: string, data: B
     const sections = c.sections.map((s) => {
       const img = s.portraitKey ? images.get(s.portraitKey) : null
       return `<section id="${esc(s.id)}">${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.sub ? `<p class="sub">${esc(s.sub)}</p>` : ''}${img ? `<img class="portrait" src="${img.file}" alt="${esc(s.title)}"/>` : ''}${s.paras.map(para).join('')}`
-        + s.facts.map(f => `<p class="fact"><span class="n">${esc(f.n)}</span>${f.label ? `<span class="lab">${esc(f.label)}</span>` : ''}${esc(f.statement)}${f.sample ? ' <em>(sample canon)</em>' : ''}${f.linked_from ? ` <em>(Linked from ${esc(f.linked_from)})</em>` : ''}${f.notes.map(k => `<a epub:type="noteref" href="#fn${k}"><sup>${k}</sup></a>`).join('')}</p>`).join('') + '</section>'
+        + s.facts.map(f => `<p class="fact"><span class="n">${esc(f.n)}</span>${f.label ? `<span class="lab">${esc(f.label)}</span>` : ''}${esc(f.statement)}${f.note_text ? ` <em>(${esc(f.note_text)})</em>` : ''}${f.sample ? ' <em>(sample canon)</em>' : ''}${f.linked_from ? ` <em>(Linked from ${esc(f.linked_from)})</em>` : ''}${f.notes.map(k => `<a epub:type="noteref" href="#fn${k}"><sup>${k}</sup></a>`).join('')}</p>`).join('') + '</section>'
     }).join('')
     const notes = c.notes.map(n => `<aside epub:type="footnote" id="fn${n.n}"><p>${n.n}. ${esc(n.text)}</p></aside>`).join('')
     return { file: `ch${i + 1}.xhtml`, title: c.title, html: xhtml(emphasisPlain(c.title), `<h1>${rich(c.title)}</h1>${c.intro ? `<p class="sub">${esc(c.intro)}</p>` : ''}${sections}${notes}`) }

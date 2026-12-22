@@ -10,10 +10,13 @@ export const GUEST_COPY_NEVER = [...COPY_NEVER, 'model_calls']
 export type ProjectSnapshot = { table: string, cols: string[], rows: unknown[][] }[]
 
 const columnsOf = (db: DatabaseSync, table: string) => (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map(c => c.name)
-/** The projects row first, then every table with a project_id (timelines, documents, facts…), except `never`. */
+/** The projects row first, then every table with a project_id (timelines, documents, facts…), except `never`.
+ * Child tables with foreign keys to facts/changes (fact_overrides) come last so inserts always respect parent order. */
 export function copyTablesOf(db: DatabaseSync, never = COPY_NEVER) {
-  return ['projects', ...(db.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as { name: string }[])
-    .map(t => t.name).filter(t => !never.includes(t) && columnsOf(db, t).includes('project_id'))]
+  const rest = (db.prepare(`select name from sqlite_master where type = 'table' order by name`).all() as { name: string }[])
+    .map(t => t.name).filter(t => !never.includes(t) && columnsOf(db, t).includes('project_id'))
+  const late = new Set(['fact_overrides'])
+  return ['projects', ...rest.filter(t => !late.has(t)), ...rest.filter(t => late.has(t))]
 }
 /** Every row of one project, per table in rowid order. */
 export function snapshotProject(db: DatabaseSync, projectId: string, tables = copyTablesOf(db)): ProjectSnapshot {

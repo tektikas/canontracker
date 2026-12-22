@@ -297,7 +297,13 @@ export function mergeEntities(src: EntityRow, dst: EntityRow, plan: ReturnType<t
   const canon = () => d.prepare(`select * from facts where project_id = ? and status = 'canon'`).all(pid()) as unknown as Fact[]
   const openConflicts = d.prepare(`select * from conflicts where project_id = ? and status = 'open' and origin = 'rule'`).all(pid()) as unknown as ConflictRow[]
   const pending = d.prepare(`select * from changes where project_id = ? and status = 'ready_for_review'`).all(pid()) as unknown as ChangeRow[]
-  const holds = (c: ConflictRow, travel: Fact[]) => ruleHits(getFact(c.left_fact_id), getFact(c.right_fact_id), travel).some(h => h.rule === c.rule)
+  const hasOverrides = !!d.prepare("select 1 from sqlite_master where type = 'table' and name = 'fact_overrides'").get()
+  const ovrPairs = hasOverrides
+    ? new Set((d.prepare('select published_fact_id, new_fact_id from fact_overrides where project_id = ? and ended_at is null').all(pid()) as { published_fact_id: string, new_fact_id: string }[])
+        .map(r => (r.published_fact_id < r.new_fact_id ? `${r.published_fact_id}|${r.new_fact_id}` : `${r.new_fact_id}|${r.published_fact_id}`)))
+    : new Set<string>()
+  const isOvr = (a: string, b: string) => ovrPairs.size > 0 && ovrPairs.has(a < b ? `${a}|${b}` : `${b}|${a}`)
+  const holds = (c: ConflictRow, travel: Fact[]) => !isOvr(c.left_fact_id, c.right_fact_id) && ruleHits(getFact(c.left_fact_id), getFact(c.right_fact_id), travel).some(h => h.rule === c.rule)
   const impactKey = (c: ChangeRow) => analyzeImpact(c.target_fact_id).map(i => `${i.target_id}:${i.hop_count}`).sort().join(' ')
 
   const travelBefore = canon().filter(isTravel)

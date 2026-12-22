@@ -104,6 +104,8 @@ function project(s, owner, name) {
   const impact = [{ target_type: 'document', target_id: s1.d, label: 'S01.md', kind: 'scene', dependency_type: 'cites_affected_fact', path: [Rold, B], via: B, evidence_ids: [evB], rationale: 'S01 cites a fact about the bell.', confidence: 0.8, hop_count: 2 }]
   ins(`insert into changes (id, target_fact_id, before_statement, proposed_statement, rationale, status, impact, new_fact_id, created_at, decided_at, decided_by, project_id) values (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?, ?)`,
     chg, Rold, 'The bell rings only for its keeper.', 'The bell rings for whoever carries it.', 'Rule change.', J(impact), Rnew, at(), at(), owner, p)
+  ins(`insert into fact_overrides (id, published_fact_id, new_fact_id, change_id, start_kind, start_value, explanation, decided_by, created_at, ended_at, project_id) values (?, ?, ?, ?, 'time', 'D5 10:00', 'After the siege.', ?, ?, null, ?)`,
+    id('ovr'), Rold, Rnew, chg, owner, at(), p)
   ins(`insert into tasks (id, change_id, document_id, passage_id, status, path, evidence_ids, rationale, hop_count, created_at, updated_at, project_id) values (?, ?, ?, ?, 'open', ?, ?, ?, 2, ?, ?, ?)`,
     id('task'), chg, s1.d, s1.pas[0], J(impact[0].path), J(impact[0].evidence_ids), impact[0].rationale, at(), at(), p)
   // A conflict between two canon facts.
@@ -348,7 +350,7 @@ ins('update notes set body = ? where id = ?', note.body, note.id)
 }
 
 // --- Apply ------------------------------------------------------------------------------------------------------------------
-const RESET_TABLES = ['facts', 'evidence', 'critic_opinions', 'conflicts', 'changes', 'tasks', 'entities', 'entity_merges', 'fact_entities', 'images', 'entity_runs', 'entity_proposals', 'review_reruns', 'review_rerun_docs']
+const RESET_TABLES = ['facts', 'evidence', 'critic_opinions', 'conflicts', 'changes', 'fact_overrides', 'tasks', 'entities', 'entity_merges', 'fact_entities', 'images', 'entity_runs', 'entity_proposals', 'review_reruns', 'review_rerun_docs']
 const pre = snapshot()
 // The rows expected to go: the target's rows of the reset tables (images: target_type entity only).
 const goneRows = peek(d => Object.fromEntries(RESET_TABLES.map(t => [t, new Set(d.prepare(`select rowid as "rowid:", * from "${t}" where project_id = ? ${t === 'images' ? `and target_type = 'entity'` : ''} order by rowid`).all(T.p)

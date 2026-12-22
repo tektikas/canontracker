@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto'
 
 type Row = Record<string, string | number | null>
 interface MergeScope { source: string, target: string, facts: string[], names: string[], conflicts: string[], changes: string[] }
-type MergeRows = Record<'entities' | 'facts' | 'evidence' | 'entity_merges' | 'conflicts' | 'changes' | 'images' | 'fact_entities', Row[]>
+type MergeRows = Record<'entities' | 'facts' | 'evidence' | 'entity_merges' | 'conflicts' | 'changes' | 'images' | 'fact_entities' | 'fact_overrides', Row[]>
 interface PortraitRestore { before: Record<string, string | null>, after: Record<string, string | null> }
 interface MergeRestore { version: 1, scope: MergeScope, before: MergeRows, after: MergeRows, portraits: PortraitRestore }
 
 const hasLinks = () => !!useDb().prepare("select 1 from sqlite_master where type = 'table' and name = 'fact_entities'").get()
+const hasOverrides = () => !!useDb().prepare("select 1 from sqlite_master where type = 'table' and name = 'fact_overrides'").get()
 const ordered = (rows: Row[]) => rows.map(r => JSON.stringify(Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b))))).sort()
 const same = (a: Row[], b: Row[]) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b))
 function refuse(message: string): never { throw createError({ statusCode: 409, statusMessage: 'UNMERGE_BLOCKED', message }) }
@@ -32,6 +33,7 @@ export function mergeRestoreRows(scope: MergeScope): MergeRows {
     changes: rows('changes', inList('id', scope.changes), scope.changes),
     images: rows('images', `target_type = 'entity' and ${inList('target_id', entities)}`, entities),
     fact_entities: hasLinks() ? rows('fact_entities', `${inList('entity_id', entities)} or ${inList('fact_id', scope.facts)}`, [...entities, ...scope.facts]) : [],
+    fact_overrides: hasOverrides() ? rows('fact_overrides', `${inList('published_fact_id', scope.facts)} or ${inList('new_fact_id', scope.facts)}`, [...scope.facts, ...scope.facts]) : [],
   }
 }
 
@@ -109,12 +111,12 @@ export function unmergeEntity(target: string, auditId: string, stagePortraits: (
     if ([scope.source, scope.target].includes(detail.from?.id) || detail.canonical === JSON.parse(merge.detail).canonical)
       refuse(`A later merge (${row.id}) depends on this merge. Undo that merge first.`)
   }
-  for (const table of ['entities', 'facts', 'evidence', 'entity_merges', 'conflicts', 'images', 'fact_entities'] as const) {
-    const expected = table === 'entities' ? expectedEntities : after[table]
+  for (const table of ['entities', 'facts', 'evidence', 'entity_merges', 'conflicts', 'images', 'fact_entities', 'fact_overrides'] as const) {
+    const expected = table === 'entities' ? expectedEntities : (after[table] ?? [])
     if (!same(current[table], expected)) {
       const changed = expected.find(row => !current[table].some(r => same([r], [row])))
         ?? current[table].find(row => !expected.some(r => same([r], [row])))
-      const label = { entities: 'page', facts: 'fact', evidence: 'citation', entity_merges: 'name mapping', conflicts: 'conflict', images: 'image', fact_entities: 'fact link' }[table]
+      const label = { entities: 'page', facts: 'fact', evidence: 'citation', entity_merges: 'name mapping', conflicts: 'conflict', images: 'image', fact_entities: 'fact link', fact_overrides: 'published-canon link' }[table]
       refuse(`Cannot restore this merge: ${label} ${changed?.id ?? changed?.fact_id ?? changed?.name_norm ?? scope.target} changed after the merge. Review that change first.`)
     }
   }
@@ -161,6 +163,12 @@ export function unmergeEntity(target: string, auditId: string, stagePortraits: (
     for (const row of before.fact_entities) {
       const keys = Object.keys(row)
       d.prepare(`insert into fact_entities (${keys.join(',')}) values (${keys.map(() => '?').join(',')})`).run(...Object.values(row))
+    }
+  }
+  if (hasOverrides() && before.fact_overrides) {
+    for (const row of before.fact_overrides) {
+      const keys = Object.keys(row)
+      d.prepare(`insert into fact_overrides (${keys.join(',')}) values (${keys.map(() => '?').join(',')}) on conflict(id) do update set ${keys.filter(k => k !== 'id').map(k => `${k} = excluded.${k}`).join(',')}`).run(...Object.values(row))
     }
   }
   for (const c of before.conflicts) {

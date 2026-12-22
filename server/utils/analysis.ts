@@ -25,8 +25,9 @@ export function severityFor(raw: string) {
 }
 
 // The deterministic rules for one pair of facts. `travel` is the canon travel_time facts. Also used after a merge to see
-// which open conflicts still hold.
-export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
+// which open conflicts still hold. `detailBounds` carries derived time windows from active start_kind = 'time' links
+// (server/utils/published.ts) for ATTRIBUTE_MISMATCH only; location, travel, death and relationship rules keep stored moments.
+export function ruleHits(a: Fact, b: Fact, travel: Fact[], detailBounds?: Map<string, DetailTimeBound>) {
   const hits: { a: Fact, b: Fact, rule: string, rationale: string, confidence: number, near?: boolean }[] = []
   // Acts after death: canon says someone dies (shared/utils/detail.ts diesIn) and a fact timed after that death has them, as
   // subject, doing something (actsAlive). Both need a time; a day-only death ("D3") ends with that day, so only a later day counts.
@@ -83,21 +84,26 @@ export function ruleHits(a: Fact, b: Fact, travel: Fact[]) {
 
   // Same detail, two answers: one subject, one single-valued detail (shared/utils/detail.ts), values that disagree, at times
   // that overlap (no time = always). A value that only adds words ("left shoulder" for "shoulder") agrees.
-  if (detailClash(a, b)) {
+  const da = detailBounds?.size ? detailBound(a, detailBounds) : a
+  const db_ = detailBounds?.size ? detailBound(b, detailBounds) : b
+  if (detailClash(da, db_)) {
     const when = (f: Fact) => (f.time_label ? ` (${f.time_label})` : '')
+    const timed = da.t_from != null || da.t_to != null || db_.t_from != null || db_.t_to != null
     hits.push({ a, b, rule: 'ATTRIBUTE_MISMATCH',
-      rationale: `${a.subject}'s ${detailName(a.predicate)} is "${a.value!.trim()}"${when(a)} in one source and "${b.value!.trim()}"${when(b)} in the other; it can only have one answer${a.t_from == null && b.t_from == null ? '' : ' at a time'}.`,
+      rationale: `${a.subject}'s ${detailName(a.predicate)} is "${a.value!.trim()}"${when(a)} in one source and "${b.value!.trim()}"${when(b)} in the other; it can only have one answer${!timed ? '' : ' at a time'}.`,
       confidence: 0.85 })
   }
   return hits
 }
 
 /** The deterministic rules for a pair only when the timelines let the two facts meet (timelines.ts pairTimeline: one is seen
- * from the other's timeline), with the travel times seen from the timeline both are seen from. Every rule path goes through it. */
+ * from the other's timeline), with the travel times seen from the timeline both are seen from. Active published-override pairs
+ * (fact_overrides) are never reported as conflicts of each other. Every rule path goes through it. */
 export function pairHits(view: TimelineView, a: Fact, b: Fact, travel: Fact[]) {
-  if (view.none) return ruleHits(a, b, travel)
+  if (view.overrides.size && isOverridePair(a.id, b.id, view.overrides)) return []
+  if (view.none) return ruleHits(a, b, travel, view.detailBounds)
   const t = view.pairTimeline(a, b)
-  return t == null ? [] : ruleHits(a, b, view.seenFrom(t, travel))
+  return t == null ? [] : ruleHits(a, b, view.seenFrom(t, travel), view.detailBounds)
 }
 
 /** The deterministic rules as a dry run: what `proposed` facts would raise against accepted canon and among themselves.
@@ -186,8 +192,12 @@ export async function scanConflicts() {
   const ins = db.prepare(`insert or ignore into conflicts (id, left_fact_id, right_fact_id, rule, origin, model_id, rationale, confidence, status, pair_hash, created_at, project_id, severity)
     values (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`)
   const severityOf = severityFor(access().project.severity_defaults)
+  // Timelines (timelines.ts): a pair is checked only when one fact is seen from the other's timeline, and active
+  // published-override pairs (fact_overrides) are never reported as conflicts of each other.
+  const view = timelineView()
   let created = 0
   const add = (a: Fact, b: Fact, rule: string, rationale: string, confidence: number, modelId: string | null = null, near = false) => {
+    if (view.overrides.size && isOverridePair(a.id, b.id, view.overrides)) return
     const pairHash = conflictPairHash(a.id, b.id, rule)
     const id = newId('conf')
     const severity = severityOf(rule, near)
@@ -198,8 +208,6 @@ export async function scanConflicts() {
   }
 
   const travel = facts.filter(isTravel)
-  // Timelines (timelines.ts): a pair is checked only when one fact is seen from the other's timeline.
-  const view = timelineView()
   tx(() => {
     for (const [i, a] of facts.entries()) {
       for (const b of facts.slice(i + 1)) for (const h of pairHits(view, a, b, travel)) add(h.a, h.b, h.rule, h.rationale, h.confidence, null, h.near)
@@ -215,7 +223,9 @@ export async function scanConflicts() {
   for (const rule of facts.filter(isRule)) {
     const entity = normEntity(rule.subject)
     // The canon the rule meets: facts seen from its timeline, and facts of the branches that see it.
-    const visible = view.none ? facts : facts.filter(f => view.pairVisible(rule, f))
+    // An active published-override partner of this rule is excluded so the linked pair is never reported as a conflict.
+    const visible = (view.none ? facts : facts.filter(f => view.pairVisible(rule, f)))
+      .filter(f => !(view.overrides.size && isOverridePair(rule.id, f.id, view.overrides)))
     const direct = visible.filter(f => f.id !== rule.id && [f.subject, f.object].some(e => normEntity(e) === entity))
     const actors = new Set(direct.map(f => normEntity(f.subject)))
     const context = visible.filter(f => f.id !== rule.id && !isRule(f) && (direct.includes(f) || actors.has(normEntity(f.subject))))

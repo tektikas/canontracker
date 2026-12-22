@@ -15,11 +15,13 @@ const MAX = BULK_MAX
 export default defineEventHandler(async (event) => {
   requireHuman(event)
   requireRole('editor')
-  const body = await readObject<{ items?: unknown }>(event)
+  const body = await readObject<{ items?: unknown, mode?: unknown, acknowledge_published?: unknown }>(event)
   const items = body?.items as { id: string, fingerprint: string }[] | undefined
   const critic = (body as { critic?: unknown } | null)?.critic
   if (critic != null && critic !== false)
     throw createError({ statusCode: 400, statusMessage: 'CRITIC_NOT_A_FILTER', message: 'The AI note is advice, not a filter for accepting. Accept the verified candidates you read instead.' })
+  if (body?.mode !== undefined || body?.acknowledge_published !== undefined)
+    throw createError({ statusCode: 400, statusMessage: 'BULK_NO_PUBLISHED_OVERRIDE', message: 'Bulk accept cannot change published canon or confirm clashes with it. Decide those candidates one by one.' })
   if (!Array.isArray(items) || !items.length || !items.every(x => x && typeof x.id === 'string' && typeof x.fingerprint === 'string'))
     throw createError({ statusCode: 400, statusMessage: 'ITEMS_REQUIRED', message: 'Send the candidates you showed as items: [{ id, fingerprint }].' })
   if (items.length > MAX) throw createError({ statusCode: 400, statusMessage: 'TOO_MANY', message: `Accept at most ${MAX} candidates at once.` })
@@ -28,7 +30,7 @@ export default defineEventHandler(async (event) => {
   const batch = newId('bulk')
   const ready: Fact[] = []
   const changed: string[] = []
-  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' | 'ai_flagged' }[] = []
+  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' | 'ai_flagged' | 'contradicts_published' }[] = []
   return tx(() => {
     const check: { fact: Fact, shown: ReturnType<typeof listFacts>[number] & { identity: ReturnType<typeof identityOf> }, fingerprint: string }[] = []
     for (const { id, fingerprint } of new Map(items.map(x => [x.id, x])).values()) {
@@ -42,10 +44,16 @@ export default defineEventHandler(async (event) => {
       }
     }
     const withOpinions = check.length ? withCritic(check.map(c => c.shown)) : []
+    const pubCtx = check.length ? lockedCanonContext() : null
     for (let i = 0; i < check.length; i++) {
       const { fact, fingerprint } = check[i]!
       const shown = withOpinions[i]!
+      const kept = { ...fact, timeline_id: shown.timeline_id }
+      for (const idn of shown.identity) kept[idn.role] = idn.to
+      const ev = shown.evidence.find(e => e.verified) ?? shown.evidence[0]
+      const pubHits = pubCtx ? publishedContradictionsFor(pubCtx, kept, { quote: ev?.quote ?? null, sourceTitle: ev?.source.title ?? ev?.document_title ?? null }) : []
       if (criticFlag(shown.critic)) skipped.push({ id: fact.id, reason: 'ai_flagged' })
+      else if (pubHits.length) skipped.push({ id: fact.id, reason: 'contradicts_published' })
       else if (candidateFingerprint(shown) !== fingerprint) changed.push(fact.id)
       else ready.push(fact)
     }

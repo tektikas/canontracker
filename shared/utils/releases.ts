@@ -25,6 +25,24 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.15',
+    date: '2026-12-22',
+    items: [
+      { title: 'Published canon is protected', text: 'Facts from a Published document are never overwritten. A change starts from a point in the story, or corrects a misreading with a quote.' },
+      { title: 'A warning before a clash', text: 'If something contradicts published canon, you see both sides before you decide. Bulk accept leaves those to you, one by one.' },
+      { title: 'Changes update the answer too', text: 'When you change a fact such as an age or a place, its answer now changes with the sentence.' },
+    ],
+  },
+  {
+    version: '1.1.14',
+    date: '2026-12-22',
+    items: [
+      { title: 'The review list scrolls by itself', text: 'On a computer, scrolling the list in Review no longer moves the text you are reading.' },
+      { title: 'Long recordings work', text: 'Recordings of up to 30 minutes are now transcribed from start to finish. Longer ones used to fail.' },
+      { title: 'Why an image was declined', text: 'When the image AI declines a request because of its content rules, CanonTracker now says so and suggests what to change.' },
+    ],
+  },
+  {
     version: '1.1.13',
     date: '2026-12-22',
     items: [

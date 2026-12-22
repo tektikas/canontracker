@@ -72,6 +72,25 @@ export default defineEventHandler((event) => {
   const proposals = proposalsOf(facts)
   // A candidate entity generation made (origin "entity-run:<run id>", c182): the run, its instruction, document and entity.
   const runs = entityRunsOf(facts)
-  const withProposal = facts.map(f => ({ ...f, entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null, entity_run: runs.get(f.id) ?? null }))
+  // Pending candidates: cheap check against locked published canon (short-circuits to [] when no published Works exist).
+  const pubCtx = status === 'pending' ? lockedCanonContext() : null
+  const withProposal = facts.map((f) => {
+    let published_contradictions: PublishedContradiction[] = []
+    if (status === 'pending' && pubCtx) {
+      const kept = { ...f }
+      for (const idn of f.identity) kept[idn.role] = idn.to
+      const ev = f.evidence.find(e => e.verified) ?? f.evidence[0]
+      published_contradictions = publishedContradictionsFor(pubCtx, kept as unknown as Fact, {
+        quote: ev?.quote ?? null,
+        sourceTitle: ev?.source.title ?? ev?.document_title ?? null,
+      })
+    }
+    return {
+      ...f,
+      ...(status === 'pending' ? { published_contradictions } : {}),
+      entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null,
+      entity_run: runs.get(f.id) ?? null,
+    }
+  })
   return status === 'pending' ? withCritic(withProposal) : withProposal.map(f => ({ ...f, critic: null }))
 })

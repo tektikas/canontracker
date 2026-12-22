@@ -43,6 +43,11 @@ export interface BibleFact {
   entity: string | null, citations: BibleCitation[]
   // The branch timeline the fact is on (its name); absent or null = main, or the project has no timelines.
   timeline?: string | null
+  // Present only on facts locked by published Works, linked by a "from here on" override, or carrying a side translation.
+  published_in?: string
+  override_from?: { start_label: string, published_statement: string, explanation: string | null }
+  overridden_from?: { start_label: string, new_statement: string, explanation: string | null }[]
+  translation?: { language: string, statement: string }
 }
 export interface BibleEntity {
   // facts: given in full under this entity in "Canon by entity"; named_in: facts given under another entity that also name it.

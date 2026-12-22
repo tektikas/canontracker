@@ -150,10 +150,28 @@ const calendar = useStoryCalendar() // example times in the project's calendar
         </header>
         <h2>{{ RULES[c.rule] ?? c.rule }}</h2>
         <p class="clash"><UiIcon name="conflicts" :size="16" /><span>{{ c.rationale }}</span></p>
+        <p v-if="c.precedence?.reason" class="precedence small" data-test="conflict-precedence">
+          <UiIcon name="lock" :size="14" />
+          <span><b>Precedence:</b> {{ c.precedence.reason }} <span class="faint">For reference only: you decide.</span></span>
+        </p>
         <div class="sides">
-          <section><h3>Source A</h3><FactSummary :fact="c.left" sources /></section>
+          <section>
+            <div class="side-head">
+              <h3>Source A</h3>
+              <UiBadge v-if="c.precedence?.left_published" tone="accent" data-test="side-published">Published in {{ c.precedence.left_published_title }}</UiBadge>
+              <UiBadge v-if="c.precedence?.stands === 'left'" tone="good" data-test="side-stands">Stands</UiBadge>
+            </div>
+            <FactSummary :fact="c.left" sources hide-lock />
+          </section>
           <div class="vs" aria-hidden="true">vs</div>
-          <section><h3>Source B</h3><FactSummary :fact="c.right" sources /></section>
+          <section>
+            <div class="side-head">
+              <h3>Source B</h3>
+              <UiBadge v-if="c.precedence?.right_published" tone="accent" data-test="side-published">Published in {{ c.precedence.right_published_title }}</UiBadge>
+              <UiBadge v-if="c.precedence?.stands === 'right'" tone="good" data-test="side-stands">Stands</UiBadge>
+            </div>
+            <FactSummary :fact="c.right" sources hide-lock />
+          </section>
         </div>
         <div v-if="editor" class="small sev-change">
           <button v-if="!sev(c.id).open" type="button" class="linklike" @click="sev(c.id).open = true">Change severity</button>
@@ -218,6 +236,10 @@ h3 { margin: 0 0 var(--s-2); font-family: var(--font-ui); font-size: var(--text-
 .meter span { display: block; height: 100%; background: var(--ink); }
 .sides { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--s-3); align-items: start; }
 .sides section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s-3); min-width: 0; }
+.side-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--s-2); }
+.side-head h3 { margin: 0; }
+.precedence { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--sunken); color: var(--ink); }
+.precedence :deep(svg) { flex: none; margin-top: 2px; color: var(--accent); }
 /* The two lines side by side with a red-pencil mark between them while someone still has to judge them. */
 .vs { align-self: center; display: grid; place-items: center; width: 30px; height: 30px; border: 1.5px solid var(--bad); border-radius: 50%; color: var(--bad); font-family: var(--font-heading); font-style: italic; font-size: var(--text-sm); font-weight: 600; }
 .soft .vs { border-color: var(--warn); color: var(--warn); }

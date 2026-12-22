@@ -1,0 +1,25 @@
+{
+  "_note": "Image generation declined by content policy (recorded 9 Dec 2026): 400 content_policy_violation, param prompt.",
+  "request": {
+    "method": "POST",
+    "path": "/images/generations",
+    "body": {
+      "model": "muse-image-1.0",
+      "prompt": "A dramatic scene.",
+      "n": 1
+    }
+  },
+  "status": 400,
+  "latency_ms": 900,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "error": {
+      "code": "content_policy_violation",
+      "message": "The response was filtered due to the prompt triggering our content management policy.",
+      "param": "prompt",
+      "type": "invalid_request_error"
+    }
+  }
+}

@@ -2,7 +2,7 @@
 // so both read the same. Pure data, no markup. Notes are the citations: numbered per chapter, shown at the chapter's end.
 
 export interface BookPara { text: string, kind?: 'h' | 'ed' | 'small' }
-export interface BookFact { n: string, statement: string, label: string | null, approx: boolean, sample: boolean, linked_from?: string, notes: number[] }
+export interface BookFact { n: string, statement: string, label: string | null, approx: boolean, sample: boolean, linked_from?: string, note_text?: string, notes: number[] }
 export interface BookSection {
   id: string, title: string, sub: string, portrait: string | null, portraitKey: string | null, paras: BookPara[], facts: BookFact[]
 }
@@ -31,9 +31,15 @@ export function bibleBook(b: Bible): Book {
       c.notes.push({ n: k, text: `${f.n}: “${ct.quote}” ${citeLine(ct)}` })
       return k
     }) : []
+    const extraNotes = [
+      f.published_in && `Published in ${f.published_in}`,
+      f.override_from && `From ${f.override_from.start_label} on (published: ${f.override_from.published_statement}${f.override_from.explanation ? `; ${f.override_from.explanation}` : ''})`,
+      ...(f.overridden_from ?? []).map(o => `From ${o.start_label} on: ${o.new_statement}`),
+      f.translation && `Translation (${f.translation.language}): ${f.translation.statement}`,
+    ].filter(Boolean).join(' · ')
     return {
       n: f.n, statement: f.statement, label: f.time_label ? `${f.time_label}${f.approximate ? ' (approximate)' : ''}` : null,
-      approx: f.approximate, sample: f.sample, ...(linkedFrom ? { linked_from: linkedFrom } : {}), notes,
+      approx: f.approximate, sample: f.sample, ...(linkedFrom ? { linked_from: linkedFrom } : {}), ...(extraNotes ? { note_text: extraNotes } : {}), notes,
     }
   }
 

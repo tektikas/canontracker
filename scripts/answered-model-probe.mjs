@@ -155,6 +155,41 @@ try {
     check(`image: ${withModel ? 'reported model' : 'absent model stays null'}, real combo price`, [row.model_id, row.answered_model, row.cost_usd, row.units, row.unit_kind, row.price_missing], [IMAGE, withModel ? reported : null, 0.01, 1, 'images', 0])
     debited(row, 0.01)
   }
+  {
+    const portraitDir = join(dirname(dbPath), 'portraits', project.id)
+    const filesBefore = readdirSync(portraitDir).sort()
+    const imgsBefore = db.prepare('select count(*) n from images where project_id = ?').get(project.id).n
+    const spentBeforeDecline = spend()
+    await queue(['error-image-declined'])
+    const declined = await api('/api/images', { method: 'POST', body: { target_type: 'entity', target_id: entity.id, prompt: 'A dramatic scene', n: 1 }, status: 422 })
+    await sent('/images/generations', [IMAGE])
+    const row = last('image')
+    check('image declined (wallet on): 422 IMAGE_DECLINED, no row/file, $0 model_calls, wallet hold released', {
+      statusMessage: declined.statusMessage,
+      code: declined.data?.code,
+      filesUnchanged: JSON.stringify(readdirSync(portraitDir).sort()) === JSON.stringify(filesBefore),
+      rowsUnchanged: db.prepare('select count(*) n from images where project_id = ?').get(project.id).n === imgsBefore,
+      callStatus: row.status,
+      callCost: row.cost_usd,
+      callUsageSource: row.usage_source,
+      callAnsweredModel: row.answered_model,
+      callHasPolicyCode: row.error?.includes('content_policy_violation') ?? false,
+      noWalletSpend: db.prepare('select kind from wallet_entries where model_call_id = ?').all(row.id).length === 0 && spend().cost === spentBeforeDecline.cost && spend().n === spentBeforeDecline.n,
+      holdReleased: (await api(`/api/admin/wallets?studio=${studio.id}`)).studio.wallet.reserved_usd === 0,
+    }, {
+      statusMessage: 'IMAGE_DECLINED',
+      code: 'IMAGE_DECLINED',
+      filesUnchanged: true,
+      rowsUnchanged: true,
+      callStatus: 'failed',
+      callCost: 0,
+      callUsageSource: 'none',
+      callAnsweredModel: null,
+      callHasPolicyCode: true,
+      noWalletSpend: true,
+      holdReleased: true,
+    })
+  }
   const wav = readFileSync(new URL('../public/samples/harl-crier-take.wav', import.meta.url))
   for (const withModel of [true, false]) {
     const reported = fixture('asr-transcribe').request.body.model

@@ -53,10 +53,15 @@ const live = computed(() => !!data.value?.model.live)
 const bare = computed(() => live.value && prompt.value === data.value?.target.suggestion && prompt.value.split('\n').filter(Boolean).length <= 1)
 const sent = computed(() => composeImagePrompt(prompt.value, style.value, data.value?.art_style ?? ''))
 
+function errorCode(e: unknown) {
+  const d = (e as { data?: { statusMessage?: unknown, data?: { code?: unknown } } } | null)?.data
+  return typeof d?.data?.code === 'string' ? d.data.code : typeof d?.statusMessage === 'string' ? d.statusMessage : ''
+}
+
 // A site admin gets the provider's own words from the server (operator-text.ts); everyone else already gets a sentence. Either way
 // lead with one a writer can act on and keep the rest under "Details".
-function plainError(raw: string) {
-  if (/It should be back shortly/.test(raw)) return { summary: raw, detail: '' } // the server's own plain line
+function plainError(raw: string, code = '') {
+  if (code === 'IMAGE_DECLINED' || /It should be back shortly/.test(raw)) return { summary: raw, detail: '' } // the server's own plain line
   const sentence = /billing is not set up/.test(raw) ? 'Image generation isn’t available yet: billing for the AI service isn’t set up.'
     : /rejected the key|key is not set/.test(raw) ? 'Image generation isn’t available: the AI service didn’t accept this workspace’s key.'
     : /rate limited|is busy right now/.test(raw) ? 'The AI service is busy right now. Wait a moment and try again.'
@@ -86,7 +91,7 @@ async function generate() {
     if (data.value) data.value.images = [...made, ...data.value.images]
     emit('changed')
   } catch (e) {
-    genError.value = plainError(errorMessage(e))
+    genError.value = plainError(errorMessage(e), errorCode(e))
   } finally {
     clearInterval(timer)
     generating.value = false

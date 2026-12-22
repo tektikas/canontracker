@@ -91,10 +91,23 @@ export default defineEventHandler(async (event) => {
   for (const i of identity) names[i.role] = i.to
   const user = access().user.id
   const id = newId('fact')
+  const tLabel = timeLabel(tFrom, tTo, precision, day)
   tx(() => {
+    let pubHits: PublishedContradiction[] = []
+    let acked: string[] = []
+    if (to === 'canon') {
+      const draftFact: Fact = {
+        id, kind, subject: names.subject, predicate, object: names.object, value, statement,
+        t_from: tFrom, t_to: tTo, time_label: tLabel, precision, status: 'canon', confidence: null,
+        origin: 'human', model_id: null, version: 1, supersedes_id: null, created_at: now(), decided_at: now(),
+        rationale: null, decided_by: user, project_id: pid(), created_by: user, timeline_id: onTimeline, speaker, participants: null,
+      }
+      pubHits = publishedContradictions(draftFact, { quote: match.quote, sourceTitle: doc.title })
+      acked = requirePublishedAcknowledged(pubHits, b.acknowledge_published)
+    }
     db.prepare(`insert into facts (id, kind, subject, predicate, object, value, statement, t_from, t_to, time_label, precision, status, confidence,
       origin, model_id, created_at, decided_at, decided_by, decided_token, created_by, project_id, subject_type, object_type, speaker) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, null, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, kind, names.subject, predicate, names.object, value, statement, tFrom, tTo, timeLabel(tFrom, tTo, precision, day), precision,
+      .run(id, kind, names.subject, predicate, names.object, value, statement, tFrom, tTo, tLabel, precision,
         to === 'canon' ? 'canon' : 'pending', continuity ? `continuity:${continuity}` : 'human', now(), to === 'canon' ? now() : null, to === 'canon' ? user : null, to === 'canon' ? agentToken() : null, user, pid(), types.subject, types.object, speaker)
     db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, project_id) values (?, ?, ?, ?, ?, 1, ?)')
       .run(newId('ev'), id, doc.id, passage.id, match.quote, pid())
@@ -102,10 +115,14 @@ export default defineEventHandler(async (event) => {
       to, statement, subject: names.subject, predicate, object: names.object, ...(types.subject && { subject_type: types.subject }), ...(types.object && { object_type: types.object }), ...(speaker && { speaker }), document_id: doc.id, passage_id: passage.id, quote: match.quote,
       ...(linked.length && { linked }), ...(continuity && { continuity_id: continuity }),
       ...(identity.length && { identity: identity.map(i => ({ role: i.role, from: i.from, to: i.to, merge_audit_id: i.audit_id })) }),
+      ...(acked.length && { published_acknowledged: acked }),
     })
     linkFactsByName([id]) // on its names' pages (c184)
     // Canon from a newer version that clashes with canon still citing an older version of this document: a conflict candidate now.
-    if (to === 'canon') conflictsWithOlderVersions(id)
+    if (to === 'canon') {
+      conflictsWithOlderVersions(id)
+      if (pubHits.length) openPublishedConflicts(id, pubHits)
+    }
   })
   return { id, status: to === 'canon' ? 'canon' : 'pending', subject: names.subject, object: names.object }
 })

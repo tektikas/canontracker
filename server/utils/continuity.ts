@@ -129,7 +129,7 @@ function claimTimes(from: string, to: string, cal: StoryCalendar) {
 /** The grounded report from the model's answer, the tool calls it made and the ids of the accepted canon the run's timeline sees;
  * hidden: canon on timelines it does not see (cited, it is dropped as not visible). Claim times are stored as "D<day>" labels read
  * with `cal`, the run's story calendar (display formats them on read). Self-check: scripts/continuity-check.ts. */
-export function groundReport(text: string, out: Record<string, unknown>, calls: AgentToolCall[], canon: Set<string>, cal: StoryCalendar = DAYS, hidden: Set<string> = new Set()): ContinuityReport {
+export function groundReport(text: string, out: Record<string, unknown>, calls: AgentToolCall[], canon: Set<string>, cal: StoryCalendar = DAYS, hidden: Set<string> = new Set(), overrides: Set<string> = new Set()): ContinuityReport {
   const findings: (ContinuityFinding & { hard: boolean })[] = []
   const dropped: ContinuityReport['dropped'] = []
   for (const f of (out.findings as Record<string, any>[]).slice(0, 30)) {
@@ -155,6 +155,11 @@ export function groundReport(text: string, out: Record<string, unknown>, calls: 
           ...claimTimes(str(c.time_from, 80), str(c.time_to, 80), cal), statement: str(c.statement, 500) }
       : null
     const fact_ids = [...new Set(cited as string[])]
+    // An active published-override pair (fact_overrides) is never reported as a conflict between the two linked facts.
+    if (kind === 'contradicts' && overrides.size && fact_ids.length === 2 && isOverridePair(fact_ids[0]!, fact_ids[1]!, overrides)) {
+      dropped.push({ sentence, reason: 'The cited facts are linked by a “from here on” change and do not conflict with each other.' })
+      continue
+    }
     // A model may report the same finding twice (Muse did): same sentence, kind and cited facts is one finding.
     if (findings.some(x => x.sentence === sentence && x.kind === kind && [...x.fact_ids].sort().join() === [...fact_ids].sort().join())) continue
     findings.push({ sentence, kind, severity: 'info', hard: f.severity === 'hard', explanation: str(f.explanation, 1000), fix: str(f.fix, 1000) || null, fact_ids, checks: [], claim })
@@ -292,7 +297,7 @@ export async function runContinuity(input: { text: string, source: ContinuitySou
   const allCanon = useDb().prepare(`select id, t_from from facts where project_id = ? and status = 'canon'`).all(projectId) as { id: string, t_from: number | null }[]
   const after = timelineView()
   const visible = new Set(allCanon.filter(f => after.visibleFrom(timeline, f)).map(f => f.id))
-  const report = groundReport(text, out, calls, visible, cal, new Set(allCanon.filter(f => !visible.has(f.id)).map(f => f.id)))
+  const report = groundReport(text, out, calls, visible, cal, new Set(allCanon.filter(f => !visible.has(f.id)).map(f => f.id)), view.overrides)
   useDb().prepare('update continuity_runs set report = ? where id = ?').run(JSON.stringify(report), id)
   return getContinuityRun(id)
 }

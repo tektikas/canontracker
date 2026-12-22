@@ -56,7 +56,7 @@ export function detectOnImport(projectId: string, documentId: string, content: s
 }
 
 // --- Rewording --------------------------------------------------------------------------------------------------------
-interface WordingRow { id: string, statement: string, subject: string, predicate: string, object: string | null, value: string | null, time_label: string | null, status: string }
+interface WordingRow { id: string, statement: string, subject: string, predicate: string, object: string | null, value: string | null, time_label: string | null, status: string, translated_statement?: string | null, translated_language?: string | null }
 const quoteOf = () => {
   const q = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 and repinned_to is null order by rowid limit 1')
   return (id: string) => (q.get(id) as { quote: string } | undefined)?.quote ?? null
@@ -66,10 +66,12 @@ const quoteOf = () => {
  * detector can't tell (a few words, names only, two languages nearly tied) is not in it: it is counted as `unsure`, shown as
  * "too short to tell", and never sent (c156: it cost a run and flagged correct Turkish). One exception: a language typed under
  * Other can't be judged at all (every statement is unsure), so a rewording run sends them all and the AI leaves the right ones
- * as they are (`facts`); `flagged` is always only what the detector reads as another language: the banner and the filter. */
+ * as they are (`facts`); `flagged` is always only what the detector reads as another language: the banner and the filter.
+ * A locked canon fact that already has a confirmed translation in the project's language is never offered again. */
 export function notInLanguage(status: 'pending' | 'canon') {
   const lang = projectLanguage()
-  const rows = useDb().prepare(`select id, statement, subject, predicate, object, value, time_label, status from facts where project_id = ? and status = ? order by rowid`).all(pid(), status) as unknown as WordingRow[]
+  const rows = (useDb().prepare(`select id, statement, subject, predicate, object, value, time_label, status, translated_statement, translated_language from facts where project_id = ? and status = ? order by rowid`).all(pid(), status) as unknown as WordingRow[])
+    .filter(f => !(status === 'canon' && f.translated_statement && f.translated_language === lang.name))
   const judged = rows.map(f => ({ f, v: statementLanguage(f.statement, lang.code ?? DEFAULT_LANGUAGE, [f.subject, f.object]) }))
   const flagged = judged.filter(x => x.v === 'no').map(x => x.f)
   const detectable = lang.code == null || isLanguageCode(lang.code)
@@ -139,13 +141,14 @@ export async function proposeCanonWording() {
 }
 
 /** A person confirms proposed wording. Each item applies only if the proposal is the one the AI made for this person (signature,
- * under an hour old) and the fact is still active canon with the wording the proposal read. The new wording is a new canon
- * version that supersedes the old one, like an applied change: the old version is kept (status superseded), the new one carries
- * the same fields and the same evidence (same quotes and passages, still verified, same support), so a change proposed on the old
- * version is refused as stale, a revert never brings the old wording back silently, and re-checks read the same citations. */
+ * under an hour old) and the fact is still active canon with the wording the proposal read.
+ * On an UNLOCKED fact: the new wording is a new canon version that supersedes the old one (via supersedeCanonFact), like an
+ * applied change: the old version is kept (status superseded), the new one carries the same fields and evidence.
+ * On a LOCKED published fact: the published original stays canon untouched (no new version); the confirmed wording is stored
+ * beside the fact (translated_statement/language/by/at) and audited fact.translated. */
 export function confirmCanonWording(items: { id: string, from: string, to: string, at: number, token: string }[]) {
   const db = useDb()
-  const applied: { id: string, new_fact_id: string }[] = []
+  const applied: { id: string, new_fact_id: string | null, translated?: boolean }[] = []
   const skipped: { id: string, why: string }[] = []
   const lang = projectLanguage()
   const by = access().user.id
@@ -156,18 +159,29 @@ export function confirmCanonWording(items: { id: string, from: string, to: strin
       subject_type, object_type, timeline_id, speaker, participants)
       select ?, kind, subject, predicate, object, value, ?, t_from, t_to, time_label, precision, 'canon', confidence, 'translation', null, version + 1, id, ?, ?, ?, ?, null,
       project_id, created_by, proposed_by_token, proposed_by_user, subject_type, object_type, timeline_id, speaker, participants from facts where id = ? and project_id = ? and status = 'canon' and statement = ?`)
-    const supersede = db.prepare(`update facts set status = 'superseded' where id = ?`)
+    const storeTranslation = db.prepare(`update facts set translated_statement = ?, translated_language = ?, translated_by = ?, translated_at = ?
+      where id = ? and project_id = ? and status = 'canon' and statement = ?`)
     for (const it of items) {
       const want = Buffer.from(sign(it), 'hex'), got = Buffer.from(it.token, 'hex')
       if (want.length !== got.length || !timingSafeEqual(want, got)) { skipped.push({ id: it.id, why: 'not_proposed' }); continue }
       if (Date.now() - it.at > PROPOSAL_TTL_MS) { skipped.push({ id: it.id, why: 'expired' }); continue }
       const f = cur.get(it.id, pid()) as { statement: string, status: string } | undefined
       if (!f || f.status !== 'canon' || f.statement !== it.from) { skipped.push({ id: it.id, why: 'changed' }); continue }
-      const newId_ = newId('fact')
       const at = now()
+      const lock = publishedLock(it.id)
+      if (lock.locked) {
+        storeTranslation.run(it.to, lang.name, by, at, it.id, pid(), it.from)
+        audit('fact.translated', 'fact', it.id, {
+          from: it.from, to: it.to, language: lang.name, decision: 'confirmed', proposed_by: 'ai',
+          locked: true, published_source: { document_id: lock.sources[0]!.document_id, title: lock.title },
+        })
+        applied.push({ id: it.id, new_fact_id: null, translated: true })
+        continue
+      }
+      const newId_ = newId('fact')
       version.run(newId_, it.to, at, at, `Wording in ${lang.name}: proposed by the AI, confirmed by a person.`, by, it.id, pid(), it.from)
       copyCitations(it.id, newId_, { checked: true }) // the same citations and their re-pin history (c181)
-      supersede.run(it.id)
+      supersedeCanonFact(it.id, { successorId: newId_ })
       copyFactLinks(it.id, newId_) // the same pages as the version it replaces (c184)
       audit('fact.reworded', 'fact', newId_, { superseded_fact_id: it.id, from: it.from, to: it.to, language: lang.name, decision: 'confirmed', proposed_by: 'ai' })
       applied.push({ id: it.id, new_fact_id: newId_ })

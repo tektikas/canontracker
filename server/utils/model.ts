@@ -180,12 +180,19 @@ interface PromptFact { id: string, statement: string, subject: string, predicate
 // merge those carry the kept name while the wording may not, so the identity notes say which names a person decided are one entity.
 // With a calendar picker (answers), a timed fact also gets its story time in its own timeline's calendar (calendars().forFact),
 // so answers say dates.
-function factLines(facts: (PromptFact & { time_label?: string | null })[], cal?: (f: PromptFact) => StoryCalendar) {
-  const quote = useDb().prepare('select quote from evidence where fact_id = ? and verified = 1 and repinned_to is null order by rowid limit 1')
+function factLines(facts: (PromptFact & { time_label?: string | null, locked_source?: { title: string } | null, override_of?: { published_fact_id: string, start_label: string, explanation: string | null } | null, overridden_by?: { new_fact_id: string, start_label: string }[] })[], cal?: (f: PromptFact) => StoryCalendar) {
+  // Prefer a citation that supports the fact; with only prior_source history, label it `earlier wording:` and never `quote:`.
+  const quote = useDb().prepare(`select quote, support from evidence where fact_id = ? and verified = 1 and repinned_to is null
+    order by case when coalesce(support, 'supports') != 'prior_source' then 0 else 1 end, rowid limit 1`)
   return facts.map((f) => {
-    const q = quote.get(f.id) as { quote: string } | undefined
+    const q = quote.get(f.id) as { quote: string, support: string | null } | undefined
     const time = cal && f.time_label ? `\n  time: ${calendarText(f.time_label, cal(f))}` : ''
-    return `[${f.id}] ${f.statement}\n  subject: ${f.subject}; predicate: ${f.predicate}; object: ${f.object ?? '-'}${time}${q ? `\n  quote: "${q.quote}"` : ''}`
+    const notes: string[] = []
+    if (f.locked_source) notes.push(`published in "${f.locked_source.title}"`)
+    if (f.override_of) notes.push(`from ${f.override_of.start_label} on (changes published fact ${f.override_of.published_fact_id}${f.override_of.explanation ? `: ${f.override_of.explanation}` : ''})`)
+    if (f.overridden_by?.length) notes.push(f.overridden_by.map(o => `changed from ${o.start_label} on by ${o.new_fact_id}`).join('; '))
+    const cite = q ? (q.support === 'prior_source' ? `\n  earlier wording: "${q.quote}"` : `\n  quote: "${q.quote}"`) : ''
+    return `[${f.id}] ${f.statement}\n  subject: ${f.subject}; predicate: ${f.predicate}; object: ${f.object ?? '-'}${time}${notes.length ? `\n  note: ${notes.join('; ')}` : ''}${cite}`
   }).join('\n')
 }
 function identityNotes(facts: PromptFact[]) {
@@ -652,6 +659,7 @@ const textField = (v: unknown, max: number) => (typeof v === 'string' ? v.replac
 const MAX_IMAGE_BYTES = 20_000_000
 const MAX_B64_CHARS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const MAX_API_BYTES = 4 * (MAX_B64_CHARS + 1024) + 65_536
+const IMAGE_DECLINED_PLAIN = 'The image AI declined this request because of its content rules. No image was saved. Blood, nudity, intimacy and drugs are often declined: describe the appearance, clothes or setting instead, or upload your own picture.'
 export function generateImages(prompt: string, n: number, target: { type: string, id: string }) {
   const { metaBaseUrl } = useRuntimeConfig()
   const imageModelId = modelFor('image')
@@ -677,6 +685,11 @@ export function generateImages(prompt: string, n: number, target: { type: string
       try {
         json = JSON.parse(res.body.toString('utf8'))
       } catch { /* judged below */ }
+      if (res.status === 400 && json?.error?.code === 'content_policy_violation') {
+        const reason = json.error.message?.replace(/\.$/, '')
+        const detail = `${IMAGE_DECLINED_PLAIN} (${[json.error.code, reason].filter(Boolean).join(': ')})`
+        throw operatorError({ statusCode: 422, statusMessage: 'IMAGE_DECLINED', plain: IMAGE_DECLINED_PLAIN, detail, data: { code: 'IMAGE_DECLINED' } })
+      }
       if (res.status < 200 || res.status >= 300)
         throw apiFailure({ statusCode: res.status, data: json ?? undefined, message: `HTTP ${res.status}` }, 'Image generation failed', 'No image was saved.')
       if (!json) throw bad('The image model did not return JSON')
@@ -736,7 +749,31 @@ type MuseTranscript = { model?: unknown, sessionId?: string, transcript?: string
 const meterAudio = (providerMs: number | null, sentMs: number) =>
   meterRequest({ units: (providerMs ?? sentMs) / 1000, unit_kind: 'audio_seconds', missing: providerMs == null })
 
-async function transcribeChunk(file: Buffer, durationMs: number, keywords: string[]): Promise<{ turns: Turn[], session_id: string | null }> {
+export const VOICE_RETRY_WAITS_MS = [5_000, 20_000, 60_000] as const
+const VOICE_CONCURRENCY = 3
+const TRANSCRIBE_TIMEOUT_MS = 300_000
+const RETRYABLE_VOICE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+type VoiceRetryKind = 'transient' | 'timeout'
+
+// Test seam, never set in a deployment: CANONTRACKER_PROBE_VOICE_RETRY_MS=50,50,50 shortens retry waits for probes.
+// Ignored when NODE_ENV=production unless CANONTRACKER_PROBE=1 is set too (same pattern as CANONTRACKER_PROBE_PAGES).
+function voiceRetryWaitsMs(): readonly number[] {
+  const raw = process.env.CANONTRACKER_PROBE_VOICE_RETRY_MS
+  if (!raw || (process.env.NODE_ENV === 'production' && process.env.CANONTRACKER_PROBE !== '1')) return VOICE_RETRY_WAITS_MS
+  const parsed = raw.split(',').map(s => Number(s.trim())).filter(n => Number.isFinite(n) && n >= 0)
+  return parsed.length ? parsed : VOICE_RETRY_WAITS_MS
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => { clearTimeout(t); resolve() }
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function transcribeChunk(file: Buffer<ArrayBuffer>, durationMs: number, keywords: string[], signal?: AbortSignal): Promise<{ turns: Turn[], session_id: string | null }> {
   const { metaBaseUrl, metaApiKey, transcribeBaseUrl, transcribeApiKey, transcribeMode, transcribeApi } = useRuntimeConfig()
   const transcribeModelId = modelFor('transcribe')
   const key = transcribeApiKey || metaApiKey
@@ -746,42 +783,63 @@ async function transcribeChunk(file: Buffer, durationMs: number, keywords: strin
   }
   const base = transcribeBaseUrl || metaBaseUrl
   const form = new FormData()
-  const audio = new Blob([new Uint8Array(file)], { type: 'audio/wav' })
+  const audio = new Blob([file], { type: 'audio/wav' })
   const fail = (e: Parameters<typeof apiFailure>[0]) => apiFailure(e, 'Transcription failed', 'No transcript was saved.')
-  if (transcribeApi === 'openai') {
-    form.append('file', audio, 'audio.wav')
-    form.append('model', transcribeModelId)
-    form.append('response_format', 'verbose_json')
-    if (keywords.length) form.append('prompt', keywords.join(', '))
-    const r = await $fetch<{ model?: unknown, text?: string, duration?: number, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
-      method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}` },
-    }).catch((e) => { throw fail(e) })
-    meterModel(r?.model)
-    meterAudio(typeof r?.duration === 'number' ? r.duration * 1000 : null, durationMs)
-    const segs = r.segments?.length ? r.segments : r.text ? [{ start: 0, end: durationMs / 1000, text: r.text }] : []
-    return { turns: segs.map(s => ({ start_ms: Math.round(s.start * 1000), end_ms: Math.round(s.end * 1000), text: s.text, speaker: null })), session_id: null }
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, TRANSCRIBE_TIMEOUT_MS)
+  const onStop = () => controller.abort()
+  signal?.addEventListener('abort', onStop, { once: true })
+  const onFetchError = (e: unknown): never => {
+    if (signal?.aborted) throw e
+    const errObj = e as Parameters<typeof apiFailure>[0] & { response?: { status?: number } }
+    const status = errObj.statusCode ?? errObj.response?.status
+    const retry: VoiceRetryKind | null = timedOut ? 'timeout' : (!status || RETRYABLE_VOICE_STATUS.has(status)) ? 'transient' : null
+    const err = fail(timedOut ? { name: 'TimeoutError', message: 'timeout' } : errObj)
+    throw retry ? Object.assign(err, { _voiceRetry: retry }) : err
   }
-  form.append('request', new Blob([JSON.stringify({ model: transcribeModelId, audioEncoding: 'WAV', mode: transcribeMode, ...(keywords.length && { keywords }) })], { type: 'application/json' }))
-  form.append('audio', audio, 'audio.wav')
-  const r = await $fetch<MuseTranscript>(`${base}/asr/transcribe`, {
-    method: 'POST', body: form, timeout: 300_000, headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
-  }).catch((e) => { throw fail(e) })
-  meterModel(r?.model)
-  meterAudio(typeof r?.audioDurationMs === 'number' ? r.audioDurationMs : null, durationMs)
-  if (!r || typeof r !== 'object' || (r.turns !== undefined && !Array.isArray(r.turns)))
-    throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Transcription failed: the AI didn’t return a transcript. No transcript was saved.' })
-  const turns = (r.turns ?? []).filter(t => typeof t?.transcript === 'string')
-    .map(t => ({ start_ms: Number(t.startMs) || 0, end_ms: Number(t.endMs) || 0, text: t.transcript!, speaker: typeof t.speaker === 'string' ? t.speaker : null }))
-  // PUSH_TO_TALK (or a single utterance) can come back without turns: the whole clip is then one turn.
-  if (!turns.length && r.transcript?.trim()) turns.push({ start_ms: 0, end_ms: Number(r.audioDurationMs) || durationMs, text: r.transcript, speaker: null })
-  return { turns, session_id: r.sessionId ?? null }
+  try {
+    if (transcribeApi === 'openai') {
+      form.append('file', audio, 'audio.wav')
+      form.append('model', transcribeModelId)
+      form.append('response_format', 'verbose_json')
+      if (keywords.length) form.append('prompt', keywords.join(', '))
+      const r = await $fetch<{ model?: unknown, text?: string, duration?: number, segments?: { start: number, end: number, text: string }[] }>(`${base}/audio/transcriptions`, {
+        method: 'POST', body: form, retry: 0, signal: controller.signal, headers: { Authorization: `Bearer ${key}` },
+      }).catch(onFetchError)
+      meterModel(r?.model)
+      meterAudio(typeof r?.duration === 'number' ? r.duration * 1000 : null, durationMs)
+      const segs = r.segments?.length ? r.segments : r.text ? [{ start: 0, end: durationMs / 1000, text: r.text }] : []
+      return { turns: segs.map(s => ({ start_ms: Math.round(s.start * 1000), end_ms: Math.round(s.end * 1000), text: s.text, speaker: null })), session_id: null }
+    }
+    form.append('request', new Blob([JSON.stringify({ model: transcribeModelId, audioEncoding: 'WAV', mode: transcribeMode, ...(keywords.length && { keywords }) })], { type: 'application/json' }))
+    form.append('audio', audio, 'audio.wav')
+    const r = await $fetch<MuseTranscript>(`${base}/asr/transcribe`, {
+      method: 'POST', body: form, retry: 0, signal: controller.signal, headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    }).catch(onFetchError)
+    meterModel(r?.model)
+    meterAudio(typeof r?.audioDurationMs === 'number' ? r.audioDurationMs : null, durationMs)
+    if (!r || typeof r !== 'object' || (r.turns !== undefined && !Array.isArray(r.turns)))
+      throw createError({ statusCode: 502, statusMessage: 'MODEL_BAD_OUTPUT', message: 'Transcription failed: the AI didn’t return a transcript. No transcript was saved.' })
+    const turns = (r.turns ?? []).filter(t => typeof t?.transcript === 'string')
+      .map(t => ({ start_ms: Number(t.startMs) || 0, end_ms: Number(t.endMs) || 0, text: t.transcript!, speaker: typeof t.speaker === 'string' ? t.speaker : null }))
+    // PUSH_TO_TALK (or a single utterance) can come back without turns: the whole clip is then one turn.
+    if (!turns.length && r.transcript?.trim()) turns.push({ start_ms: 0, end_ms: Number(r.audioDurationMs) || durationMs, text: r.transcript, speaker: null })
+    return { turns, session_id: r.sessionId ?? null }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onStop)
+  }
 }
 
-/** Speech to text for one WAV (from toMuseWav). Longer than CHUNK_MS goes in chunks whose turn times are shifted back into
- * place. Counted against the hourly audio limits first (spendAudio). Recorded in model_calls (purpose `transcribe`, the audio's sha256 as input ref); a failure is shown, never filled in. */
+/** Speech to text for one WAV (from toMuseWav). Longer than CHUNK_MS goes in chunks (up to 3 at once; recordings also
+ * retry passing errors) whose turn times are shifted back into place. Counted against the hourly audio limits first
+ * (spendAudio). Recorded in model_calls (purpose `transcribe`, the audio's sha256 as input ref); a failure is shown, never filled in. */
 export function transcribeAudio(wav: Wav & { sha256: string }, target: { type: string, id: string }) {
   const info = transcribeModelInfo()
-  spendAudio(target.type === 'dictation' ? 'dictation' : 'recording', wav.duration_ms)
+  const isRecording = target.type !== 'dictation'
+  spendAudio(isRecording ? 'recording' : 'dictation', wav.duration_ms)
+  let retries = 0
   return traced('transcribe', target, [wav.sha256], null, async (): Promise<Transcript> => {
     if (!info.live) {
       const rec = (await recordedRecordings()).find(r => r.audio_sha256 === wav.sha256)
@@ -789,13 +847,51 @@ export function transcribeAudio(wav: Wav & { sha256: string }, target: { type: s
       return { turns: rec.turns, duration_ms: rec.duration_ms, session_ids: rec.session_id ? [rec.session_id] : [], mode: 'recorded' }
     }
     const keywords = transcriptionKeywords()
+    const pieces = wavChunks(wav) // cut one by one, when a worker is free: all of them at once would be a second copy of the recording
+    const waits = isRecording ? voiceRetryWaitsMs() : []
+    const results: { turns: Turn[], session_id: string | null, offset_ms: number }[] = []
+    const stop = new AbortController()
+    let next = 0
+    let firstError: unknown = null
+
+    async function runChunk(i: number, c: { offset_ms: number, duration_ms: number, file: Buffer<ArrayBuffer> }) {
+      let maxRetries = waits.length
+      for (let attempt = 0; ; attempt++) {
+        if (stop.signal.aborted) return
+        try {
+          results[i] = { ...await transcribeChunk(c.file, c.duration_ms, keywords, stop.signal), offset_ms: c.offset_ms }
+          return
+        } catch (e) {
+          if (stop.signal.aborted) return
+          const retry = (e as { _voiceRetry?: VoiceRetryKind })._voiceRetry ?? null
+          if (retry === 'timeout') maxRetries = Math.min(maxRetries, attempt + 1)
+          if (!retry || attempt >= maxRetries) throw e
+          retries++
+          await sleep(waits[attempt]!, stop.signal)
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: VOICE_CONCURRENCY }, async () => {
+      while (!firstError) {
+        const piece = pieces.next()
+        if (piece.done) return
+        try {
+          await runChunk(next++, piece.value)
+        } catch (e) {
+          if (!firstError) { firstError = e; stop.abort() }
+          return
+        }
+      }
+    }))
+    if (firstError) throw firstError
+
     const turns: Turn[] = []
     const sessions: string[] = []
-    for (const c of wavChunks(wav)) {
-      const r = await transcribeChunk(c.file, Math.min(CHUNK_MS, wav.duration_ms - c.offset_ms), keywords)
-      turns.push(...r.turns.map(t => ({ ...t, start_ms: t.start_ms + c.offset_ms, end_ms: t.end_ms + c.offset_ms })))
+    for (const r of results) {
+      turns.push(...r.turns.map(t => ({ ...t, start_ms: t.start_ms + r.offset_ms, end_ms: t.end_ms + r.offset_ms })))
       if (r.session_id) sessions.push(r.session_id)
     }
     return { turns, duration_ms: wav.duration_ms, session_ids: sessions, mode: useRuntimeConfig().transcribeMode }
-  }, r => `${plural(r.turns.length, 'turn')}, ${Math.round(r.duration_ms / 1000)} s of audio`, info.id, null, { audio_seconds: wav.duration_ms / 1000 })
+  }, r => `${plural(r.turns.length, 'turn')}, ${Math.round(r.duration_ms / 1000)} s of audio${retries ? ` (${retries} ${retries === 1 ? 'retry' : 'retries'})` : ''}`, info.id, null, { audio_seconds: wav.duration_ms / 1000 })
 }

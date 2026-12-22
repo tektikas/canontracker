@@ -62,8 +62,14 @@ async function confirmAll() {
   busy.value = 'confirm'
   error.value = ''
   try {
-    const r = await $fetch('/api/language/canon/confirm', { method: 'POST', body: { items, expect_project: props.projectId } })
-    done.value = `Updated the wording of ${counted(r.applied.length, 'canon fact')}.${r.skipped.length ? ` ${r.skipped.length} skipped: changed since, or the proposal expired.` : ''}`
+    const r = await $fetch<{ applied: { id: string, new_fact_id: string | null, translated?: boolean }[], skipped: { id: string, why: string }[] }>('/api/language/canon/confirm', { method: 'POST', body: { items, expect_project: props.projectId } })
+    const keptPub = r.applied.filter(a => a.translated).length
+    const updated = r.applied.length - keptPub
+    done.value = [
+      updated ? `Updated the wording of ${counted(updated, 'canon fact')}.` : '',
+      keptPub ? `Stored ${counted(keptPub, 'translation')} beside published canon (original kept).` : '',
+      r.skipped.length ? `${r.skipped.length} skipped: changed since, or the proposal expired.` : '',
+    ].filter(Boolean).join(' ')
     proposals.value = null
     await refresh()
     emit('changed')

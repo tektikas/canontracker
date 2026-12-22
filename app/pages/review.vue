@@ -89,8 +89,8 @@ const { active: reading } = useExtractions(async () => {
 // Decisions made on this visit. They leave the queue at once; the refresh that follows confirms it from the server.
 const decided = reactive<Record<string, 'accepted' | 'rejected'>>({})
 const last = ref<{ decision: 'accepted' | 'rejected' | 'added', statement: string }>()
-// The confirmation is a short-lived toast above the decide bar, on every screen: the page is the only scroller, so a line in the
-// page would be out of sight whenever the candidate is. It takes no tap (pointer-events: none) and goes away on its own.
+// The confirmation is a short-lived toast above the decide bar, on every screen: a line at the top of the page would be out of
+// sight whenever the page is scrolled. It takes no tap (pointer-events: none) and goes away on its own.
 const lastShown = ref(false)
 let lastTimer: ReturnType<typeof setTimeout> | undefined
 watch(last, () => {
@@ -137,6 +137,13 @@ function clearFilters() {
 }
 // The filters sit behind one button on every screen; they start open only while a filter is on, so the list gets the room otherwise.
 const filtersOpen = ref(filterCount.value > 0)
+// Wide screens: #q-filters sits at the top of .q-body, so opening Filters while the list is scrolled down brings them into view
+// inside .q-body without moving the page.
+watch(filtersOpen, async (o) => {
+  if (!o) return
+  await nextTick()
+  if (qBody.value && matchMedia(WIDE).matches) qBody.value.scrollTop = 0
+})
 
 const selectedId = ref(typeof route.query.fact === 'string' ? route.query.fact : undefined)
 // The guided tour opens a candidate by link while Review is already open.
@@ -230,6 +237,8 @@ async function open(m: Mode, prefill?: CriticSuggestion | null) {
     return
   }
   error.value = ''
+  pubExtra.value = []
+  ackPublished.value = false
   const own = splitTimeLabel(f.time_label)
   const t = shownTime(own)
   // A detail ("wound_location_is") shows its answer in the third box; whatever is typed there is saved as the answer.
@@ -251,7 +260,7 @@ async function open(m: Mode, prefill?: CriticSuggestion | null) {
   firstField.value?.focus({ preventScroll: true })
   reveal(panel.value?.querySelector('form.decision'))
 }
-// The page is the one scroller. What can sit on top of what a person is reading: the phone top bar (sticky, under 900px), the bottom
+// The page scrolls the candidate and source. What can sit on top of what a person is reading: the phone top bar (sticky, under 900px), the bottom
 // nav (phones) and the decide bar (sticky at the foot of the window while the candidate is on screen).
 const topInset = () => {
   const bar = document.querySelector('.topbar')
@@ -272,9 +281,10 @@ function reveal(el?: Element | null) {
   if (r.bottom > limit) window.scrollBy({ top: r.height <= limit - top ? r.bottom - limit : r.top - top, behavior: 'instant' })
   else if (r.top < top) window.scrollBy({ top: r.top - top, behavior: 'instant' })
 }
-// Wide screens: while the card fits in the window it is sticky (CSS, .pin), so the queue and the source can be read beside and under
-// it with the quote and the buttons still on screen. A card taller than the window (a form open, a long note) scrolls with the page
-// and never gets a scroll of its own. --src-top keeps the source's sticky header under a pinned card.
+const WIDE = '(min-width: 1101px)'
+// Wide screens: while the card fits in the window it is sticky (CSS, .pin), so the source can be read under it with the quote
+// and the buttons still on screen (the queue scrolls in its own pane beside it). A card taller than the window (a form open, a
+// long note) scrolls with the page and never gets a scroll of its own. --src-top keeps the source's sticky header under a pinned card.
 const pin = ref(false)
 const cardH = ref(0)
 function measurePin() {
@@ -282,7 +292,47 @@ function measurePin() {
   cardH.value = el?.offsetHeight ?? 0
   // Pinned only while the card and the source's sticky header (which sits under it) both fit the window; else the page scrolls it.
   const head = document.querySelector('.source-head')?.getBoundingClientRect().height ?? 0
-  pin.value = !!el && matchMedia('(min-width: 1101px)').matches && el.offsetHeight + head + 48 <= innerHeight
+  pin.value = !!el && matchMedia(WIDE).matches && el.offsetHeight + head + 48 <= innerHeight
+}
+// Wide screens: keep the right-hand queue panel fitted inside the visible window both at scrollY = 0 (below the page header) and
+// once stuck at top: var(--s-4), so its bottom edge, rounded corners and last rows never hang past the fold.
+const queuePanel = ref<HTMLElement>()
+const qBody = ref<HTMLElement>()
+let lastQueueTop: number | null = null
+function measureQueueTop() {
+  const el = queuePanel.value
+  if (!el) return
+  if (!matchMedia(WIDE).matches) {
+    if (lastQueueTop !== null) {
+      el.style.removeProperty('--q-top')
+      lastQueueTop = null
+    }
+    return
+  }
+  const top = Math.max(16, Math.round(el.getBoundingClientRect().top))
+  if (top !== lastQueueTop) {
+    el.style.setProperty('--q-top', `${top}px`)
+    lastQueueTop = top
+  }
+}
+let pickedByClick = false
+let keepRowVisible = true
+// Wide screens: .q-body is the queue's own scroller. Bring the open candidate's row into its visible area by changing ONLY
+// qBody.scrollTop (never scrollIntoView, which moves the page too) by the least needed.
+function revealRow() {
+  const box = qBody.value
+  if (!box || !matchMedia(WIDE).matches) return
+  const row = box.querySelector<HTMLElement>('.queue-item[aria-current="true"]')
+  if (!row) return
+  const br = box.getBoundingClientRect()
+  const rr = row.getBoundingClientRect()
+  const top = Math.max(br.top, 0)
+  const bottom = Math.min(br.bottom, innerHeight)
+  if (rr.top < top) box.scrollTop += Math.floor(rr.top - top)
+  else if (rr.bottom > bottom) box.scrollTop += Math.ceil(rr.bottom - bottom)
+}
+function onRowLeft() {
+  if (keepRowVisible) revealRow()
 }
 const pinSizes = import.meta.client ? new ResizeObserver(measurePin) : undefined
 watch(panel, (el, old) => {
@@ -290,15 +340,21 @@ watch(panel, (el, old) => {
   if (el) pinSizes?.observe(el)
   measurePin()
 }, { flush: 'post' })
+watch([queuePanel, language, reading, entityFilter, runFilter, showSplit], () => nextTick(measureQueueTop), { flush: 'post' })
 // The statement box grows with its text, so it never scrolls inside the card.
 const fitText = (el?: Element | null) => {
   if (!(el instanceof HTMLTextAreaElement)) return
   el.style.height = 'auto'
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` // scrollHeight has no border
 }
-const refit = () => { fitText(panel.value?.querySelector('form.decision textarea')); measurePin() }
-onMounted(() => window.addEventListener('resize', refit))
-onBeforeUnmount(() => { window.removeEventListener('resize', refit); pinSizes?.disconnect() })
+const refit = () => { fitText(panel.value?.querySelector('form.decision textarea')); measurePin(); measureQueueTop() }
+onMounted(() => {
+  window.addEventListener('resize', refit)
+  window.addEventListener('scroll', measureQueueTop, { passive: true })
+  measureQueueTop()
+  nextTick(revealRow)
+})
+onBeforeUnmount(() => { window.removeEventListener('resize', refit); window.removeEventListener('scroll', measureQueueTop); pinSizes?.disconnect() })
 // The source's context steps (PassageReader keeps them for the cited passage): Show less sits in the source's sticky header, and
 // folding the source brings its top back into the window instead of leaving the page somewhere below it.
 const sourceSteps = ref(0)
@@ -319,6 +375,8 @@ function showCard() {
 function cancel() {
   mode.value = 'idle'
   error.value = ''
+  pubExtra.value = []
+  ackPublished.value = false
   panel.value?.focus({ preventScroll: true })
 }
 // Esc cancels; Enter in the statement box saves instead of adding a line break. Keys that belong to an IME composition do neither.
@@ -340,11 +398,14 @@ function move(step: number) {
   nextTick(bringCard)
 }
 // A row: opens its candidate, brings the card's top into view (below the top bar) and focuses it; a click on the open row does the
-// last two alone.
+// last two alone. A row the person clicked is already visible in the list, so do not move .q-body.
 async function pick(id: string) {
+  keepRowVisible = false
   if (id !== current.value?.id) {
+    pickedByClick = true
     selectedId.value = id
     await nextTick()
+    pickedByClick = false
   }
   bringCard()
 }
@@ -357,6 +418,26 @@ const cardOffScreen = () => {
   const r = panel.value?.getBoundingClientRect()
   return !r || r.bottom <= topInset() || r.top >= innerHeight
 }
+
+// Published canon contradictions:
+// - in idle mode, shown BEFORE clicking Accept (from /api/facts) or after a 409 CONTRADICTS_PUBLISHED;
+// - in edit mode, the pre-edit clash is hidden so the person can edit it away without ticking a stale box first; the
+//   server's answer decides, and the warning shows again only if the edited version still clashes (cleared on further edits).
+const pubExtra = ref<Record<string, any>[]>([])
+const ackPublished = ref(false)
+watch(() => current.value?.id, () => { pubExtra.value = []; ackPublished.value = false })
+watch(() => [form.statement, form.subject, form.predicate, form.object, form.time_from, form.time_to, form.approximate], () => {
+  if (mode.value === 'edit' && pubExtra.value.length) {
+    pubExtra.value = []
+    ackPublished.value = false
+    error.value = ''
+  }
+})
+const pubHits = computed<Record<string, any>[]>(() => (
+  mode.value === 'edit'
+    ? pubExtra.value
+    : (pubExtra.value.length ? pubExtra.value : (current.value?.published_contradictions ?? []))
+))
 
 async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
   const f = current.value
@@ -391,9 +472,14 @@ async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
         // moved to another timeline, is refused (409 CALENDAR_CHANGED), nothing decided.
         calendar_version: retimed ? calendar.version() : undefined,
         timeline_id: retimed ? f.timeline_id : undefined,
+        ...(decision !== 'reject' && ackPublished.value && pubHits.value.length ? { acknowledge_published: [...new Set(pubHits.value.map(h => h.published_fact_id))] } : {}),
       },
     })
-  } catch (e) {
+  } catch (e: any) {
+    if ((e?.data?.statusMessage ?? e?.data?.data?.code) === 'CONTRADICTS_PUBLISHED' && Array.isArray(e?.data?.data?.contradictions)) {
+      pubExtra.value = e.data.data.contradictions
+      ackPublished.value = false
+    }
     const changed = await calendar.changed(e)
     if (changed) {
       await refresh() // the candidate may be on another timeline now
@@ -481,9 +567,11 @@ async function reopen(f: { id: string }) {
 // (statement and source) before anything happens. Blocked candidates (quote not in the source) and AI-flagged ones (reject or
 // needs edit) are never in the list; the server re-checks each.
 const verifiedLeft = computed(() => all.value.filter(verified))
-// Keeps still narrow nothing (c171); current AI flags (reject or needs edit) stay out of every bulk accept (c221).
+// Keeps still narrow nothing (c171); current AI flags (reject or needs edit) and candidates contradicting published canon
+// stay out of every bulk accept (c221, published lock).
 const bulkFlagged = computed(() => verifiedLeft.value.filter(f => criticFlag(f.critic)))
-const bulkReady = computed(() => verifiedLeft.value.filter(f => !criticFlag(f.critic)))
+const bulkPublished = computed(() => verifiedLeft.value.filter(f => !criticFlag(f.critic) && (f.published_contradictions?.length ?? 0) > 0))
+const bulkReady = computed(() => verifiedLeft.value.filter(f => !criticFlag(f.critic) && !(f.published_contradictions?.length)))
 const bulkList = () => bulkReady.value
 const bulkOpen = ref(false)
 const bulkBusy = ref(false)
@@ -508,6 +596,7 @@ const bulkStays = computed(() => {
   const parts: { n: number, one: string, many?: string }[] = [
     { n: Math.max(0, bulkReady.value.length - bulkSel.value.length), one: 'other verified candidate' },
     { n: bulkFlagged.value.length, one: 'candidate the AI flagged', many: 'candidates the AI flagged' },
+    { n: bulkPublished.value.length, one: 'candidate that contradicts published canon', many: 'candidates that contradict published canon' },
     { n: bulkBlocked.value, one: 'blocked candidate' },
   ].filter(p => p.n > 0)
   const labels = parts.map(p => counted(p.n, p.one, p.many))
@@ -524,7 +613,8 @@ const bulkChoices = computed(() => {
   const edit = bulkFlagged.value.length - rej
   const flagged = [rej && counted(rej, 'marked Reject', 'marked Reject'), edit && counted(edit, 'marked Edit', 'marked Edit')].filter(Boolean)
   const note = flagged.length ? ` ${flagged.join(' and ')} by the AI ${bulkFlagged.value.length === 1 ? 'stays' : 'stay'} for you to decide one by one.` : ''
-  return [{ n: v, title: `Accept ${counted(v, 'candidate')} with verified quotes…`, sub: `Each quote was found word for word in its source.${note}` }]
+  const pubNote = bulkPublished.value.length ? ` ${counted(bulkPublished.value.length, 'candidate contradicting published canon', 'candidates contradicting published canon')} ${bulkPublished.value.length === 1 ? 'stays' : 'stay'} for one-by-one review.` : ''
+  return [{ n: v, title: `Accept ${counted(v, 'candidate')} with verified quotes…`, sub: `Each quote was found word for word in its source.${note}${pubNote}` }]
 })
 // The menu opens over the list (absolute, under the button's row), so it never pushes rows around or gets cut by the panel.
 const bulkMenu = ref(false)
@@ -538,8 +628,19 @@ watch(bulkMenu, async (o) => {
   document[o ? 'addEventListener' : 'removeEventListener']('pointerdown', bulkOutside)
   if (!o) return
   await nextTick()
-  bulkMenuEl.value?.scrollIntoView({ block: 'nearest' })
-  bulkMenuEl.value?.querySelector('button')?.focus({ preventScroll: true })
+  const menu = bulkMenuEl.value
+  if (menu) {
+    if (!matchMedia(WIDE).matches) menu.scrollIntoView({ block: 'nearest' })
+    else {
+      // Wide screens: .queue is sticky, so scrollIntoView on a child can jump the page; only nudge the page if the menu
+      // overflows the window while .queue still has room to move up toward its sticky top.
+      const r = menu.getBoundingClientRect()
+      const qTop = queuePanel.value?.getBoundingClientRect().top ?? 0
+      const room = Math.max(0, qTop - 16)
+      if (r.bottom > innerHeight && room > 0) window.scrollBy({ top: Math.min(r.bottom - innerHeight + 8, room), behavior: 'instant' })
+    }
+    menu.querySelector('button')?.focus({ preventScroll: true })
+  }
 })
 watch(() => bulkChoices.value.length, (n) => { if (!n) closeBulkMenu() })
 onBeforeUnmount(() => document.removeEventListener('pointerdown', bulkOutside))
@@ -640,7 +741,7 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
-// The queue is part of the page: it shows its first PAGE rows and "Show 30 more" adds more. The open candidate's row is always
+// The queue shows its first PAGE rows and "Show 30 more" adds more. The open candidate's row is always
 // there, even past the slice. Numbers are positions in the whole queue.
 const PAGE = 30
 const shownN = ref(PAGE)
@@ -656,13 +757,23 @@ function showMoreRows() {
   const open = index.value + 1
   shownN.value += PAGE + (open > shownN.value && open <= shownN.value + PAGE ? 1 : 0)
 }
-watch([criticFilter, criticFirst, docFilter, folderFilter, timelineFilter, languageFilter, entityFilter, runFilter], () => { shownN.value = PAGE })
-
-// A new selection shows its card from the top, below the top bar (the page scrolls; only when the top is off the window).
-watch(() => current.value?.id, async (id, was) => {
-  if (!was || !id) return
+watch([criticFilter, criticFirst, docFilter, folderFilter, timelineFilter, languageFilter, entityFilter, runFilter], async () => {
+  shownN.value = PAGE
+  keepRowVisible = true
   await nextTick()
-  showCard()
+  revealRow()
+})
+
+// A new selection shows its card from the top, below the top bar (the page scrolls only when the top is off the window), and on
+// wide screens brings the open row into view inside .q-body (except when the person just clicked that visible row).
+watch(() => [current.value?.id, index.value] as const, async ([id, idx], [wasId, wasIdx]) => {
+  if (!id) return
+  const clicked = pickedByClick
+  pickedByClick = false
+  if (!clicked) keepRowVisible = true
+  await nextTick()
+  if (wasId && id !== wasId) showCard()
+  if (!clicked && (id !== wasId || idx !== wasIdx)) revealRow()
 }, { flush: 'post' })
 
 // A fact or note added from the source panel: a fact sent to review joins the queue; one added to canon shows on top.
@@ -817,6 +928,19 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         <span><b v-if="isBlockedError" role="alert">Accept refused. </b>{{ BLOCKED[blockedReason(current)].notice }}</span>
       </p>
 
+      <div v-if="mode !== 'reject' && pubHits.length" class="notice warn" role="alert" data-test="review-published-warning">
+        <UiIcon name="lock" :size="16" />
+        <div class="stack">
+          <span><b>Contradicts published canon.</b> Accepting this opens {{ counted(pubHits.length, 'conflict') }} right away.</span>
+          <div v-for="h in pubHits" :key="`${h.published_fact_id}-${h.rule}`" class="small">
+            <div><b>Published ({{ h.published_source_title }}):</b> {{ h.published_statement }}</div>
+            <div v-if="h.published_quote" class="faint">“{{ h.published_quote }}”</div>
+            <div class="muted">{{ h.rationale }}</div>
+          </div>
+          <label v-if="editor" class="small" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer"><input v-model="ackPublished" type="checkbox" style="width:auto;margin-top:3px;flex:none" data-test="review-ack-published"><span>I’ve seen this clash with published canon. Accept with an open conflict.</span></label>
+        </div>
+      </div>
+
       <!-- Above the buttons: the sticky bar would cover a message under it. -->
       <p v-if="error && !isBlockedError" class="notice bad" role="alert">{{ error }}</p>
 
@@ -847,7 +971,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           </UiField>
         </div>
         <div class="row decide-bar">
-          <UiButton type="submit" variant="primary" icon="check" :loading="busy">Save &amp; accept <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
+          <UiButton type="submit" variant="primary" icon="check" :loading="busy" :disabled="busy || (pubHits.length > 0 && !ackPublished)">Save &amp; accept <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
           <UiButton @click="cancel">Cancel <kbd>{{ keyLabel('review.cancel') }}</kbd></UiButton>
         </div>
       </form>
@@ -876,7 +1000,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
              sentence on a wide card, "· Source: World ·" on a narrower one, "Accept = the text says this · More" on a phone. -->
         <p class="small muted accept-means" data-test="accept-means">Accept = the text says this<span class="am-full">. How binding it is comes from its source<template v-if="sourceType(current)">: <b>{{ sourceType(current) }}</b></template>.{{ ' ' }}</span><span v-if="sourceType(current)" class="am-mid"> · Source: <b>{{ sourceType(current) }}</b></span><span class="am-dot"> · </span><NuxtLink to="/help/review">More</NuxtLink></p>
         <div class="row">
-          <UiButton variant="primary" icon="check" :loading="busy" :disabled="!verified(current)" @click="decide('accept')">Accept <kbd>{{ keyLabel('review.accept') }}</kbd></UiButton>
+          <UiButton variant="primary" icon="check" :loading="busy" :disabled="!verified(current) || (pubHits.length > 0 && !ackPublished)" @click="decide('accept')">Accept <kbd>{{ keyLabel('review.accept') }}</kbd></UiButton>
           <UiButton :disabled="busy || !verified(current)" @click="open('edit')">Edit &amp; accept <kbd>{{ keyLabel('review.edit') }}</kbd></UiButton>
           <UiButton variant="danger" :disabled="busy" @click="open('reject')">Reject… <kbd>{{ keyLabel('review.reject') }}</kbd></UiButton>
         </div>
@@ -912,7 +1036,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 
     <AiBlockedNotice feature="AI extraction and AI notes" class="ai-notice" />
 
-    <section class="panel queue flush" aria-labelledby="queue-title">
+    <section ref="queuePanel" class="panel queue flush" aria-labelledby="queue-title">
       <header class="q-head">
         <h2 id="queue-title">Queue</h2>
         <span class="q-count" role="status">{{ queueCount }}</span>
@@ -940,7 +1064,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         <p v-if="editor && criticNote" class="q-note small muted" role="status">{{ criticNote }}</p>
         <p v-if="!editor" class="q-viewonly small muted"><UiIcon name="lock" :size="14" /> View only: editors decide.</p>
       </div>
-      <div class="q-body">
+      <div ref="qBody" class="q-body">
         <div v-show="filtersOpen" id="q-filters" class="q-filters" role="group" aria-label="Filter">
           <p class="q-legend" aria-hidden="true">Filter</p>
           <label class="q-field"><span>Document</span>
@@ -970,7 +1094,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
           <p v-if="languageFilter" class="q-lang small muted">Only candidates that {{ languageText }}.</p>
         </div>
         <ol class="queue-list">
-          <TransitionGroup name="q">
+          <TransitionGroup name="q" @after-leave="onRowLeft">
             <li v-for="({ f, n, same }, idx) in rows" :key="f.id">
               <p v-if="f.entity_run && !runFilter && (rows[idx - 1]?.f.entity_run?.id !== f.entity_run.id || rows[idx - 1]?.f.entity_run?.entity_id !== f.entity_run.entity_id)" class="q-group small" data-test="entity-run-group">
                 <!-- Grouped by the run that made them, not by the page they are about (c200): worded as where they came from, so the
@@ -1072,9 +1196,10 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .last:empty, .last.gone { display: none; }
 .last-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
-/* One page scroll, nothing scrolls inside the page (c172). Wide screens: the candidate and the source reader run down the left
-   (.main-col), the queue down the right; all of it is in the page's flow, so the page scrolls them. While the candidate fits in the
-   window it is sticky (.pin, set from its measured height), so the queue and the source scroll beside and under it. */
+/* Wide screens (1101px+): the candidate and the source reader run down the left (.main-col) in the page's scroll; the queue sticks
+   on the right with .q-body as the one independent scroll box (no nested scrolling). Narrow screens (<= 1100px): one column, one
+   page scroll, nothing scrolls inside the page (c172). While the candidate fits on wide screens it is sticky (.pin), so the source
+   scrolls under it with the quote and buttons still on screen. */
 .split {
   display: grid; gap: var(--s-4); align-items: start;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
@@ -1093,6 +1218,12 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
   .candidate.pin::before, .candidate.pin::after { content: ''; position: absolute; left: -1px; right: -1px; height: var(--s-4); background: var(--bg); z-index: -1; pointer-events: none; }
   .candidate.pin::before { bottom: 100%; height: calc(var(--s-4) + 2px); } /* 2px more: the card's top sits on a fractional pixel */
   .candidate.pin::after { top: 100%; height: calc(var(--s-4) + 1px); } /* the source header sits at the card's rounded-up height: no sliver between */
+  /* The right-hand queue sticks in its column and scrolls only its own body, so browsing the queue never moves the candidate or
+     source text on the left, and scrolling the source never moves the queue. .panel.queue.flush keeps overflow: visible so the
+     Bulk accept… menu opens over the list; .q-body clips the list inside the panel's rounded bottom corners. */
+  .queue { position: sticky; top: var(--s-4); display: flex; flex-direction: column; max-height: clamp(220px, calc(100dvh - var(--q-top, var(--s-4)) - var(--s-4)), calc(100dvh - 2 * var(--s-4))); }
+  .q-head, .q-tools { flex: none; }
+  .q-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); }
 }
 .candidate:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The suggested fact reads as the story's own words, a step above the 16px story text of lists. */
@@ -1147,7 +1278,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .loading { margin: 0; }
 
 .queue-list { list-style: none; margin: 0; padding: 0 0 var(--s-2); position: relative; }
-/* The first rows, then a button for 30 more: the list is as long as the page makes it, never a box of its own. */
+/* The first rows, then a button for 30 more (on wide screens inside .q-body; on narrow screens in the page's flow). */
 .q-more { display: block; width: 100%; min-height: 44px; padding: 0 var(--s-5); border: 0; border-top: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 var(--text-sm) var(--font-ui); text-align: left; cursor: pointer; }
 .q-more:hover { background: var(--sunken); }
 .q-more .faint { font-weight: 400; }
@@ -1245,8 +1376,8 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
 .rejected-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: 4px; }
 .rejected-list .statement { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 70%, transparent); color: var(--muted); }
 
-/* Narrow screens (tablet, foldable, phone): one column, the card first, then the queue, then the source reader. Nothing is pinned
-   but the decide bar at the foot of the window; the card does not scroll inside itself. */
+/* Narrow screens (tablet, foldable, phone): one column, the card first, then the source reader, then the queue. Nothing is pinned
+   but the decide bar at the foot of the window; nothing scrolls inside the page. */
 @media (max-width: 1100px) {
   .split { display: flex; flex-direction: column; align-items: stretch; }
   /* The main column's two panels join the split's column: card, source, then the queue. */

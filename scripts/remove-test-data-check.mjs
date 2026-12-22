@@ -126,7 +126,9 @@ function project(acc, name, { docs = [['S01.md', 'Scene one']], research = [], l
   ins(`insert into messages (id, conversation_id, role, author_id, mode, text, parts, created_at, project_id) values (?, ?, 'assistant', ?, 'canon', 'At Baker Street.', ?, ?, ?)`, id('msg'), cnv, acc.u,
     JSON.stringify([{ type: 'canon', status: 'supported', fact_ids: [firstFact], project_id: p }]), at(), p)
   // Every other table with a project_id: one row, every required column filled (ids of this project where a column names one).
-  const known = { user_id: acc.u, created_by: acc.u, author_id: acc.u, document_id: firstDoc, passage_id: firstPassage, fact_id: firstFact, conversation_id: cnv, studio_id: acc.s }
+  const firstChg = id('chg')
+  ins(`insert into changes (id, target_fact_id, before_statement, proposed_statement, rationale, status, created_at, project_id) values (?, ?, 'a', 'b', 'r', 'applied', ?, ?)`, firstChg, firstFact, at(), p)
+  const known = { user_id: acc.u, created_by: acc.u, author_id: acc.u, decided_by: acc.u, document_id: firstDoc, passage_id: firstPassage, fact_id: firstFact, published_fact_id: firstFact, new_fact_id: firstFact, change_id: firstChg, conversation_id: cnv, studio_id: acc.s }
   for (const t of allTables()) {
     const cols = columns(t)
     if (t === 'audit_events' || !cols.some(c => c.name === 'project_id')) continue

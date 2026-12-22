@@ -25,6 +25,26 @@ const HUMAN_ONLY: Record<string, (a: Args) => string | null> = {
   ct_change: a => (['decide', 'accept', 'reject', 'apply', 'revert'].includes(a.action) ? 'Changes' : null),
   ct_conflict: a => (['decide', 'confirm', 'confirmed', 'false_positive', 'uncertain', 'severity'].includes(a.action) ? 'Conflicts' : null),
   ct_entity: a => (['merge', 'unmerge'].includes(a.action) ? 'the entity page (Merge or Unmerge)' : null),
+  ct_library: a => (a.action === 'set_type' && wouldUnpublish(a) ? 'Library (Change type)' : null),
+}
+
+function wouldUnpublish(a: Args) {
+  if (!Array.isArray(a.documents) || !a.documents.length) return false
+  const staysPublished = (a.type === 'chapter' || a.type === 'scene') && (a.state === 'published' || a.state == null)
+  if (staysPublished) return false
+  try {
+    const db = useDb()
+    for (const ref of a.documents) {
+      if (typeof ref !== 'string') continue
+      const row = db.prepare(`select d.filename from documents d where d.project_id = ? and (d.id = ? or d.name = ?) order by d.version desc limit 1`).get(pid(), ref, ref) as { filename: string } | undefined
+      if (!row) continue
+      const latest = latestDocument(row.filename)
+      if (latest && latest.type === 'works' && latest.work_state === 'published') return true
+    }
+  } catch {
+    return false // no project in context: the route refuses itself (requireHuman)
+  }
+  return false
 }
 
 function isCanonFact(id: unknown) {
@@ -184,6 +204,10 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
         return { status, ...(timeline && { timeline }), total: page.total, next_cursor: page.next_cursor, facts: page.items.map(f => ({
           id: f.id, statement: f.statement, kind: f.kind, subject: f.subject, predicate: f.predicate, object: f.object, value: f.value, ...timeFields(f.time_label, cals.of(f.timeline_id)), origin: f.origin,
           timeline: f.timeline_id, ...(f.timeline_set && { timeline_set_on_fact: true }),
+          ...(f.locked && { locked: true, locked_source: f.locked_source }),
+          ...(f.override_of && { override_of: f.override_of }),
+          ...(f.overridden_by?.length && { overridden_by: f.overridden_by }),
+          ...(f.translated_statement && { translated_statement: f.translated_statement, translated_language: f.translated_language }),
           ...(f.support_lost && { support_lost: true }), evidence: f.evidence.map(evidence),
           ...(f.also_on?.length && { kept_on: f.kept_on, also_on: f.also_on }), // c206: stored once, shown on these pages as a link
           ...(f.agent_name && { proposed_by_agent: f.agent_name, proposed_for: f.proposed_by_name }),
@@ -205,23 +229,25 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
 
   // ---------------------------------------------------------------- Changes and conflicts
   tool('ct_change', 'Change proposals',
-    'Proposals to change a canon fact, kept apart from conflicts and impact. list (read). propose (propose): new wording + why; impact (max 2 hops) is analysed at once, canon is untouched. '
+    'Proposals to change a canon fact, kept apart from conflicts and impact. list (read). propose (propose): new wording + why (plus optional proposed_answer when the fact has an answer, or location for located_at); impact (max 2 hops) is analysed at once, canon is untouched. '
     + 'analyze (propose): re-run impact after a merge made it stale. export (read): the impact manifest as json, csv or md. '
     + 'Accepting, rejecting or reverting a change is a person\'s decision in the app\'s Changes, never an agent\'s. Example: {"action": "propose", "fact_id": "fact_0123abcd4567ef89", "proposed_statement": "…", "rationale": "…"}',
     {
       change_id: id.optional(), fact_id: id.optional().describe('propose: the canon fact to change'),
-      proposed_statement: z.string().max(500).optional(), rationale: z.string().max(2000).optional(), format: z.enum(['json', 'csv', 'md']).default('json').optional(),
+      proposed_statement: z.string().max(500).optional(),
+      proposed_answer: z.string().max(200).optional().describe('propose: optional new answer when changing a fact that has one (value, or location for located_at)'),
+      rationale: z.string().max(2000).optional(), format: z.enum(['json', 'csv', 'md']).default('json').optional(),
       status: z.enum(['analyzing', 'ready_for_review', 'applied', 'rejected', 'reverted', 'all']).default('all').optional(), limit: limit(100, 20), cursor: mcpCursor,
     }, {
       list: { level: 'read', run: async (a) => {
         const rows = (await panelCall('GET', '/api/changes') as Record<string, any>[]).filter(c => (a.status ?? 'all') === 'all' || c.status === a.status)
         const page = mcpPage(rows, a.cursor, a.limit ?? 20)
         return { total: page.total, next_cursor: page.next_cursor, changes: page.items.map(c => ({
-          ...pick(c, 'id', 'status', 'target_fact_id', 'before_statement', 'proposed_statement', 'rationale', 'new_fact_id', 'created_at', 'decided_at', 'decision_rationale', 'reverted_at', 'revert_rationale'),
+          ...pick(c, 'id', 'status', 'target_fact_id', 'before_statement', 'proposed_statement', 'proposed_answer', 'before_answer', 'after_answer', 'rationale', 'new_fact_id', 'created_at', 'decided_at', 'decision_rationale', 'reverted_at', 'revert_rationale'),
           impact_items: c.impact.length, impact_stale: c.impact_stale, decided_by: c.decided_by_name, decided_via_agent: c.decided_via, reverted_by: c.reverted_by_name, reverted_via_agent: c.reverted_via,
         })) }
       } },
-      propose: { level: 'propose', run: (a) => (need(a, 'fact_id', 'proposed_statement', 'rationale'), panelCall('POST', '/api/changes', { body: { target_fact_id: a.fact_id, proposed_statement: a.proposed_statement, rationale: a.rationale } })) },
+      propose: { level: 'propose', run: (a) => (need(a, 'fact_id', 'proposed_statement', 'rationale'), panelCall('POST', '/api/changes', { body: { target_fact_id: a.fact_id, proposed_statement: a.proposed_statement, ...(a.proposed_answer !== undefined && { proposed_answer: a.proposed_answer }), rationale: a.rationale } })) },
       analyze: { level: 'propose', run: (a) => (need(a, 'change_id'), panelCall('POST', `/api/changes/${enc(a.change_id)}/analyze`)) },
       export: { level: 'read', run: async (a) => {
         need(a, 'change_id')

@@ -53,7 +53,7 @@ const HISTORY = new Set(['audit_events', 'admin_audit', 'model_calls']) // never
 const ALLOWED = { messages: ['parts', 'context'], continuity_runs: ['report'] }
 // The project's rows deleted per table, with an extra condition where only some go.
 const DELETE = {
-  facts: '', evidence: '', critic_opinions: '', conflicts: '', changes: '', tasks: '', entities: '', entity_merges: '', fact_entities: '',
+  facts: '', evidence: '', critic_opinions: '', conflicts: '', changes: '', fact_overrides: '', tasks: '', entities: '', entity_merges: '', fact_entities: '',
   images: `target_type = 'entity'`, entity_runs: '', entity_proposals: '', review_reruns: '', review_rerun_docs: '',
 }
 // A job of the project still at work: its writes would land after the reset (candidates, opinions, pages).

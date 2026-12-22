@@ -71,6 +71,27 @@ export async function askCanon(question: string, opts: { audit: boolean, retriev
     .sort((a, b) => b.score - a.score || (told ? (told.get(b.fact.id) ?? -1) - (told.get(a.fact.id) ?? -1) : 0))
     .slice(0, opts.limit ?? 5)
   const scored = rank(canon)
+  // Published-canon overrides ("from here on"): whenever a published fact or its overriding fact is retrieved, include the
+  // paired canon fact alongside it so Ask always shows both and where the second one starts.
+  if (scored.length) {
+    const byId = new Map(canon.map(f => [f.id, f]))
+    const have = new Set(scored.map(s => s.fact.id))
+    const extras: typeof scored = []
+    for (const s of scored) {
+      const f = s.fact
+      if (f.override_of && !have.has(f.override_of.published_fact_id)) {
+        const pub = byId.get(f.override_of.published_fact_id)
+        if (pub) { have.add(pub.id); extras.push({ fact: pub, words: s.words, anchored: true, score: s.score }) }
+      }
+      for (const ov of f.overridden_by ?? []) {
+        if (!have.has(ov.new_fact_id)) {
+          const nf = byId.get(ov.new_fact_id)
+          if (nf) { have.add(nf.id); extras.push({ fact: nf, words: s.words, anchored: true, score: s.score }) }
+        }
+      }
+    }
+    scored.push(...extras)
+  }
   const model = modelInfo('answer')
   // "Where is Mira?" in a branched story: when the timelines leave her in different places, each timeline gets its own answer.
   if (where && !opts.timeline && !view.none && !opts.retrievalOnly && scored.length) {

@@ -93,7 +93,8 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'candidate.rephrased': return [`${who} had the AI re-phrase a candidate in ${d.language}: ${q(d.to)}`, `Was ${q(d.from)} · only the wording changed · still waiting for a human decision`]
     case 'canon.wording_proposed': return [`${who} asked the AI to word canon in ${d.language}`, `${counted(d.proposed ?? 0, 'proposal')} · nothing changes until a person confirms`]
     case 'fact.reworded': return [`${who} confirmed new wording for a canon fact in ${d.language}: ${q(d.to)}`, `Was ${q(d.from)} · proposed by the AI, confirmed by a person · evidence unchanged`]
-    case 'conflict.detected': return [d.on === 'accept' ? `${who}’s decision made a newer version’s fact canon; it may clash with canon from an older version (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`
+    case 'fact.translated': return [`${who} stored a ${d.language} translation beside a published canon fact: ${q(d.to)}`, `Published original kept as canon: ${q(d.from)}`]
+    case 'conflict.detected': return [d.on === 'accept' ? (d.published_acknowledged ? `${who} accepted a fact that clashes with published canon (${String(d.rule).replaceAll('_', ' ').toLowerCase()})` : `${who}’s decision made a newer version’s fact canon; it may clash with canon from an older version (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`)
       : `Scan found a possible conflict (${String(d.rule).replaceAll('_', ' ').toLowerCase()})`, 'Awaiting a human decision']
     case 'conflict.scan': return [`${who} scanned canon for conflicts`, `${d.facts} canon facts checked, ${d.created} new ${d.created === 1 ? 'candidate' : 'candidates'}${d.model_error ? ' · world-rule check failed' : ''}`]
     case 'conflict.confirmed': return [`${who} confirmed a conflict`, because(d)]
@@ -104,8 +105,9 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'impact.completed': return [`${d.rerun ? `${who} re-ran impact analysis: ` : 'Impact analysis '}found ${d.items} item(s) to review`, (d.documents ?? d.scenes)?.length ? `${d.documents ? 'Documents' : 'Scenes'}: ${(d.documents ?? d.scenes).join(', ')}` : d.items ? `${d.documents ? 'Documents' : 'Scenes'}: none within 2 hops` : 'No impact found within 2 hops']
     case 'change.accepted': return [`${who} accepted a change proposal`, because(d)]
     case 'change.rejected': return [`${who} rejected a change proposal`, because(d)]
-    case 'change.applied': return [`Canon updated: ${q(d.after)}`, d.before ? `Superseded ${q(d.before)}, kept in history` : '']
-    case 'change.reverted': return [`${who} reverted a change, restoring ${q(d.restored)}`, because(d)]
+    case 'change.applied': return [d.mode === 'from_here' ? `New canon fact added from here on: ${q(d.after)}` : `Canon updated: ${q(d.after)}`, d.mode === 'from_here' ? `Published fact kept untouched: ${q(d.before)}` : d.before ? `Superseded ${q(d.before)}, kept in history` : '']
+    case 'change.published_corrected': return [`${who} corrected a published canon reading: ${q(d.after)}`, `Verified quote in ${d.document_title ?? 'published source'}: ${q(d.quote)} · was ${q(d.before)}`]
+    case 'change.reverted': return [d.mode === 'from_here' ? `${who} took back a “from here on” change` : `${who} reverted a change, restoring ${q(d.restored)}`, because(d)]
     case 'task.created': return [`Applying the change created ${counted(d.count, 're-review task')}`, `${d.documents ? 'Documents' : 'Scenes'}: ${(d.documents ?? d.scenes ?? []).join(', ')}`]
     case 'task.closed': return [`Reverting the change closed ${counted(d.count, 'unfinished re-review task')} as not needed`, 'Kept in the task list with their history']
     case 'task.updated': return [d.status ? `${who} marked the re-review of ${d.document} ${TASK_LABEL[d.status.to] ?? d.status.to}` : `${who} updated the re-review of ${d.document}`, [
@@ -153,6 +155,7 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'timeline.deleted': return [`${who} removed the timeline ${d.name}`, d.moved_to_name ? `What was on it moved to ${d.moved_to_name}${d.conflicts_closed ? ` · ${d.conflicts_closed} conflict${d.conflicts_closed === 1 ? '' : 's'} closed` : ''}` : 'Nothing was on it']
     case 'document.type_set': return [`${who} set ${d.title ?? d.filename} to ${docLabel({ type: d.type_to, work_state: d.state_to, kind: d.kind_to })}`,
       [`was ${docLabel({ type: d.type_from, work_state: d.state_from, kind: d.kind_from })}`, d.role_from !== d.role_to ? (d.role_to === 'reference' ? 'the AI stops reading it' : d.reextract === 'off' ? 'not read by the AI now' : 'the AI reads its latest version again; what it finds waits for a human decision') : ''].filter(Boolean).join(' · ')]
+    case 'document.unpublished': return [`${who} unpublished ${d.title ?? d.filename}`, [d.reason ? `Reason: ${d.reason}` : '', d.unprotected_facts ? `${counted(d.unprotected_facts, 'canon fact')} lost published protection` : ''].filter(Boolean).join(' · ')]
     // Older switches (before types) were only a role; a type switch that moves the role writes this too, so it adds the counts.
     case 'document.role_set': return [`${who} ${d.to === 'reference' ? 'moved' : 'brought back'} ${d.title ?? d.filename}${d.to === 'reference' ? ' out of the AI’s reading' : ' into the AI’s reading'}`,
       d.to === 'reference' ? [d.closed ? `${d.closed} pending candidate${d.closed === 1 ? '' : 's'} closed (reopenable)` : 'no pending candidates closed', d.kept_pending ? `${d.kept_pending} kept: another source backs them` : '', d.canon_citing ? `${d.canon_citing} canon fact${d.canon_citing === 1 ? '' : 's'} citing it stay canon` : ''].filter(Boolean).join(' · ')

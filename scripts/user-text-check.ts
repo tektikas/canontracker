@@ -251,6 +251,7 @@ assert.ok(PHRASES.every(([re]) => ['turned off on this server', 'set NUXT_X to t
     assert.equal(t.plainOf(null), '')
   }
   assert.equal(t.aiRefusalCode('MODEL_UNPRICED'), 'MODEL_UNPRICED')
+  assert.equal(t.aiRefusalCode('IMAGE_DECLINED'), 'IMAGE_DECLINED')
   assert.equal(t.aiRefusalCode('OUT_OF_CREDIT'), 'OUT_OF_CREDIT')
   assert.equal(t.aiRefusalCode('NOT_FOUND'), null)
 }

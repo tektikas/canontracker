@@ -37,7 +37,7 @@ export function plainOf(e: unknown): string {
 
 /** The refusals an AI action can end in (the studio's balance, the provider, the operator's setup). Over MCP each reaches the agent
  * under its own code with the plain sentence, never as INTERNAL or a bare BAD_INPUT, so the agent can tell "AI is paused" from a crash. */
-export const AI_REFUSAL_CODES = ['MODEL_UNPRICED', 'MODEL_NOT_CONFIGURED', 'MODEL_UNAVAILABLE', 'MODEL_BAD_OUTPUT', 'OUT_OF_CREDIT', 'AI_TRIAL_NEEDS_EMAIL', 'GUEST_AI_LIMIT'] as const
+export const AI_REFUSAL_CODES = ['MODEL_UNPRICED', 'MODEL_NOT_CONFIGURED', 'MODEL_UNAVAILABLE', 'MODEL_BAD_OUTPUT', 'IMAGE_DECLINED', 'OUT_OF_CREDIT', 'AI_TRIAL_NEEDS_EMAIL', 'GUEST_AI_LIMIT'] as const
 export const aiRefusalCode = (code: unknown): string | null => (typeof code === 'string' && (AI_REFUSAL_CODES as readonly string[]).includes(code) ? code : null)
 
 /** 503 MODEL_UNPRICED. `what` names the missing price ("price per image"). */

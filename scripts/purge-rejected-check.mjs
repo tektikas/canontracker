@@ -614,7 +614,7 @@ refused('the default target: a JSON-escaped id nested in a JSON string', d => d.
   process.chdir(app)
   const fresh = p => import(`${pathToFileURL(join(root, p)).href}?inflight`)
   Object.assign(globalThis, await fresh('server/utils/db.ts'), await fresh('server/utils/review.ts'), await fresh('shared/utils/review.ts'), await fresh('server/utils/timelines.ts'),
-    await fresh('shared/utils/story-time.ts'), await fresh('server/utils/quote.ts'), await fresh('server/utils/fact-entities.ts'), {
+    await fresh('shared/utils/story-time.ts'), await fresh('server/utils/quote.ts'), await fresh('server/utils/fact-entities.ts'), await fresh('server/utils/published.ts'), {
       pid: () => Q, useRuntimeConfig: () => ({ criticEffort: 'low' }), effortFor: () => '', keptNameOf: () => s => s?.toLowerCase() ?? '', identityOf: () => [],
       criticModelId: () => 'fixture', promptVersion: () => 'critic-v4', syncEntities: () => {}, listEntities: () => [], namesOf: () => [], normName: s => s.toLowerCase(),
       nameLike: () => true, roleOfDocument: () => 'canon', knownNames: () => [], modelInfo: () => ({ id: 'fixture', mode: 'live' }), audit: () => {},

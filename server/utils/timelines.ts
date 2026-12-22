@@ -55,15 +55,20 @@ export interface TimelineView {
   name: (t: string | null | undefined) => string
   /** t and every timeline it branches from, nearest first, main last. */
   lineage: (t: string) => string[]
+  /** Active published-override pairs (server/utils/published.ts): never reported as conflicts of each other. */
+  overrides: Set<string>
+  /** Derived ATTRIBUTE_MISMATCH time bounds for active start_kind = 'time' links (server/utils/published.ts). */
+  detailBounds: Map<string, DetailTimeBound>
 }
 
 /** The project's timelines and where every fact lives, read once per call. */
 export function timelineView(projectId = pid()): TimelineView {
   const rows = listTimelines(projectId)
+  const { pairs: overrides, detailBounds } = overrideIndex(projectId)
   const names = new Map<string, string>([[MAIN, MAIN_NAME], ...rows.map(r => [r.id, r.name] as [string, string])])
   if (!rows.length) {
     return { none: true, rows, of: () => MAIN, visibleFrom: () => true, pairTimeline: () => MAIN, pairVisible: () => true,
-      seenFrom: (_t, list) => list, name: t => names.get(t ?? MAIN) ?? MAIN_NAME, lineage: () => [MAIN] }
+      seenFrom: (_t, list) => list, name: t => names.get(t ?? MAIN) ?? MAIN_NAME, lineage: () => [MAIN], overrides, detailBounds }
   }
   const byId = new Map(rows.map(r => [r.id, r]))
   const known = (t: string | null | undefined) => (t && byId.has(t) ? t : MAIN)
@@ -119,7 +124,7 @@ export function timelineView(projectId = pid()): TimelineView {
     return m.get(t) as T[]
   }
   return { none: false, rows, of, visibleFrom, pairTimeline, pairVisible: (a, b) => pairTimeline(a, b) != null, seenFrom,
-    name: t => names.get(known(t)) ?? MAIN_NAME, lineage: t => lineages.get(known(t)) ?? [MAIN] }
+    name: t => names.get(known(t)) ?? MAIN_NAME, lineage: t => lineages.get(known(t)) ?? [MAIN], overrides, detailBounds }
 }
 
 const bad = (message: string, statusMessage = 'INVALID') => createError({ statusCode: 400, statusMessage, message })

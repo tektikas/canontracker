@@ -165,7 +165,7 @@ try {
   // their own, signed up before a restart with its id.
   const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'versions-keep-work-probe.mjs', 'voice-probe.mjs'])
   const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'short-quote-probe.mjs', 'guest-template-reuse-probe.mjs', 'chunk-reload-probe.mjs', 'upload-responsive-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs', 'baseline-context-ab-probe.mjs'])
-  const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs'])
+  const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs', 'published-lock-probe.mjs'])
   for (const [i, script] of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s)).entries()) {
     if (!part(4 + i % 4)) continue
     // Restart for each probe so per-process rate limits cannot leak between suites.
@@ -298,7 +298,7 @@ try {
       await ready(fixture, `${fake}/_requests`)
       // c195: this server alone keeps live's old name `meta` (staging and production kv still set it), so the alias stays checked:
       // the probe asserts /api/health says "live", and below its log holds the boot line exactly once.
-      const app = await startWithSeats('meta-contract', port, 'meta')
+      const app = await startWithSeats('meta-contract', port, 'meta', SEATS_ADMIN, {}, { CANONTRACKER_PROBE: '1', CANONTRACKER_PROBE_VOICE_RETRY_MS: '50,50,50' })
       try {
         await run('meta-contract-probe.mjs', process.execPath, ['scripts/meta-contract-probe.mjs', base, fake], { env: { METRICS_ADMIN_EMAIL: SEATS_ADMIN } })
         // 4 Dec 2026: an agent's 1.7 KB MCP write must answer in < 2 s while the model takes 31 s (extraction is queued).
@@ -316,7 +316,11 @@ try {
       // Project language (c138): detection on the first import, the language rule in each request, re-phrase and confirmed canon
       // wording, expect_project, the editor language route (it invites an editor and a viewer, so seats are raised).
       const lang = await startWithSeats('project-language', port, 'live')
-      try { await run('project-language-probe.mjs', process.execPath, ['scripts/project-language-probe.mjs', base, fake, join(lang.cwd, '.data/storybible.db')]) } finally { await stop(lang.child) }
+      try {
+        await run('project-language-probe.mjs', process.execPath, ['scripts/project-language-probe.mjs', base, fake, join(lang.cwd, '.data/storybible.db')])
+        // Published canon lock live half (point 5): translating a locked canon fact stores the translation beside the published original.
+        await run('published-lock-probe.mjs-live', process.execPath, ['scripts/published-lock-probe.mjs', base, join(lang.cwd, '.data/storybible.db'), fake])
+      } finally { await stop(lang.child) }
       // extract-v10 (c171): the names list from pages and canon only, the cap of 20, the critic's keep no bulk filter, recorded
       // replays at their own version. The critic is off so every model request it counts is an extraction.
       const v10 = await start('extract-v10', port, 'live', { NUXT_CRITIC_EFFORT: 'off' })
