@@ -62,7 +62,7 @@ const helpIndex = await page('/help')
 const helpArticle = links(helpIndex.html).find(h => /^\/help\/[a-z0-9-]+$/.test(h)) ?? '/help/getting-started'
 const routes = [...new Set([
   ...refFooter.filter(h => h.startsWith('/')),
-  helpArticle, '/login', '/signup', '/waitlist', '/verify-email', `/invite/probe-${run}`, `/share/probe-${run}`, `/no-such-page-${run}`,
+  helpArticle, '/login', '/forgot-password', `/reset-password/probe-${run}`, '/signup', '/waitlist', '/verify-email', `/invite/probe-${run}`, `/share/probe-${run}`, `/no-such-page-${run}`,
 ])]
 check('at least 22 public routes to check', routes.length >= 22, String(routes.length))
 for (const path of routes) {

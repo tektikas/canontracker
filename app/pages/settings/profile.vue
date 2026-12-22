@@ -167,7 +167,7 @@ async function savePassword() {
           <UiButton type="submit" variant="primary" :loading="wBusy" :disabled="!pw.current || !strong || pw.again !== pw.next">Change password</UiButton>
           <span v-if="wSaved" class="small good-text" role="status"><UiIcon name="check" :size="14" /> Password changed</span>
         </div>
-        <p class="small faint">Other devices stay signed in: sign-in sessions can’t be revoked from here yet.</p>
+        <p class="small faint">Other signed-in browsers are signed out. Agent API tokens stay active; revoke them on the Agents tab if needed.</p>
       </form>
     </UiPanel>
   </div>

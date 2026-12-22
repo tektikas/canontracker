@@ -170,11 +170,13 @@ const colleague = account({ email: 'writer@studio.test', name: 'Writer' })
 ins(`insert into memberships values (?, ?, 'editor', ?)`, customer.s, colleague.u, at())
 // Customer-only rows the tool must keep: an e-mail token, the Free allowance claim, wallet usage, a Stripe subscription.
 ins('insert into email_tokens (id, user_id, email, token_hash, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', id('etk'), customer.u, 'owner@studio.test', 'h'.repeat(64), at(), at(7))
+ins('insert into password_resets (id, user_id, email, token_hash, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', id('pwr'), customer.u, 'owner@studio.test', 'p'.repeat(64), at(), at(1))
 ins('insert into trial_claims values (?, ?, ?, ?)', 'c'.repeat(64), customer.s, customer.u, at())
 ins(`insert into wallet_entries (id, studio_id, kind, amount_usd, cost_usd, period_start, model_call_id, user_id, created_at) values (?, ?, 'allowance_spend', 0, 0.01, ?, null, ?, ?)`, id('wal'), customer.s, at(1), customer.u, at())
 ins(`insert into subscriptions (id, studio_id, customer_id, plan, status, price_id, current_period_start, current_period_end, created_at, updated_at) values ('sub_customer', ?, 'cus_customer', 'team', 'active', 'price_x', ?, ?, ?, ?)`, customer.s, at(1), at(30), at(), at())
-// A smoke guest's own rows outside its projects: an e-mail token, a claim, wallet usage, a model call outside a project.
+// A smoke guest's own rows outside its projects: an e-mail token, a password reset, a claim, wallet usage, a model call outside a project.
 ins('insert into email_tokens (id, user_id, email, token_hash, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', id('etk'), smokeX.u, 'guest@demo.invalid', 'g'.repeat(64), at(), at(7))
+ins('insert into password_resets (id, user_id, email, token_hash, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', id('pwr'), smokeX.u, 'guest@demo.invalid', 'q'.repeat(64), at(), at(1))
 ins('insert into trial_claims values (?, ?, ?, ?)', 'd'.repeat(64), smokeX.s, smokeX.u, at())
 ins(`insert into wallet_entries (id, studio_id, kind, amount_usd, cost_usd, period_start, user_id, created_at) values (?, ?, 'credit_spend', -0.01, 0.01, ?, ?, ?)`, id('wal'), smokeR.s, at(1), smokeR.u, at())
 ins(`insert into model_calls (id, purpose, model_id, prompt_version, target_type, target_id, input_refs, status, latency_ms, created_at, project_id, studio_id, user_id, usage_source) values (?, 'answer', 'mock:recorded-fixtures', 'answer-v5', 'qa', 'x', '[]', 'ok', 0, ?, '', ?, ?, 'replay')`, id('trc'), at(), smokeR.s, smokeR.u)
@@ -469,7 +471,7 @@ const racing = (a, onRead, onRetry = () => {}) => new Promise((resolve) => {
 const pre = snapshot()
 const ids = [...REMOVED.users, ...REMOVED.studios, ...REMOVED.projects]
 const expectedGone = naming(pre.rows, ids) // every row outside the audit tables naming a removed id
-for (const t of ['users', 'studios', 'memberships', 'projects', 'documents', 'passages', 'facts', 'evidence', 'critic_opinions', 'model_calls', 'research_notes', 'email_tokens', 'trial_claims', 'wallet_entries', 'api_tokens', 'share_links', 'drafts'])
+for (const t of ['users', 'studios', 'memberships', 'projects', 'documents', 'passages', 'facts', 'evidence', 'critic_opinions', 'model_calls', 'research_notes', 'email_tokens', 'password_resets', 'trial_claims', 'wallet_entries', 'api_tokens', 'share_links', 'drafts'])
   assert.ok(expectedGone[t]?.length, `the fixture has ${t} rows of the smoke guests`)
 const projectTables = allTables().filter(t => t !== 'audit_events' && columns(t).some(c => c.name === 'project_id'))
 for (const t of projectTables) assert.ok(expectedGone[t]?.length, `every table with a project_id has rows in the smoke projects: ${t}`)

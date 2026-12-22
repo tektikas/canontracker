@@ -13,10 +13,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (!to.matched.length) return
   // The public pages (features, pricing, …) look the same to everyone and never need a project.
   if (isMarketingPath(to.path)) return
-  const open = to.path === '/' || to.path === '/login' || to.path === '/signup' || to.path === '/waitlist' || to.path === '/verify-email' || to.path.startsWith('/invite/') || to.path.startsWith('/join/')
+  const open = to.path === '/' || to.path === '/login' || to.path === '/signup' || to.path === '/waitlist' || to.path === '/verify-email' || to.path === '/forgot-password' || to.path.startsWith('/reset-password/') || to.path.startsWith('/invite/') || to.path.startsWith('/join/')
   if (!me.value?.user) return open ? undefined : navigateTo({ path: '/login', query: { redirect: to.fullPath } })
   // A guest ("Try the demo") may still sign up or log in: that starts a real account's session in place of the guest's.
   if ((to.path === '/login' || to.path === '/signup') && !me.value.user.guest) return navigateTo(safeRedirect(to.query.redirect))
   // Site settings belong to the server, not a project: a site admin opens them without one.
-  if (!me.value.current && to.path !== '/onboarding' && !to.path.startsWith('/invite/') && !to.path.startsWith('/join/') && !(me.value.user.site_admin && to.path.startsWith('/admin/'))) return navigateTo('/onboarding')
+  if (!me.value.current && to.path !== '/onboarding' && to.path !== '/forgot-password' && !to.path.startsWith('/reset-password/') && !to.path.startsWith('/invite/') && !to.path.startsWith('/join/') && !(me.value.user.site_admin && to.path.startsWith('/admin/'))) return navigateTo('/onboarding')
 })

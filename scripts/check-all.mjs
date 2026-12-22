@@ -164,7 +164,7 @@ try {
   // listed in NUXT_SITE_ADMINS (METRICS_ADMIN_EMAIL). Probes that invite use the seats admin (already a site admin there); the others get
   // their own, signed up before a restart with its id.
   const METRICS = new Set(['ashbell-probe.mjs', 'continuity-probe.mjs', 'critic-probe.mjs', 'isolation-probe.mjs', 'merge-probe.mjs', 'samples-probe.mjs', 'sherlock-probe.mjs', 'timelines-probe.mjs', 'versions-keep-work-probe.mjs', 'voice-probe.mjs'])
-  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'short-quote-probe.mjs', 'guest-template-reuse-probe.mjs', 'chunk-reload-probe.mjs', 'upload-responsive-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs', 'baseline-context-ab-probe.mjs'])
+  const special = new Set(['metrics-access-probe.mjs', 'agent-activity-access-probe.mjs', 'rerun-review-probe.mjs', 'rerun-review-crash-probe.mjs', 'image-fetch-probe.mjs', 'meta-contract-probe.mjs', 'mcp-write-latency-probe.mjs', 'severity-probe.mjs', 'schema-guard-probe.mjs', 'admin-settings-probe.mjs', 'metering-probe.mjs', 'billing-probe.mjs', 'wallet-probe.mjs', 'waitlist-probe.mjs', 'ops-probe.mjs', 'mcp-protocol-probe.mjs', 'admin-invite-probe.mjs', 'admin-invite-realhost-probe.mjs', 'password-reset-probe.mjs', 'project-language-probe.mjs', 'extract-v10-probe.mjs', 'plan-grant-probe.mjs', 'model-catalog-probe.mjs', 'operator-text-probe.mjs', 'session-probe.mjs', 'short-quote-probe.mjs', 'guest-template-reuse-probe.mjs', 'chunk-reload-probe.mjs', 'upload-responsive-probe.mjs', 'research-search-probe.mjs', 'entity-facts-fake-probe.mjs', 'answered-model-probe.mjs', 'entity-dialog-probe.mjs', 'baseline-context-ab-probe.mjs'])
   const dbProbes = new Set(['ashbell-probe.mjs', 'sherlock-probe.mjs', 'recheck-probe.mjs', 'versions-keep-work-probe.mjs', 'mcp-probe.mjs', 'share-probe.mjs', 'guest-clone-probe.mjs', 'whats-new-probe.mjs', 'story-calendar-probe.mjs', 'timelines-probe.mjs', 'calendar-suggest-probe.mjs', 'timeline-calendar-probe.mjs', 'document-role-probe.mjs', 'fact-links-probe.mjs', 'library-types-probe.mjs', 'entity-generation-probe.mjs', 'published-lock-probe.mjs'])
   for (const [i, script] of scripts.filter(s => s.endsWith('-probe.mjs') && !special.has(s)).entries()) {
     if (!part(4 + i % 4)) continue
@@ -277,6 +277,10 @@ try {
     // Sign-ins outlive the browser, a restart and idle days (starts its own server, restarts it with the same and another password).
     await free(port)
     await run('session-probe.mjs', process.execPath, ['scripts/session-probe.mjs', String(port)])
+    // Password reset by e-mail (task #804): throwaway log-mode server on port and local slow/failing SMTP stand-in on port+1.
+    await free(port)
+    await free(port + 1)
+    await run('password-reset-probe.mjs', process.execPath, ['scripts/password-reset-probe.mjs', String(port)])
     // The matcher rechecks blocked pending evidence when a deploy reopens the database.
     await free(port)
     await run('short-quote-probe.mjs', process.execPath, ['scripts/short-quote-probe.mjs', String(port)])

@@ -69,8 +69,8 @@ const shellFiles = new Set([...tree(join(root, 'app/layouts/default.vue')), ...t
   ...files(join(root, 'app/composables')), ...files(join(root, 'app/utils')).filter(f => !f.endsWith('marketing.ts'))])
 const filesOf = name => pageFiles.filter(f => routeName(f) === name || (name === 'settings' && f.endsWith('pages/settings.vue')))
 const screen = new Map(HELP_SLUGS.map(slug => [slug, new Set(Object.entries(HELP_ROUTES).filter(([, s]) => s === slug).flatMap(([n]) => filesOf(n)).flatMap(f => [...tree(f)]))]))
-// Sign-up, log-in and invite are part of getting started, the invite page of Team; the settings tabs sit above every settings page.
-for (const f of ['signup.vue', 'login.vue', 'invite/[token].vue']) tree(join(root, 'app/pages', f), screen.get('getting-started'))
+// Sign-up, log-in, password reset and invite are part of getting started, the invite page of Team; the settings tabs sit above every settings page.
+for (const f of ['signup.vue', 'login.vue', 'forgot-password.vue', 'reset-password/[token].vue', 'invite/[token].vue']) tree(join(root, 'app/pages', f), screen.get('getting-started'))
 tree(join(root, 'app/pages/invite/[token].vue'), screen.get('team'))
 for (const slug of ['profile', 'team', 'projects', 'agents-api']) tree(join(root, 'app/pages/settings.vue'), screen.get(slug))
 const inScreen = (l, slugs) => { const s = src(new Set([...shellFiles, ...slugs.flatMap(x => [...screen.get(x)])])); return s.includes(l) || s.includes(l.replace(/&/g, '&amp;')) }

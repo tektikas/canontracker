@@ -124,7 +124,9 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'share.opened': return [`The read-only link “${d.name}” was opened for the first time`, 'Later opens are counted on the link, not logged here']
     case 'agent.proposal_refused': return [`Agent “${d.token_name}” proposed a candidate and was refused for ${e.actor_name}`, `${String(d.code).replaceAll('_', ' ').toLowerCase()}, nothing stored: ${q(d.statement)}`]
     case 'account.profile_updated': return [`${who} updated their profile`, [d.name ? `Name: ${d.name.from} to ${d.name.to}` : '', d.email ? `Email: ${d.email.from} to ${d.email.to}` : ''].filter(Boolean).join(' · ')]
-    case 'account.password_changed': return [`${who} changed their password`, 'The password itself is never logged']
+    case 'account.password_changed': return [`${who} changed their password`, 'Other signed-in browsers were signed out · the password itself is never logged']
+    case 'account.password_reset_requested': return [`${who} asked for a password reset link`, '']
+    case 'account.password_reset': return [`${who} reset their password`, 'Other signed-in browsers were signed out · the password itself is never logged']
     case 'token.created': return [`${who} created the API token “${d.name}”`, 'Shown once, stored hashed']
     case 'token.revoked': return [`${who} revoked an API token`, '']
     // Logged only when an agent does them (drafts are private, messages live in Ask): ids and titles, never a draft's text.

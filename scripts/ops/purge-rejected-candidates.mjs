@@ -670,7 +670,7 @@ function sweepMain(d, schema) {
 }
 
 // The tables of server/utils/db.ts SCHEMA at schema versions 16 and 17 (same tables) (dependency map in the c150 report). Any other table is still scanned.
-const KNOWN_TABLES = ['users', 'email_tokens', 'studios', 'memberships', 'invites', 'projects', 'api_tokens', 'share_links', 'documents', 'folders', 'tags',
+const KNOWN_TABLES = ['users', 'email_tokens', 'password_resets', 'studios', 'memberships', 'invites', 'projects', 'api_tokens', 'share_links', 'documents', 'folders', 'tags',
   'document_tags', 'drafts', 'notes', 'tasks', 'passages', 'recordings', 'facts', 'evidence', 'conflicts', 'changes', 'entities', 'entity_types', 'images',
   'entity_merges', 'audit_events', 'model_calls', 'critic_opinions', 'research_notes', 'eval_runs', 'conversations', 'messages', 'continuity_runs',
   'extractions', 'site_settings', 'site_settings_log', 'subscriptions', 'stripe_events', 'wallet_entries', 'trial_claims', 'waitlist', 'user_invites',

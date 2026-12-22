@@ -181,7 +181,7 @@ export default [
         steps: [
           'Type your **Current password**.',
           'Type the new one in **New password** and again in **New password again**.',
-          'Click **Change password**; you stay signed in on this device.',
+          'Click **Change password**; you stay signed in on this device, every other signed-in browser is signed out, and a short notice is e-mailed to your address.',
         ],
       },
     ],
@@ -189,8 +189,8 @@ export default [
       {
         title: 'Good to know',
         points: [
-          'Other devices stay signed in after a password change; sign-in sessions can’t be revoked from here yet.',
-          'There is no password reset by email yet. If you are locked out, contact your studio owner.',
+          'Changing or resetting your password signs out every other signed-in browser and device (you stay signed in on the one you used). Agent API tokens (`sb_…`) stay active — revoke them on the **Agents** tab if you need to cut off an agent.',
+          'Forgot your password? Use “Forgot your password?” on the log-in page to get a one-hour, single-use reset link by e-mail. Resetting your password also confirms your e-mail address.',
           'Your role is set on the **Team** tab by an owner or admin, not here.',
         ],
       },

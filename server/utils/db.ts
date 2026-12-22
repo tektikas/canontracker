@@ -26,6 +26,14 @@ create table if not exists email_tokens (
   created_at text not null, expires_at text not null, used_at text
 );
 create index if not exists email_tokens_user on email_tokens (user_id, created_at);
+-- Password reset links (server/utils/password-reset.ts): only the sha256 of the token is kept; single use (used_at), 1 h
+-- (expires_at), invalidated by a newer request or any password change (revoked_at). email is the address the link was sent to;
+-- it only counts while it is still the account address.
+create table if not exists password_resets (
+  id text primary key, user_id text not null references users(id), email text not null, token_hash text not null unique,
+  created_at text not null, expires_at text not null, used_at text, revoked_at text
+);
+create index if not exists password_resets_user on password_resets (user_id, created_at);
 create table if not exists studios (id text primary key, name text not null, created_by text not null, created_at text not null);
 create table if not exists memberships (
   studio_id text not null references studios(id), user_id text not null references users(id), role text not null,
@@ -562,6 +570,10 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   // users.disabled_at: an operator disabled the account (server/utils/admin-users.ts); null = active. Disabled accounts can't log
   // in, their sessions and API tokens stop at the next request. Users are never deleted.
   ['users', 'disabled_at', 'text'],
+  // users.sessions_from: ISO timestamp; any browser session without renewedAt or with renewedAt <= sessions_from is signed out
+  // for the whole request (server/middleware/0.session-age.ts, server/utils/session.ts). Set on password reset or change; null =
+  // never revoked. Agent API tokens (sb_...) stay active.
+  ['users', 'sessions_from', 'text'],
   // users.palette: the colour palette the person picked (shared/utils/palettes.ts); null or an unknown value = the default.
   ['users', 'palette', 'text'],
   // facts.auto_rejected_doc/auto_rejected_reason: a pending candidate the system rejected when its document got a newer

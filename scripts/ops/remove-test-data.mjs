@@ -40,7 +40,7 @@
 // What --apply deletes:
 // - every row of every table with a project_id in P (model_calls included), except audit_events;
 // - the projects rows (P), the studios rows (S), the users rows (U);
-// - in the user/studio-keyed tables OWNED (memberships, email_tokens, api_tokens, drafts, trial_claims, wallet_entries,
+// - in the user/studio-keyed tables OWNED (memberships, email_tokens, password_resets, api_tokens, drafts, trial_claims, wallet_entries,
 //   addon_requests, invites, model_calls): a row of a project in P; with no project, a row of a studio in S; with neither, a row
 //   of a user in U. A row of a selected user that belongs to a studio or project outside the selection is a refusal.
 // - after the commit, the folders .data/{portraits,originals,recordings}/<project id>/ of the removed projects only.
@@ -66,7 +66,7 @@ const SELECTABLE = ['smoke_extract', 'smoke_research', 'template_old']
 const NEVER = ['template_newest', 'guest_unmarked', 'customer']
 const DEFAULT_GROUPS = ['smoke_extract', 'smoke_research']
 // Rows a selected user or studio owns, by user_id / studio_id (whichever the table has), besides the project_id rows.
-const OWNED = ['memberships', 'email_tokens', 'api_tokens', 'drafts', 'trial_claims', 'wallet_entries', 'addon_requests', 'invites', 'model_calls']
+const OWNED = ['memberships', 'email_tokens', 'password_resets', 'api_tokens', 'drafts', 'trial_claims', 'wallet_entries', 'addon_requests', 'invites', 'model_calls']
 // A demo studio never has these (guests have no billing; ops refuses admin invites to a demo studio): one is a refusal.
 const NOT_TEST = [['subscriptions', 'studio_id'], ['addon_lines', 'studio_id'], ['plan_grants', 'studio_id'], ['user_invites', 'studio_id'], ['user_invites', 'accepted_by']]
 const SPENDS = ['allowance_spend', 'credit_spend'] // wallet_entries kinds that are usage; anything else is money in or out: a refusal

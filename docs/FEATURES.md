@@ -8,7 +8,7 @@ Four rules hold everywhere: the AI and connected agents only propose, a person d
 
 A studio holds a team and its projects. Every project's data is separate.
 
-- Sign up with name, email and password; log in; change your profile and password in **Settings**. No password reset by email yet: the app says to contact your studio owner.
+- Sign up with name, email and password; log in; reset a forgotten password by e-mail (single-use one-hour link); change your profile and password in **Settings**. Resetting or changing your password signs out every other signed-in browser (agent API tokens stay active) and sends a short notice by e-mail.
 - While sign-up is closed (production, until CanonTracker opens), every sign-up button reads **Join the waitlist**: leave your e-mail (name and studio optional), click **Notify me** and get a short confirmation e-mail. Invite links still create accounts, and log-in and **Try the demo** keep working. Site admins see the list, newest first, in Site settings → **Waitlist** and can **Download CSV**.
 - Onboarding: name a studio, create the first project, pick its medium (prose, game or screen, nothing preselected), then load a sample or start with your own files.
 - Four roles per studio: **owner**, **admin**, **editor**, **viewer**. Viewers read everything, ask questions, dictate and post in Ask conversations; editors import, write and decide canon; admins manage the team and load samples; only owners change owners, and a studio always keeps one.

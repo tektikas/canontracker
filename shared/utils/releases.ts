@@ -25,6 +25,14 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.17',
+    date: '2026-12-22',
+    items: [
+      { title: 'Forgot your password?', text: 'Ask for a link on the log-in page and choose a new password. The link works once, for one hour.' },
+      { title: 'A new password signs out other browsers', text: 'After you change or reset it, only the browser you are using stays signed in. We also send you a short e-mail.' },
+    ],
+  },
+  {
     version: '1.1.16',
     date: '2026-12-22',
     items: [

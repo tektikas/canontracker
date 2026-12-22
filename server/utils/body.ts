@@ -22,11 +22,13 @@ export async function readLimitedBody(event: H3Event, max: number, message = 'Th
   event._requestBody = Buffer.concat(chunks)
 }
 
-/** The request body as it arrives. An MCP tool calling a route in-process (server/utils/mcp-panel.ts) hands the whole body
- * over as one Buffer on the mock request (or none), which has no stream to read; it is counted against the same caps. */
+/** The request body as it arrives. An MCP tool or SSR localFetch calling a route in-process hands the whole body over on
+ * req.body (Buffer, string, or Uint8Array; or none), which has no stream to read; it is counted against the same caps. */
 export function bodyChunks(event: H3Event): AsyncIterable<Buffer> | Buffer[] {
   const req = event.node.req as { body?: unknown, __unenv__?: unknown }
   if (Buffer.isBuffer(req.body)) return [req.body]
+  if (typeof req.body === 'string') return [Buffer.from(req.body, 'utf8')]
+  if (req.body instanceof Uint8Array) return [Buffer.from(req.body.buffer, req.body.byteOffset, req.body.byteLength)]
   if (req.__unenv__ !== undefined) return [] // in-process, no body
   return event.node.req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>
 }

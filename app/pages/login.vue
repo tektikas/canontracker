@@ -6,8 +6,9 @@ const me = useMe()
 const form = reactive({ email: '', password: '' })
 const error = ref('')
 const busy = ref(false)
-const forgot = ref(false)
 const redirect = computed(() => safeRedirect(route.query.redirect))
+const rawRedirect = computed(() => (typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') && !route.query.redirect.startsWith('//') ? route.query.redirect : ''))
+const forgotTo = computed(() => ({ path: '/forgot-password', query: rawRedirect.value ? { redirect: rawRedirect.value } : {} }))
 const inviting = computed(() => redirect.value.startsWith('/invite/'))
 const signup = useSignup()
 
@@ -43,8 +44,7 @@ async function submit() {
       </UiField>
       <p v-if="error" class="notice bad" role="alert">{{ error }}</p>
       <UiButton type="submit" variant="primary" size="lg" :loading="busy">Log in</UiButton>
-      <button type="button" class="link-btn small" :aria-expanded="forgot" @click="forgot = !forgot">Forgot your password?</button>
-      <p v-if="forgot" class="small muted forgot">Password reset by email isn’t available yet. Contact your studio owner and they’ll help you get back in.</p>
+      <NuxtLink :to="forgotTo" class="link-btn small">Forgot your password?</NuxtLink>
     </form>
 
     <p class="small muted switch">
@@ -64,7 +64,6 @@ async function submit() {
 .form .btn { width: 100%; }
 .link-btn { justify-self: center; border: 0; background: none; padding: 4px; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--action-edge); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .link-btn:hover { text-decoration-color: currentColor; }
-.forgot { margin: 0; text-align: center; }
 .switch { text-align: center; margin-top: var(--s-4); }
 .try { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); margin-top: var(--s-3); }
 .try p { margin: 0; }

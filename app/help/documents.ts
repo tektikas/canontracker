@@ -14,7 +14,11 @@ export default [
       },
       {
         title: 'Joining a team instead',
-        text: 'If a teammate sent you an invite link, open it. The page names the studio, who invited you and **Your role**. Log in or create an account, then join. Invite links work once and expire; if one has expired or was used, ask for a new link. Password reset by email isn’t available yet: contact your studio owner.',
+        text: 'If a teammate sent you an invite link, open it. The page names the studio, who invited you and **Your role**. Log in or create an account, then join. Invite links work once and expire; if one has expired or was used, ask for a new link.',
+      },
+      {
+        title: 'Reset a forgotten password',
+        text: 'On the log-in page, click **Forgot your password?**, enter your **Email** and press **Send reset link**. Open the link in the message (it works once, for one hour), type a **New password** (at least 8 characters) and click **Save and log in**. Resetting your password signs out every other signed-in browser; agent API tokens (`sb_…`) stay active until you revoke them.',
       },
       {
         title: 'Set up your studio and first project',

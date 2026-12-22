@@ -16,8 +16,8 @@ export function sentryEnvironment(raw: unknown): SentryEnv {
   return v === 'production' || v === 'staging' ? v : 'development'
 }
 
-// Paths that carry a secret: a share link's or an invite's token. The token is replaced, the rest of the path kept.
-const TOKEN_PATH = /(\/(?:share|invite|invites|join)\/)[^/?#]+/g
+// Paths that carry a secret: a share link's, an invite's or a password reset's token. The token is replaced, the rest kept.
+const TOKEN_PATH = /(\/(?:share|invite|invites|join|reset-password)\/)[^/?#]+/g
 
 // Query string and fragment dropped (verify-email tokens, search text), token path segments masked. Relative or absolute.
 export function scrubUrl(url: string): string {
@@ -26,7 +26,7 @@ export function scrubUrl(url: string): string {
 }
 
 // The same token segments inside free text (a log line, an error message or stack): the token stops at whitespace and quotes.
-const TOKEN_IN_TEXT = /(\/(?:share|invite|invites|join)\/)[^/?#\s"'`)<>]+/g
+const TOKEN_IN_TEXT = /(\/(?:share|invite|invites|join|reset-password)\/)[^/?#\s"'`)<>]+/g
 export const scrubTokenPaths = (text: string) => text.replace(TOKEN_IN_TEXT, '$1[token]')
 
 interface Crumb { category?: string, data?: Record<string, unknown> }

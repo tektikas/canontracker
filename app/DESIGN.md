@@ -187,7 +187,7 @@ Every page a visitor sees outside the app shell has **one header and one footer*
 | Where | Shell | Header |
 | --- | --- | --- |
 | `/` signed out (`LandingPage`), `/features`, `/features/<pillar>`, `/use-cases/<kind>`, `/agents`, `/security`, `/pricing`, `/help`, `/help/<slug>`, `/changelog`, `/roadmap`, `/about`, the 404/error page | `layouts/marketing.vue` (`LandingPage` renders inside it) | full |
-| `/login`, `/signup`, `/waitlist`, `/verify-email`, `/invite/<token>` | `layouts/auth.vue` | full; signed in: Log out (Leave demo for a guest) instead of Open the app; the page's `?` help button in the header's tools |
+| `/login`, `/forgot-password`, `/reset-password/<token>`, `/signup`, `/waitlist`, `/verify-email`, `/invite/<token>`, `/join/<token>` | `layouts/auth.vue` | full; signed in: Log out (Leave demo for a guest) instead of Open the app; the page's `?` help button in the header's tools |
 | `/onboarding` | `layouts/auth.vue` | **reduced**: the same component and look without the page links and the menu sheet (an account without a project has one step left; every page link would lead away from it). The footer still lists every page. |
 | `/share/<token>` | its own page, `SiteHeader` + `SiteFooter` around the read-only bar and the bible | full (the middleware loads no session there, so it shows the signed-out links) |
 | the signed-in app | `layouts/default.vue`: the sidebar (desktop) or the top bar (≤ 900px) **is** the app's header. No site header inside the app. | — |

@@ -1,7 +1,8 @@
 // Pages whose URL carries a secret (card c133): an admin invite (/join/<token>), a studio invite (/invite/<token>), a share link
-// (/share/<token>) and e-mail confirmation (/verify-email?token=). They are never cached, indexed or sent on as a referrer
-// (server/middleware/secret-links.ts, server/middleware/share.ts) and analytics never sees them (app/app.vue).
-export const SECRET_LINK_PAGE = /^\/(?:join|invite|share)\/|^\/verify-email(?:[/?#]|$)/
+// (/share/<token>), a password reset link (/reset-password/<token>) and e-mail confirmation (/verify-email?token=). They are
+// never cached, indexed or sent on as a referrer (server/middleware/secret-links.ts, server/middleware/share.ts) and analytics
+// never sees them (app/app.vue).
+export const SECRET_LINK_PAGE = /^\/(?:join|invite|share|reset-password)\/|^\/verify-email(?:[/?#]|$)/
 export const isSecretLinkPage = (path: string) => SECRET_LINK_PAGE.test(path)
 
 /**

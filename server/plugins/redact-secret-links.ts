@@ -4,7 +4,7 @@ import { format } from 'node:util'
 // error handlers log `[request error] … <full URL>` for an unexpected failure, outside any handler we write; every server log
 // line goes through here first and has those token segments replaced (scrubTokenPaths, shared/utils/observability.ts).
 // Only lines that contain such a path are reformatted; everything else is passed through untouched.
-const SECRET_PATH = /\/(?:share|invite|invites|join)\//
+const SECRET_PATH = /\/(?:share|invite|invites|join|reset-password)\//
 
 export default defineNitroPlugin(() => {
   if (import.meta.prerender) return

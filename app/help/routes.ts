@@ -53,6 +53,8 @@ export const HELP_ROUTES: Record<string, HelpSlug | null> = {
   'onboarding': 'getting-started',
   // Public site, sign-in and share pages: no app shell, no `?`
   'login': null,
+  'forgot-password': null,
+  'reset-password-token': null,
   'signup': null,
   'waitlist': null,
   'verify-email': null,

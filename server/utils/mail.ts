@@ -268,3 +268,78 @@ export function consumeVerification(token: string) {
   }
   return { user_id: row.user_id, email: row.email, at }
 }
+
+/** Password reset mail (server/utils/password-reset.ts): branded HTML + plain text, single-use 1-hour link. */
+export async function renderPasswordReset(o: { name: string, link: string, site: string }): Promise<Rendered> {
+  const first = o.name.trim().split(/\s+/)[0] || ''
+  const hi = first ? `Hi ${first},` : 'Hi,'
+  const subject = 'Reset your CanonTracker password'
+  const lead = 'Someone asked to reset the password for your CanonTracker account.'
+  const ignore = 'If you didn’t ask for this, ignore this message; your password stays the same.'
+  const content = `<h1 class="ink" style="margin:0 0 16px 0;font-family:Literata,Georgia,'Times New Roman',serif;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.3px;color:#261c30;">Reset your password</h1>
+<p class="ink" style="${P}color:#261c30;">${esc(hi)}</p>
+<p class="muted" style="${P}color:#594d66;">${esc(lead)}</p>
+${button(o.link, 'Choose a new password')}
+<p class="muted" style="${P}font-size:14px;line-height:21px;color:#594d66;">The link works once and expires in one hour. ${esc(ignore)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="rule" style="border-top:1px solid #ead8c1;font-size:0;line-height:0;height:1px;">&nbsp;</td></tr></table>
+<p class="faint" style="margin:16px 0 6px 0;font-size:13px;line-height:19px;color:#6b5f75;">Button not working? Paste this link into your browser:</p>
+<p class="faint" style="margin:0;font-size:13px;line-height:19px;word-break:break-all;color:#6b5f75;"><a href="${esc(o.link)}" style="color:#865500;">${esc(o.link)}</a></p>`
+  const html = await wrap({
+    title: subject, preheader: 'Choose a new password. The link works for one hour.', content, site: o.site,
+    footer: 'You got this because a password reset was requested for this CanonTracker account.',
+  })
+  const text = `${hi}\n\n${lead}\n\nChoose a new password: ${o.link}\n\nThe link works once and expires in one hour.\nIf you didn't ask for this, ignore this message; your password stays the same.\n\nCanonTracker · ${o.site}\n`
+  return { subject, text, html }
+}
+
+/**
+ * Queues a password reset mail after the HTTP answer: never awaited, so response timing never depends on mail delivery or
+ * reveals whether an address has an account. Log mode writes the link to .data/mail/ and redacts the token in the server log.
+ */
+export function queuePasswordResetMail(event: H3Event, user: Mailable, token: string) {
+  if (!hasMailbox(user)) return
+  let site: string
+  try { site = siteOrigin(event) } catch (e) { console.error('[mail]', e instanceof Error ? e.message : e); return }
+  const link = `${site}/reset-password/${token}`
+  setImmediate(() => {
+    void renderPasswordReset({ name: user.name, link, site })
+      .then(rendered => deliver(user.email, rendered, { purpose: 'password-reset', user_id: user.id, link }, [token]))
+      .catch((e) => {
+        const msg = e instanceof Error ? e.message.replaceAll(token, '[redacted]') : 'unknown error'
+        console.error('[mail] password reset mail not sent:', msg)
+      })
+  })
+}
+
+/** Short security notice sent after a password reset or a password change in Profile. */
+export async function renderPasswordChanged(o: { name: string, site: string }): Promise<Rendered> {
+  const first = o.name.trim().split(/\s+/)[0] || ''
+  const hi = first ? `Hi ${first},` : 'Hi,'
+  const subject = 'Your CanonTracker password was changed'
+  const lead = 'The password on your CanonTracker account was just changed, and every other signed-in browser was signed out.'
+  const action = 'If this wasn’t you, reset your password right away and contact CanonTracker.'
+  const resetLink = `${o.site}/forgot-password`
+  const content = `<h1 class="ink" style="margin:0 0 16px 0;font-family:Literata,Georgia,'Times New Roman',serif;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.3px;color:#261c30;">Your password was changed</h1>
+<p class="ink" style="${P}color:#261c30;">${esc(hi)}</p>
+<p class="muted" style="${P}color:#594d66;">${esc(lead)}</p>
+<p class="muted" style="${P}color:#594d66;">${esc(action)}</p>
+${button(resetLink, 'Reset your password')}`
+  const html = await wrap({
+    title: subject, preheader: 'Your password was changed. Reset it right away if that wasn’t you.', content, site: o.site,
+    footer: 'This is a security notice for your CanonTracker account.',
+  })
+  const text = `${hi}\n\n${lead}\n\nIf this wasn't you, reset your password right away (${resetLink}) and contact CanonTracker.\n\nCanonTracker · ${o.site}\n`
+  return { subject, text, html }
+}
+
+/** Queues the password-changed notice after the response (never awaited, failures logged). */
+export function queuePasswordChangedMail(event: H3Event, user: Mailable) {
+  if (!hasMailbox(user)) return
+  let site: string
+  try { site = siteOrigin(event) } catch (e) { console.error('[mail]', e instanceof Error ? e.message : e); return }
+  setImmediate(() => {
+    void renderPasswordChanged({ name: user.name, site })
+      .then(rendered => deliver(user.email, rendered, { purpose: 'password-changed', user_id: user.id }))
+      .catch(e => console.error('[mail] password changed mail not sent:', e instanceof Error ? e.message : 'unknown error'))
+  })
+}
