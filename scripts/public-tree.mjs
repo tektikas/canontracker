@@ -19,11 +19,11 @@ export const DEFAULT_REDACTIONS = 'scripts/public-redactions.txt'
 /** Never published: internal instructions, CI and deployment, the redaction list, agent files, secrets. */
 export const EXCLUDE = [
   /^AGENTS\.md$/, /^CLAUDE\.md$/, /^\.forgejo\//, /^\.orka(\/|$)/, /^\.orka-evidence(\/|$)/, /^\.claude(\/|$)/,
-  /^\.env(\.|$)/, /^deployment\/README\.md$/, /^deployment\/compose\.template\.yaml$/, /^deployment\/.*secret/i,
+  /^\.env(\.|$)/, /^deployment\/README\.md$/, /^deployment\/compose\.template\.yaml$/, /^deployment\/converge\.test\.mjs$/, /^deployment\/.*secret/i,
   /^scripts\/public-redactions\.txt$/, /^docs\/internal\//,
 ]
 // What must never exist in the output, whatever the list says (.env.example is documentation, not a secret).
-const FORBIDDEN = [/^\.orka(\/|$)/, /^\.env(\.(?!example$)|$)/, /^deployment\/.*secret/i, /^\.forgejo(\/|$)/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^scripts\/public-redactions\.txt$/, /^docs\/internal\//]
+const FORBIDDEN = [/^\.orka(\/|$)/, /^\.env(\.(?!example$)|$)/, /^deployment\/converge\.test\.mjs$/, /^deployment\/.*secret/i, /^\.forgejo(\/|$)/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^scripts\/public-redactions\.txt$/, /^docs\/internal\//]
 
 export function parseRules(text) {
   const rules = []

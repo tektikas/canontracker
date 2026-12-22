@@ -17,6 +17,9 @@ const { data: stats } = await useFetch('/api/stats', { key: 'stats' })
 const { data: entities } = await useEntityList()
 await useEntityTypes()
 const route = useRoute()
+// A page that is a full-height work screen (Review: definePageMeta({ fullHeight: true })): from 640px wide the shell is exactly
+// the window's height and never scrolls; the page lays out its own sibling scrollers inside it. Phones scroll the page as usual.
+const fullHeight = computed(() => !!route.meta.fullHeight)
 const navOpen = ref(false)
 const paletteOpen = usePaletteOpen()
 const mac = ref(false)
@@ -151,7 +154,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
 </script>
 
 <template>
-  <div class="app" :class="{ 'nav-open': navOpen }" @keydown.esc="navOpen = false">
+  <div class="app" :class="{ 'nav-open': navOpen, 'app-full': fullHeight }" @keydown.esc="navOpen = false">
     <header class="topbar" :inert="navOpen">
       <button ref="navTrigger" class="icon-btn" type="button" aria-label="Open navigation" :aria-expanded="navOpen" aria-controls="sidebar" @click="navOpen = true">
         <UiIcon name="menu" :size="20" />
@@ -273,7 +276,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', chatKey))
         <span v-if="stats?.open_conflicts" class="sr-only">({{ counted(stats.open_conflicts, 'open conflict') }})</span>
       </button>
     </nav>
-    <button v-if="!chat.open && !chat.dock" type="button" class="chat-fab" :title="`Ask (${keyLabel('app.ask', mac)})`" @click="toggleChat">
+    <!-- Not on a full-height work screen: it covered the source there; Ask stays in the nav and on Ctrl/⌘ J. -->
+    <button v-if="!chat.open && !chat.dock && !fullHeight" type="button" class="chat-fab" :title="`Ask (${keyLabel('app.ask', mac)})`" @click="toggleChat">
       <UiIcon name="ask" :size="20" /><span>Ask</span>
     </button>
     <ChatDrawer />

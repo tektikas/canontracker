@@ -9,7 +9,7 @@ import type { SelectionMode, TextSelection } from './SelectionDialog.vue'
 // selection against canon in the chat (Canon mode). `notes` puts a marker beside passages that have one.
 const props = defineProps<{
   doc: { id?: string, title?: string, content: string, passages: Record<string, any>[], timeline_id?: string | null }
-  active?: string | null, quote?: string, clamp?: boolean, annotate?: boolean, research?: boolean
+  active?: string | null, quote?: string, clamp?: boolean, leadSentence?: boolean, noKeys?: boolean, annotate?: boolean, research?: boolean
   /** Other cited quotes in the active passage, marked lighter (overlapping quotes stay visible; full view only, not `clamp`). */
   also?: string[]
   notes?: { id: string, anchor: string | null, status: string }[]
@@ -66,6 +66,20 @@ function piece(p: Record<string, any>, from: number, to: number, mark: [number, 
   const t = String(p.text)
   return { p, text: t.slice(from, to), mark: mark && mark[0] >= from ? [mark[0] - from, Math.min(mark[1], to) - from] : mark ? [0, Math.max(0, Math.min(mark[1], to) - from)] : null, head: from > 0, tail: to < t.length }
 }
+// Clean sentence start before a quote on the first clamped phone view: at most one sentence before the quote, never a fragment.
+function leadStart(t: string, m0: number) {
+  const starts = [0]
+  for (const hit of t.matchAll(/[.!?]["'”’)\]]*\s+/g)) {
+    const pos = hit.index! + hit[0].length
+    if (pos <= m0) starts.push(pos)
+    else break
+  }
+  const cur = starts.at(-1) ?? 0
+  const prev = starts.length >= 2 ? starts.at(-2)! : 0
+  if (m0 - prev <= 220) return prev
+  if (m0 - cur <= 220) return cur
+  return wordStart(t, Math.max(cur, m0 - 120))
+}
 const view = computed<{ pieces: Piece[], more: boolean }>(() => {
   const ps = props.doc.passages
   const whole = (p: Record<string, any>) => piece(p, 0, String(p.text).length, marked(p))
@@ -76,15 +90,22 @@ const view = computed<{ pieces: Piece[], more: boolean }>(() => {
   const before: Piece[] = []
   const after: Piece[] = []
   let used = 0
-  let from = i < 0 ? 0 : i
-  let to = i < 0 ? 0 : i + 1
+  const from = i < 0 ? 0 : i
+  const to = i < 0 ? 0 : i + 1
   let cut = false
   let mid: Piece | undefined
   if (i >= 0) {
     const t = String(ps[i]!.text)
     const m = marked(ps[i]!)
-    if (t.length <= budget) mid = whole(ps[i]!)
-    else {
+    if (props.leadSentence && steps.value === 0 && m) {
+      const a = leadStart(t, m[0])
+      const endTarget = Math.max(m[1] + 200, a + budget)
+      const b = endTarget >= t.length ? t.length : wordEnd(t, Math.min(t.length, endTarget))
+      mid = piece(ps[i]!, a, Math.max(b, m[1]), m)
+      if (a > 0 || mid.tail) cut = true
+    } else if (t.length <= budget) {
+      mid = whole(ps[i]!)
+    } else {
       const centre = m ? Math.round((m[0] + m[1]) / 2) : 0
       let a = m && m[1] - m[0] >= budget ? m[0] : Math.max(0, Math.min(t.length - budget, centre - Math.round(budget / 2)))
       let b = Math.min(t.length, a + budget)
@@ -95,13 +116,15 @@ const view = computed<{ pieces: Piece[], more: boolean }>(() => {
     }
     used = mid.text.length
   }
-  // Neighbours: alternate, after first; one that does not fit is cut to what is left.
+  // Neighbours: on the first phone clamped view (`leadSentence` && `steps === 0`), only show text after the cited passage so the
+  // quote sits right at the top above the decide bar; Show more context expands both before and after.
+  const allowBefore = !(props.leadSentence && steps.value === 0)
   let fwd = to
   let back = from - 1
   const room = () => budget - used
-  while (room() > 0 && (after.length < side || before.length < side) && (fwd < ps.length || back >= 0)) {
-    const takeAfter = fwd < ps.length && after.length < side && (before.length >= after.length || back < 0 || before.length >= side)
-    const takeBefore = !takeAfter && back >= 0 && before.length < side
+  while (room() > 0 && (after.length < side || (allowBefore && before.length < side)) && (fwd < ps.length || (allowBefore && back >= 0))) {
+    const takeAfter = fwd < ps.length && after.length < side && (!allowBefore || before.length >= after.length || back < 0 || before.length >= side)
+    const takeBefore = allowBefore && !takeAfter && back >= 0 && before.length < side
     if (!takeAfter && !takeBefore) break
     const p = ps[takeAfter ? fwd : back]!
     const t = String(p.text)
@@ -154,7 +177,7 @@ function startChat(mode: 'research' | 'canon') {
   sel.value = null
 }
 function onKey(e: KeyboardEvent) {
-  if (!sel.value || 'multi' in sel.value || open.value || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (props.noKeys || !sel.value || 'multi' in sel.value || open.value || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
   if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return
   if (props.research && (pressed(e, 'reader.research') || pressed(e, 'reader.continuity'))) {
     e.preventDefault()

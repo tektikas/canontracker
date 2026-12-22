@@ -420,7 +420,7 @@ try {
       await page.getByRole('button', { name: /^Reject…/ }).click()
       await page.locator('input[list=reject-reasons]').fill('An opinion, not a fact.')
       await page.getByRole('button', { name: /^Confirm reject/ }).click()
-      await page.locator('.queue-item').first().waitFor()
+      await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') !== id, claim.id, { timeout: 10000 })
       await page.waitForLoadState('networkidle')
       check(`${screen.name} c200: the claim is rejected`, (await call('GET', `/api/facts?status=rejected`)).data.some(f => f.id === claim.id))
       await appNav('/entities')

@@ -234,15 +234,19 @@ async function flow(screen) {
     const reviewThese = dialog.locator('[data-test="review-these"]')
     check(`${tag}: "Review these" opens Review filtered by the run`, await reviewThese.getAttribute('href'), `/review?entity_run=${runId}`)
 
-    // 3. Review, filtered by the run.
+    // 3. Review, filtered by the run. On phone (<= 639px), Review opens the List view first; tapping a row opens Suggestion view.
     await reviewThese.click()
     await page.waitForURL(`**/review?entity_run=${runId}`)
-    await page.locator('section.candidate').waitFor({ timeout: 15000 })
+    await page.locator('.queue-item').first().waitFor({ timeout: 15000 })
     await page.waitForLoadState('networkidle')
+    const chipText = (await page.locator('[data-test="filter-chips"]').textContent()).replace(/\s+/g, ' ').trim()
+    const rowCount = await page.locator('.queue-item').count()
+    if (tag === 'mobile') await page.locator('.queue-item').first().click()
+    await page.locator('section.candidate').waitFor({ timeout: 15000 })
     const card = page.locator('section.candidate')
     check(`${tag}: Review: the chip, only the run's candidates, the card's words`, [
-      (await page.locator('[data-test="filter-chips"]').textContent()).replace(/\s+/g, ' ').trim(),
-      await page.locator('.queue-item').count(),
+      chipText,
+      rowCount,
       (await card.locator('[data-test="waiting"]').textContent()).trim(),
       (await card.locator('[data-test="entity-run-line"]').textContent()).replace(/\s+/g, ' ').trim().startsWith(`Made by Create entity for Thomas from ${TITLE}, run by Dia Logue.`),
       // One line in the bar (gate c192f, ≤ 80 px): its width picks the wording, so read what is shown (innerText), never cut.
@@ -254,7 +258,7 @@ async function flow(screen) {
       await card.evaluate(c => !!(c.querySelector('.fact').compareDocumentPosition(c.querySelector('[data-test="entity-run-line"]')) & Node.DOCUMENT_POSITION_FOLLOWING)),
       (await card.textContent()).includes('No AI note yet'), await card.locator('.cand-head [data-test="ask-note"]').count() + await card.locator('[data-test="critic"]').count() >= 1,
     ], [true, false, true])
-    check(`${tag}: kinds in plain words, never the stored kind`, await card.locator('.fact .chip').first().textContent().then(t => t.trim()), 'Statement')
+    check(`${tag}: kinds in plain words, never the stored kind`, await card.locator('[data-test="head-kind"]').textContent().then(t => t.trim()), 'Statement')
     // c191 (merged first): the source's type · state on the citation; the statement never a predicate arrow.
     check(`${tag}: the card's source shows its type (c191's badge) and no arrow anywhere on the card`, [
       (await card.locator('.standing').first().textContent()).trim(), (await card.textContent()).includes('→'),
@@ -265,18 +269,23 @@ async function flow(screen) {
     await direct.goto(`/review?entity=${thomasId}`)
     await direct.locator('[data-test="filter-chips"]').waitFor({ timeout: 15000 })
     check(`${tag}: /review?entity=<Thomas> on a fresh page: the chip names Thomas`, (await direct.locator('[data-test="filter-chips"]').textContent()).replace(/\s+/g, ' ').trim(), 'Only Thomas’s candidates')
+    if (tag === 'mobile') await direct.locator('.queue-item').first().click()
     await direct.locator('[data-test="entity-run-line"]').waitFor()
     check(`${tag}: "accept it. This run’s candidates" with its space`, (await direct.locator('[data-test="entity-run-line"]').textContent()).replace(/\s+/g, ' ').includes('not canon until you accept it. This run’s candidates'), true)
     await direct.close()
     await shot('review-run')
     await shot('candidate-card', card)
+    if (tag === 'mobile') {
+      await page.locator('[data-pane="strip"] button').first().click()
+      await page.locator('[data-test="filter-chips"] button').waitFor()
+    }
     await page.locator('[data-test="filter-chips"] button').click()
     await page.waitForURL(u => !u.search.includes('entity_run'))
     check(`${tag}: clearing the chip shows the whole queue`, await page.locator('[data-test="filter-chips"]').count(), 0)
 
     // 4. The reader marks the opened quote's own characters; the overlapping quotes in the passage stay visible.
     await page.goto(`/review?entity_run=${runId}`)
-    await page.locator('section.candidate').waitFor()
+    await page.locator('.queue-item').first().waitFor()
     await page.locator('.queue-item', { hasText: S1.statement }).click()
     await page.getByRole('link', { name: 'Open document' }).click()
     await page.waitForURL(/\/documents\/.*\?ev=ev_/)
@@ -339,6 +348,8 @@ async function flow(screen) {
 
     // The Review card with its decide bar, on the Lena candidate.
     await dialog.locator('[data-test="review-these"]').click()
+    await page.locator('.queue-item').first().waitFor({ timeout: 15000 })
+    if (tag === 'mobile') await page.locator('.queue-item').first().click()
     await page.locator('section.candidate').waitFor({ timeout: 15000 })
     await page.waitForLoadState('networkidle')
     await shot('review-card')
@@ -384,6 +395,8 @@ async function flow(screen) {
     await noInnerScroll('a linked result')
     await shot('result-linked', undefined, 'c206')
     await dialog.locator('[data-test="review-these"]').click()
+    await page.locator('.queue-item').first().waitFor({ timeout: 15000 })
+    if (tag === 'mobile') await page.locator('.queue-item').first().click()
     await page.locator('section.candidate').waitFor({ timeout: 15000 })
     await page.waitForLoadState('networkidle')
     check(`${tag}: Review shows the fact once, with "Also on: Saltgate."`, [await page.locator('section.candidate').count(),

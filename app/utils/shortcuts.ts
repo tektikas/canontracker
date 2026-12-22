@@ -22,13 +22,26 @@ export const SHORTCUTS = {
   'palette.down': { key: 'arrowdown', label: 'Next result', where: 'Search', help: 'home' },
   'palette.up': { key: 'arrowup', label: 'Previous result', where: 'Search', help: 'home' },
   'palette.open': { key: 'enter', label: 'Open the result', where: 'Search', help: 'home' },
-  'review.next': { key: 'j', label: 'Next candidate', where: 'Review', help: 'review' },
-  'review.prev': { key: 'k', label: 'Previous candidate', where: 'Review', help: 'review' },
+  'review.next': { key: 'j', shift: false, label: 'Next candidate', where: 'Review', help: 'review' },
+  'review.prev': { key: 'k', shift: false, label: 'Previous candidate', where: 'Review', help: 'review' },
+  'review.nextGroup': { key: 'j', shift: true, label: 'First candidate of the next group', where: 'Review', help: 'review' },
+  'review.prevGroup': { key: 'k', shift: true, label: 'First candidate of the previous group', where: 'Review', help: 'review' },
   'review.accept': { key: 'a', label: 'Accept', where: 'Review', help: 'review' },
   'review.edit': { key: 'e', label: 'Edit & accept', where: 'Review', help: 'review' },
   'review.reject': { key: 'r', label: 'Reject…', where: 'Review', help: 'review' },
+  'review.reason': { key: '1', label: 'Pick a reason (keys 1 to 6) and reject', where: 'Review, with Reject… open', help: 'review' },
   'review.submit': { key: 'enter', shift: false, label: 'Save & accept, or confirm the reject', where: 'Review', help: 'review' },
-  'review.cancel': { key: 'escape', label: 'Cancel the edit or reject', where: 'Review', help: 'review' },
+  'review.cancel': { key: 'escape', label: 'Cancel the edit or reject; then back to the queue', where: 'Review', help: 'review' },
+  'review.undo': { key: 'u', label: 'Undo the latest reject', where: 'Review', help: 'review' },
+  'review.bulk': { key: 'b', label: 'Accept the verified candidates of this group (opens the list first)', where: 'Review', help: 'review' },
+  'review.group': { key: 'g', label: 'Group by entity, document or nothing', where: 'Review', help: 'review' },
+  'review.filters': { key: 'f', label: 'Show or hide the filters', where: 'Review', help: 'review' },
+  'review.view': { key: 'v', label: 'Switch between Waiting and Rejected', where: 'Review', help: 'review' },
+  'review.queue': { key: 'q', label: 'Focus the queue', where: 'Review', help: 'review' },
+  'review.source': { key: 's', label: 'Focus the source', where: 'Review', help: 'review' },
+  'review.page': { key: ' ', label: 'Page down the source (Shift: up)', where: 'Review', help: 'review' },
+  'review.quote': { key: 'c', label: 'Back to the quote in the source', where: 'Review', help: 'review' },
+  'review.open': { key: 'o', label: 'Open the document in the reader', where: 'Review', help: 'review' },
   'reader.find': { key: '/', label: 'Find in the document', where: 'Reader', help: 'reader' },
   'reader.findMod': { key: 'f', mod: true, label: 'Find in the document', where: 'Reader', help: 'reader' },
   'reader.findNext': { key: 'enter', shift: false, label: 'Next match (in the find box)', where: 'Reader', help: 'reader' },
@@ -53,7 +66,7 @@ export function pressed(e: KeyboardEvent, id: ShortcutId): boolean {
   return e.key.toLowerCase() === s.key
 }
 
-const NAMES: Record<string, string> = { escape: 'Esc', enter: '↵', arrowdown: '↓', arrowup: '↑' }
+const NAMES: Record<string, string> = { escape: 'Esc', enter: '↵', arrowdown: '↓', arrowup: '↑', ' ': 'Space' }
 /** How a shortcut reads on a key cap: "A", "Esc", "Ctrl K" / "⌘K", "Ctrl Shift F" / "⇧⌘F". */
 export function keyLabel(id: ShortcutId, mac = false): string {
   const s: ShortcutDef = SHORTCUTS[id]

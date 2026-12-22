@@ -63,7 +63,7 @@ const STEPS = computed<Step[]>(() => {
       to: i.sister && `/review?fact=${i.sister}`,
       targets: i.sister ? [{ sel: cand(i.sister), phone: `${cand(i.sister)} [data-tour="decide"]`, body: '“Mara and Leya are sisters” rests on one line: “You’re my sister in all but blood.” That’s a figure of speech, not family. Press Reject…, give the reason and confirm; the tour moves on when you do.' }] : [],
       lost: 'Open “Mara and Leya are sisters” in the queue to continue.',
-      missing: 'The “sisters” candidate already has a decision. Rejected candidates stay at the bottom of Review, with the reason, for the audit trail.',
+      missing: 'The “sisters” candidate already has a decision. Rejected candidates stay under Rejected in Review’s menu, with the reason, for the audit trail.',
     },
     {
       chapter: 'core',

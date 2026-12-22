@@ -90,7 +90,7 @@ if (!depsMatch) {
 const deps = JSON.parse(`[${depsMatch[1]}]`)
 
 function routeChunks(routeName) {
-  const re = new RegExp(`name:\`${routeName}\`,path:\`([^\`]+)\`,(?:meta:\\{[^}]*\\},)?component:\\(\\)=>M\\(\\(\\)=>import\\(\`\\./([^\`]+)\`\\),__vite__mapDeps\\(\\[([^\\]]+)\\]\\)`)
+  const re = new RegExp(`name:\`${routeName}\`,path:\`([^\`]+)\`,(?:meta:\\{[^}]*\\},)?component:\\(\\)=>[\\w$]+\\(\\(\\)=>import\\(\`\\./([^\`]+)\`\\),__vite__mapDeps\\(\\[([^\\]]+)\\]\\)`)
   const m = entrySrc.match(re)
   if (!m) throw new Error(`Route ${routeName} not found in ${entryFile}`)
   const files = m[3].split(',').map(Number).map(i => deps[i]?.replace(/^\.\//, ''))

@@ -1,35 +1,38 @@
-// Review scroll behaviour: node scripts/review-view-probe.mjs <baseUrl> [<evidence dir>]
-// From Umur (5 Dec 2026): "the Review screen has scroll areas stacked inside scroll areas and is unusable".
-// From Umur (6 Dec 2026): on desktop, scrolling the right-hand queue must not move the candidate and source on the left.
-// In a headless browser at 360×800, 412×915, 840×900, 1280×800 and 1280×600 on a long queue (Sherlock Holmes, 409 pending) this
-// checks that
-// - at 1100px and below (phones and tablet), the page is the only vertical scroller: no element has computed overflow auto/scroll
-//   with content past its box, on /review as opened, with the source context widened, with Filters open, with the Bulk accept… menu
-//   open, after Show 30 more, and with Edit & accept open;
-// - on wide screens (min-width: 1101px: 1280×800 and 1280×600), the queue panel sticks in the right column and .q-body is the ONLY
-//   element that scrolls on its own (no nested scroller); real wheel events over the queue move only the list (never window.scrollY,
-//   the card or the source, even past the list's end); real wheel events over the source move the page while the stuck queue stays
-//   fully in the window with its top and list scrollTop unchanged; J/K 15 times, ?fact= deep links and Accept from a scrolled list
-//   keep the open row inside .q-body; clicking a visible row does not move the list; Bulk accept… and Filters work from a scrolled
-//   list (visible and clickable via elementFromPoint); 1280×600 keeps a usable list height;
-// - with the confirmation dialog open, the dialog's own body is the one scroller and nothing inside it scrolls (the list of 409 is
-//   in the sheet's flow), and the page behind does not scroll;
-// - the source context is a few passages in the page's flow, "Show more context" widens it and "Show less" folds it back;
-// - the decide bar is one short row (≤ 80 px, 44 px buttons on touch widths; Accept's meaning one line in it, c192f), fully
-//   inside the window on a card taller than the window, only on screen while the card is, and never over the queue header or the
-//   filters (10 scroll positions, elementFromPoint);
-// - a queue row far down opens its candidate with the card's top in view; Accept opens the next one, scrolls only when the card's
-//   top was off the window, and the bar does not move after it settles; the confirmation toast sits above the bar;
-// - the queue shows 30 rows and "Show 30 more" adds rows; the open candidate's row is shown past the slice (?fact= deep link);
-// - Edit & accept: the Note field sits above the bar; J/K/E/R and Esc still work on a wide screen;
-// - at 1100px and below the source sits directly under the card, the queue after it; on a wide screen the card stays on screen
-//   while it fits and stops being sticky when it is taller than the window; A with the card out of sight only brings it back; the
-//   clamped source holds the cited words, a long passage is cut around them, one "Show more context" adds at most ~1,700px at phone
-//   widths, and "Show less" stays in the window while the source is open; "Show 30 more" always adds 30, K from a far candidate
-//   never grows the slice; the Statement box of Edit & accept grows to its text. A filter that runs no scenario fails.
-// Needs Playwright (playwright-core) and a Chromium. Neither found = one SKIP line and exit 0 (exit 1 with REVIEW_VIEW_REQUIRED=1),
-// never a silent pass. Playwright is looked up in the project, then in PLAYWRIGHT_MODULE (a directory holding `playwright-core`), then
-// next to a global `playwright-cli`; CHROMIUM_PATH / CHROMIUM_ARGS name the browser. Throwaway account; run on a server you started.
+// Review layout & behaviour probe: node scripts/review-view-probe.mjs <baseUrl> [<evidence dir>]
+// Owner's complaints (Umur):
+// 1. 5 Dec 2026: far too many scroll areas stacked on each other in Review, not usable at all.
+// 2. 5 Dec 2026: suggestions look like loose sentence-by-sentence fragments; suggestions of one entity belong together.
+// 3. 6 Dec 2026: on desktop, scrolling the list moved the text too; this page needs a clean workbench layout.
+//
+// In headless Chromium at 360×800, 412×915, 840×900, 1280×800, 1280×600 and 1440×900 on Sherlock Holmes (~409 pending) and
+// Broken Tide (AI-flagged bulk exclusion), this checks:
+// 1. Wide & tablet (840×900, 1280×800, 1280×600, 1440×900): the page itself never scrolls (scrollHeight <= innerHeight + 1,
+//    scrollY === 0); real wheel events over the list move only the list (source scrollTop, source first visible line and page
+//    scrollY do not move by a pixel, even past the list's end); real wheel events over the text move only the text (list
+//    scrollTop, selection and page scrollY do not move by a pixel); real wheel events over fixed chrome (toolbar, candidate
+//    head, decide bar) move nothing.
+// 2. No scroll box inside another at 360, 412, 840, 1280×800, 1280×600 and 1440: at >= 640 queue and source are sibling
+//    scrollers and the page does not scroll; on phones (360, 412) only the page scrolls in both List and Suggestion views.
+// 3. Quote on screen (highlighted <mark> inside the visible source area, around a third from the top on wide screens) on
+//    first load, row click, J/K, ?fact= deep link, and after Accept.
+// 4. Grouping & plain words: grouped by Entity by default with waiting counts per group, Document as the other choice; no
+//    predicate arrows ("→") anywhere in the suggestion or list; Accept's meaning is one uncut line in the decide bar.
+// 5. After Accept nothing jumps: decided row stays in place at the same height, marked Accepted; no row above the next
+//    candidate moves; queue scrolls at most to keep >= 2 rows below selection; confirmation never covers the source text or
+//    the next row; waits for the candidate to change (labelChanges), not a fixed delay.
+// 6. Phones (360×800 and 412×915): two views (List and Suggestion via ?c= / ?fact=), bottom nav hidden in Suggestion view,
+//    decide bar at bottom with >= 44 px buttons, opaque sticky strip right under the top bar (±1 px), quote visible above the
+//    decide bar on open and after Accept, Back returns to the same scroll position in the list, nothing lies over the list.
+// 7. Kept behaviour: data-tour targets (candidate, decide, bulk), ?fact= deep link far down selects its row in view, Edit &
+//    accept statement box fits text and Note is reachable with scrollY 0, 6 reject reasons, Bulk accept confirm focuses Cancel
+//    and wheel over it moves nothing behind it; Broken Tide bulk-flags (c221) excludes AI-flagged rows at 1280×800 & 390×844.
+// 8. Published canon lock: queue badge, warning + Accept both in viewport at 1280×800 & 390×844 (1 clash and 3 clashes with
+//    "and N more"), Accept off until tick, A key says why, Edit removing clash saves without tick, Edit keeping clash warns
+//    again with Ctrl+Enter off until tick, Bulk/group/Select leave out contradicting rows with right counts, and viewer sees
+//    the warning without the tick.
+//
+// Needs Playwright (playwright-core) and Chromium; neither found = one SKIP line and exit 0 (exit 1 with REVIEW_VIEW_REQUIRED=1).
+// REVIEW_VIEW_ONLY=desktop,nesting,phone,kept,bulk-flags,fixes,published-lock narrows the run (a filter matching nothing fails).
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
@@ -40,10 +43,13 @@ import { criticFlag } from '../shared/utils/review.ts'
 const base = process.argv[2] ?? 'http://localhost:3000'
 const shots = process.argv[3]
 const run = Date.now().toString(36)
+const only = new Set((process.env.REVIEW_VIEW_ONLY || 'desktop,nesting,phone,kept,bulk-flags,fixes,published-lock').split(',').map(s => s.trim()).filter(Boolean))
+const KNOWN = new Set(['desktop', 'nesting', 'phone', 'kept', 'bulk-flags', 'fixes', 'published-lock'])
 
 function findPlaywright() {
   const tries = [() => createRequire(import.meta.url)('playwright-core'), () => createRequire(import.meta.url)('playwright')]
   if (process.env.PLAYWRIGHT_MODULE) tries.push(() => createRequire(join(process.env.PLAYWRIGHT_MODULE, 'x.js'))('playwright-core'))
+  tries.push(() => createRequire(join(dirname(process.execPath), '..', 'lib', 'node_modules', '@playwright', 'cli', 'x.js'))('playwright-core'))
   tries.push(() => {
     const bin = execFileSync('which', ['playwright-cli'], { encoding: 'utf8' }).trim()
     return createRequire(join(dirname(bin), '..', 'lib', 'node_modules', '@playwright', 'cli', 'x.js'))('playwright-core')
@@ -64,726 +70,549 @@ const check = (label, ok, detail = '') => {
   else { failed++; console.log(`FAIL ${label}${detail ? ` — ${detail}` : ''}`) }
 }
 
-// keys: the j/k/e/r shortcuts exist only on a wide, hover-capable screen (none under 900px or on touch, by design).
-const SCREENS = [
-  { name: 'phone-360', viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true },
-  { name: 'phone-412', viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true },
-  { name: 'tablet-840', viewport: { width: 840, height: 900 }, hasTouch: true },
-  { name: 'desktop-1280', viewport: { width: 1280, height: 800 }, keys: true },
-  { name: 'desktop-1280x600', viewport: { width: 1280, height: 600 }, keys: true },
-]
-const ROW = 25 // 1-based row to pick: inside the first 30, far enough down that the card is out of the window on a phone
-const POSITIONS = 10
+if (![...only].some(k => KNOWN.has(k))) {
+  failed++
+  console.log(`FAIL no scenario matches REVIEW_VIEW_ONLY=${process.env.REVIEW_VIEW_ONLY}`)
+}
 
-// Runs in the page: every element that scrolls on its own (computed overflow auto/scroll and content past its box). Excepted: the
-// app's sidebar, and the open dialog's body (reported apart: while a dialog is open it is the one scroller).
-const MEASURE = () => {
-  const out = []
-  const dialogBoxes = []
-  for (const el of document.querySelectorAll('*')) {
+// Pane selectors with fallbacks to the pre-redesign layout so this probe runs and fails cleanly on unfixed master too.
+const PANE = {
+  queue: '[data-pane="queue"], .panel.queue',
+  source: '[data-pane="source"], .reader-panel',
+  toolbar: '[data-pane="toolbar"], .page-head',
+  head: '[data-pane="head"], .cand-head',
+  decide: '[data-pane="decide"], .decide-bar',
+}
+
+async function signedIn(context, label, set = 'sherlock-holmes', medium = 'prose') {
+  const api = context.request
+  const post = async (path, data) => {
+    const r = await api.post(path, { data })
+    assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
+    return r.json()
+  }
+  await post('/api/auth/signup', { name: 'Reviewer', email: `review-view-${label}-${run}@probe.test`, password: 'correct horse' })
+  const studio = await post('/api/studios', { name: 'Review view studio' })
+  await post('/api/projects', { auto_extract: true, name: `Review view (${label})`, studio_id: studio.id, medium })
+  await post('/api/demo/load', { set })
+  const pending = await (await api.get('/api/facts?status=pending')).json()
+  assert.ok(pending.length > 0, `expected pending candidates for ${set}`)
+  return pending
+}
+
+async function openReview(page, path = '/review') {
+  await page.goto(path)
+  await page.waitForSelector('.queue-item')
+  await page.waitForLoadState('networkidle')
+  await page.evaluate(() => document.fonts?.ready).catch(() => {})
+  await page.waitForTimeout(250)
+}
+
+const cardFactId = (page) => page.evaluate(() => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') ?? null)
+const cardLabel = (page) => page.evaluate(() => document.querySelector('[data-tour="candidate"]')?.getAttribute('aria-label') ?? null)
+// Wait for a decision or navigation to land (<= 6 s), never relying on a fixed sleep alone.
+const labelChanges = async (page, wasFact, wasLabel) => {
+  const t = Date.now()
+  while (Date.now() - t < 6000) {
+    const f = await cardFactId(page)
+    const l = await cardLabel(page)
+    if ((wasFact && f && f !== wasFact) || (wasLabel && l && l !== wasLabel)) return Date.now() - t
+    await page.waitForTimeout(50)
+  }
+  return Date.now() - t
+}
+
+// Every element that scrolls on its own, plus whether another such element encloses it.
+const SCROLLERS = () => {
+  const boxes = []
+  const scrolls = (el) => {
     const s = getComputedStyle(el)
-    if (!/(auto|scroll)/.test(s.overflowY + s.overflowX)) continue
-    const v = el.scrollHeight > el.clientHeight + 1
-    const h = el.scrollWidth > el.clientWidth + 1
-    if (!v && !h) continue
+    if (!/(auto|scroll)/.test(s.overflowY + s.overflowX)) return false
+    return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1
+  }
+  const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].slice(0, 3).map(c => '.' + c).join('')
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.closest('.sidebar') || el.closest('dialog[open]') || !scrolls(el)) continue
+    let outer = null
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (scrolls(p)) { outer = name(p); break }
+    boxes.push({ sel: name(el), outer })
+  }
+  return { boxes, scrollH: document.documentElement.scrollHeight, innerH: innerHeight, y: Math.round(scrollY) }
+}
+
+// Comparable snapshot of page, queue, source and selection.
+const STATE = (PANE) => {
+  const q = document.querySelector(PANE.queue)
+  const s = document.querySelector(PANE.source)
+  const scroller = (el) => {
+    for (let p = el; p; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY
+      if (/(auto|scroll)/.test(o) && p.scrollHeight > p.clientHeight + 1) return p
+    }
+    return null
+  }
+  const qScroll = q && (scroller(q.querySelector('.queue-item') ?? q) ?? q)
+  const sScroll = s && (scroller(s.querySelector('.passage') ?? s) ?? s)
+  const top = s ? s.getBoundingClientRect().top : 0
+  const first = s ? [...s.querySelectorAll('.passage')].find(p => p.getBoundingClientRect().bottom > Math.max(0, top) + 1) : null
+  const sel = document.querySelector('.queue-item[aria-current="true"]')
+  return {
+    y: Math.round(scrollY),
+    queueTop: qScroll ? Math.round(qScroll.scrollTop) : null,
+    queueMax: qScroll ? Math.max(0, qScroll.scrollHeight - qScroll.clientHeight) : 0,
+    sourceTop: sScroll ? Math.round(sScroll.scrollTop) : null,
+    sourceMax: sScroll ? Math.max(0, sScroll.scrollHeight - sScroll.clientHeight) : 0,
+    firstLine: first ? `${first.id}@${Math.round(first.getBoundingClientRect().top)}` : null,
+    selected: sel?.closest('[data-id]')?.getAttribute('data-id') ?? sel?.textContent?.trim().slice(0, 40) ?? null,
+  }
+}
+const state = page => page.evaluate(STATE, PANE)
+
+// Check that the highlighted quote (<mark> inside .passage.active) is visible inside the source pane (or above the decide bar on phone).
+const QUOTE_VISIBLE = ({ PANE, phone }) => {
+  const s = document.querySelector(PANE.source)
+  const active = s?.querySelector('.passage.active')
+  const mark = active?.querySelector('mark:not(.soft)') ?? active
+  if (!s || !mark) return { ok: false, reason: !s ? 'no source' : 'no active/mark' }
+  const mr = mark.getBoundingClientRect()
+  if (phone) {
+    const strip = document.querySelector('[data-pane="strip"]')?.getBoundingClientRect()
+    const decide = document.querySelector(PANE.decide)?.getBoundingClientRect()
+    const top = strip ? strip.bottom : 52
+    const bottom = decide ? decide.top : innerHeight
+    return {
+      ok: mr.height > 0 && mr.top >= top - 2 && mr.bottom <= bottom + 2,
+      markTop: Math.round(mr.top), markBottom: Math.round(mr.bottom),
+      top: Math.round(top), bottom: Math.round(bottom), hasMark: mark.tagName === 'MARK',
+    }
+  }
+  const sr = s.getBoundingClientRect()
+  const head = s.querySelector('.rv-src-head, .source-head')?.getBoundingClientRect()
+  const visTop = Math.max(sr.top, 0)
+  const visBottom = Math.min(sr.bottom, innerHeight)
+  // Roughly a third from the top when the source is long enough to position it; always completely visible in the pane.
+  const rel = sr.height > 0 ? (mr.top - sr.top) / sr.height : -1
+  return {
+    ok: mr.height > 0 && mr.top >= visTop - 2 && mr.bottom <= visBottom + 2,
+    markTop: Math.round(mr.top), markBottom: Math.round(mr.bottom),
+    visTop: Math.round(visTop), visBottom: Math.round(visBottom),
+    rel: Number(rel.toFixed(2)), hasMark: mark.tagName === 'MARK',
+    srcHeadH: head ? Math.round(head.height) : 0,
+  }
+}
+const quoteVisible = (page, phone = false) => page.evaluate(QUOTE_VISIBLE, { PANE, phone })
+
+async function wheelOver(page, sel, notches = 4, delta = 120) {
+  const pt = await page.evaluate((s) => {
+    const el = document.querySelector(s)
+    if (!el) return null
     const r = el.getBoundingClientRect()
-    const sel = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].slice(0, 3).map(c => '.' + c).join('')
-    const item = { sel, v, h, height: Math.round(r.height), scrollH: el.scrollHeight, isQueueBody: el.matches('.panel.queue > .q-body') }
-    if (el.closest('.sidebar')) continue
-    if (el.closest('dialog[open]')) dialogBoxes.push(item)
-    else out.push(item)
+    const top = Math.max(r.top + 8, 8)
+    const bottom = Math.min(r.bottom - 8, innerHeight - 8)
+    const left = Math.max(r.left + 8, 8)
+    const right = Math.min(r.right - 8, innerWidth - 8)
+    if (bottom <= top || right <= left) return null
+    return { x: Math.round((left + right) / 2), y: Math.round(top + Math.min((bottom - top) / 2, 60)) }
+  }, sel)
+  assert.ok(pt, `no visible point for wheel over ${sel}`)
+  await page.mouse.move(pt.x, pt.y)
+  for (let i = 0; i < notches; i++) {
+    await page.mouse.wheel(0, delta)
+    await page.waitForTimeout(50)
   }
-  return { boxes: out, dialogBoxes, page: { scrollH: document.documentElement.scrollHeight, innerH: innerHeight } }
+  await page.waitForTimeout(250)
 }
 
-async function scenario(screen) {
-  console.log(`\n== ${screen.name} ${screen.viewport.width}×${screen.viewport.height}`)
-  const context = await browser.newContext({ viewport: screen.viewport, isMobile: screen.isMobile, hasTouch: screen.hasTouch, baseURL: base })
+async function desktop(viewport, { full, short }) {
+  const name = `${viewport.width}x${viewport.height}`
+  console.log(`\n== desktop ${name}`)
+  const context = await browser.newContext({ viewport, baseURL: base })
   try {
-    const api = context.request
-    const post = async (path, data) => {
-      const r = await api.post(path, { data })
-      assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
-      return r.json()
-    }
-    await post('/api/auth/signup', { name: 'Reviewer', email: `review-view-${screen.name}-${run}@probe.test`, password: 'correct horse' })
-    const studio = await post('/api/studios', { name: 'Review view studio' })
-    await post('/api/projects', { auto_extract: true, name: 'Sherlock (review view)', studio_id: studio.id, medium: 'prose' })
-    await post('/api/demo/load', { set: 'sherlock-holmes' })
-    const pending = await (await api.get('/api/facts?status=pending')).json()
-    assert.ok(pending.length > 300, `long queue needed, got ${pending.length}`)
-
+    await signedIn(context, name)
     const page = await context.newPage()
-    const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `${screen.name}-${name}.png`) }) } }
-    const open = async (path = '/review') => {
-      await page.goto(path)
-      await page.waitForSelector('.queue-item')
-      await page.waitForLoadState('networkidle') // hydrated: a tap before that does nothing
-    }
-    await open()
-    const wide = screen.viewport.width > 1100
-    const tap = (loc) => (screen.hasTouch ? loc.tap() : loc.click())
-    const y = () => page.evaluate(() => Math.round(scrollY))
-    const qScroll = () => page.evaluate(() => Math.round(document.querySelector('.panel.queue > .q-body')?.scrollTop ?? 0))
-    const noScrollers = async (label) => {
-      const m = await page.evaluate(MEASURE)
-      if (wide) {
-        check(`${label}: only .q-body scrolls on its own (no nested scroller)`, m.boxes.length === 1 && m.boxes[0].isQueueBody && m.boxes[0].v && !m.boxes[0].h, JSON.stringify(m))
-      } else {
-        check(`${label}: no element scrolls on its own, the page does`, m.boxes.length === 0 && m.page.scrollH > m.page.innerH, JSON.stringify(m))
-      }
-      return m
-    }
-    const wheelOver = async (sel, totalY, steps = 5) => {
-      const pt = await page.evaluate((s) => {
-        const r = document.querySelector(s)?.getBoundingClientRect()
-        if (!r) return null
-        const top = Math.max(r.top + 8, 8)
-        const bottom = Math.min(r.bottom - 8, innerHeight - 8)
-        const left = Math.max(r.left + 8, 8)
-        const right = Math.min(r.right - 8, innerWidth - 8)
-        if (bottom <= top || right <= left) return null
-        return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) }
-      }, sel)
-      assert.ok(pt, `${sel} not visible in viewport for wheel`)
-      await page.mouse.move(pt.x, pt.y)
-      const step = Math.round(totalY / steps)
-      for (let i = 0; i < steps; i++) {
-        await page.mouse.wheel(0, step)
-        await page.waitForTimeout(40)
-      }
-      await page.waitForTimeout(150)
-    }
-    const rowVisibleInQueue = () => page.evaluate(() => {
-      const box = document.querySelector('.panel.queue > .q-body')?.getBoundingClientRect()
-      const row = document.querySelector('.queue-item[aria-current="true"]')
-      if (!box || !row) return { ok: false, reason: 'missing box or active row' }
-      const r = row.getBoundingClientRect()
-      return {
-        ok: r.top >= Math.max(box.top, 0) - 1 && r.bottom <= Math.min(box.bottom, innerHeight) + 1,
-        n: row.querySelector('.q-n')?.textContent?.trim(),
-        rTop: Math.round(r.top),
-        rBottom: Math.round(r.bottom),
-        boxTop: Math.round(box.top),
-        boxBottom: Math.round(box.bottom),
-        qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop),
-        scrollY: Math.round(scrollY),
-      }
+    const shot = async (n) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `review-${name}-${n}.png`) }) } }
+    await openReview(page)
+    await page.waitForSelector(`${PANE.source} .passage`)
+    await page.waitForTimeout(350)
+    await shot('opened')
+
+    // First load: quote is on screen and page does not scroll.
+    const sc0 = await page.evaluate(SCROLLERS)
+    check(`${name}: page itself does not scroll`, sc0.scrollH <= sc0.innerH + 1 && sc0.y === 0, JSON.stringify(sc0))
+    const qv0 = await quoteVisible(page, false)
+    check(`${name}: first load puts highlighted quote on screen`, qv0.ok && qv0.hasMark, JSON.stringify(qv0))
+
+    // Entity grouping by default (Umur's 2nd & 3rd complaints).
+    const grp = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll('.rv-group-head')]
+      const left = heads.map(h => h.querySelector('.rv-group-left')?.textContent?.trim() ?? '')
+      const trigger = document.querySelector('[data-pane="toolbar"] .rv-menu button, [data-pane="toolbar"] .rv-group-btn')?.textContent?.trim() ?? ''
+      return { count: heads.length, first: heads[0]?.querySelector('.rv-group-name')?.textContent?.trim() ?? '', leftOk: left.length > 0 && left.every(t => /\d+ left/.test(t)), trigger }
     })
+    check(`${name}: grouped by entity by default with waiting counts`, grp.count >= 5 && grp.leftOk && /Entity/i.test(grp.trigger), JSON.stringify(grp))
 
-    // What sits over the window: the phone top bar above, the bottom nav below. Everything is read in the page.
-    const frame = () => page.evaluate(() => {
-      const bar = document.querySelector('.topbar')
-      const nav = document.querySelector('.bottom-nav')
-      return {
-        top: bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().bottom : 0,
-        floor: nav && nav.getClientRects().length ? nav.getBoundingClientRect().top : innerHeight,
-      }
+    // No predicate arrows in candidate head or queue rows.
+    const arrows = await page.evaluate(() => {
+      const head = document.querySelector('[data-pane="head"], section.candidate')?.textContent ?? ''
+      const rows = [...document.querySelectorAll('.queue-item .q-statement')].slice(0, 30).map(e => e.textContent ?? '').join(' ')
+      // Note: identity merge notices use "A → B", not predicate arrows; check no triple arrow "→ ... →" and no .rv-triple.
+      return { tripleEl: document.querySelectorAll('.rv-triple').length, doubleArrow: /→.*→/.test(head) || /→/.test(rows) }
     })
-    const cardTop = () => page.evaluate(() => document.querySelector('[data-tour="candidate"]').getBoundingClientRect().top)
-    const cardLabel = () => page.evaluate(() => document.querySelector('[data-tour="candidate"]')?.getAttribute('aria-label'))
-    // The server's answer moves the card on; how long that takes depends on the machine, so wait for it (≤ 5 s), not for a fixed time.
-    const labelChanges = async (was) => { const t = Date.now(); while (Date.now() - t < 5000 && (await cardLabel()) === was) await page.waitForTimeout(50); return Date.now() - t }
+    check(`${name}: facts in plain words, no predicate arrows`, arrows.tripleEl === 0 && !arrows.doubleArrow, JSON.stringify(arrows))
 
-    // 1. As opened.
-    await shot('1-opened')
-    await noScrollers('/review as opened')
-    if (wide) {
-      const qGeom = await page.evaluate(() => {
-        const panel = document.querySelector('.panel.queue').getBoundingClientRect()
-        const body = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
-        const row = document.querySelector('.queue-item').getBoundingClientRect()
-        return { panelH: Math.round(panel.height), panelBottom: Math.round(panel.bottom), bodyH: Math.round(body.height), rowH: Math.round(row.height), vh: innerHeight }
-      })
-      check('wide screen: .q-body has a usable height (at least 3 rows and 250px)', qGeom.bodyH >= Math.max(250, qGeom.rowH * 3), JSON.stringify(qGeom))
-    }
-    for (const t of ['candidate', 'decide', 'bulk']) check(`the tour target data-tour="${t}" is there`, (await page.locator(`[data-tour="${t}"]`).count()) > 0)
+    // Accept's meaning is one uncut line in the decide bar.
+    const means = await page.evaluate((sel) => {
+      const p = document.querySelector(`:is(${sel}) [data-test="accept-means"]`)
+      if (!p) return null
+      const r = p.getBoundingClientRect()
+      const lh = parseFloat(getComputedStyle(p).lineHeight) || 20
+      return { text: p.innerText.replace(/\s+/g, ' ').trim(), lines: Math.round(r.height / lh), cut: p.scrollWidth > p.clientWidth + 1 }
+    }, PANE.decide)
+    check(`${name}: Accept's meaning is one uncut line in the decide bar`, !!means && means.lines === 1 && !means.cut && /^Accept = the text says this\b.*More$/.test(means.text), JSON.stringify(means))
 
-    // 2. The source context: a few passages in the page's flow, never a box.
-    const reader = page.locator('.reader-panel .reader')
-    await reader.waitFor()
-    const passages = () => reader.locator('.passage').count()
-    const n0 = await passages()
-    check('the source shows the cited passage with a few around it (not the whole document)', n0 >= 1 && n0 <= 7, `${n0} passages`)
-    check('the cited passage is marked', (await reader.locator('.passage.active').count()) === 1)
-    const more = page.locator('.reader-panel button', { hasText: /^Show more context/ })
-    check('"Show more context" is offered', (await more.count()) === 1)
-    // Order and size: the source sits directly under the card on narrow screens, beside the queue's column on wide ones; the first view
-    // holds the cited words and is capped by characters (a 3,000-character passage is cut around them).
-    const order = await page.evaluate(() => {
-      const r = (sel) => document.querySelector(sel).getBoundingClientRect()
-      const [card, src, queue] = [r('[data-tour="candidate"]'), r('.reader-panel'), r('.panel.queue')]
-      const active = document.querySelector('.reader .passage.active')
-      const mark = active?.querySelector('mark, .hl')
-      return { card: [card.top, card.bottom, card.left, card.width], src: [src.top, src.left, src.width], queue: [queue.top, queue.left], readerH: document.querySelector('.reader').getBoundingClientRect().height, markText: mark?.textContent?.length ?? 0 }
-    })
-    if (screen.viewport.width <= 1100) check('narrow screen: the source sits directly under the card, the queue after it', order.src[0] >= order.card[1] - 1 && order.src[0] - order.card[1] < 40 && order.queue[0] > order.src[0], JSON.stringify(order))
-    else check('wide screen: the source is under the card in the left column, the queue is the right column', order.src[0] >= order.card[1] - 1 && Math.abs(order.src[1] - order.card[2]) < 2 && order.queue[1] > order.src[1] + order.src[2] - 2, JSON.stringify(order))
-    check('the clamped view holds the cited words, marked', order.markText > 5, JSON.stringify(order))
-    check('the first view is capped (no thousands of pixels of one passage)', order.readerH < (screen.viewport.width <= 720 ? 1700 : 1400), `${order.readerH}px`)
-    const readerBox = await reader.evaluate(el => { const s = getComputedStyle(el); return { oy: s.overflowY, ch: el.clientHeight, sh: el.scrollHeight } })
-    check('the source reader is in the page flow, not a scroller', !/(auto|scroll)/.test(readerBox.oy) && readerBox.sh <= readerBox.ch + 1, JSON.stringify(readerBox))
-    const h0 = (await reader.boundingBox()).height
-    await more.click()
-    const h1 = (await reader.boundingBox()).height
-    if (screen.viewport.width <= 720) check('one Show more context adds at most ~1,700px at a phone width', h1 - h0 <= 1700, `${h0} -> ${h1}`)
-    const n1 = await passages()
-    check('"Show more context" widens the context in steps', n1 > n0 && n1 < 40, `${n0} -> ${n1}`)
-    await noScrollers('with the source context widened')
-    await shot('2-source-widened')
-    // The header's Show less stays in the window while the source is open (sticky, in the page's flow).
-    const lessBtn = page.locator('.source-head button', { hasText: /^Show less/ })
-    check('Show less is in the source header while expanded', (await lessBtn.count()) === 1)
-    await page.locator('.reader-panel .passage').nth(Math.max(0, n1 - 2)).scrollIntoViewIfNeeded()
-    await page.waitForTimeout(100)
-    const frS = await frame()
-    const lb = await lessBtn.boundingBox()
-    check('and it stays in the window when the source is read down its length', !!lb && lb.y >= frS.top - 1 && lb.y + lb.height <= frS.floor + 1, JSON.stringify({ lb, frS }))
-    await lessBtn.click()
-    check('"Show less" folds it back', (await passages()) === n0)
-    await page.evaluate(() => window.scrollTo(0, 0))
-
-    // 2b. A widened source does not follow the reader to the next candidate: another document's candidate opens at the clamped view.
-    for (let i = 0; i < 3; i++) await more.click()
-    const wide3 = await passages()
-    const otherDoc = page.locator('.queue-item:has(.q-src)').nth(1)
-    await otherDoc.scrollIntoViewIfNeeded()
-    await tap(otherDoc)
-    await page.waitForTimeout(900)
-    await reader.waitFor()
-    const nOther = await passages()
-    const lessOther = await page.locator('.source-head button', { hasText: /^Show less/ }).count()
-    const markedOther = await reader.locator('.passage.active').count()
-    check('a candidate from another document opens at the clamped view (no Show less, a few passages)', lessOther === 0 && nOther <= 7 && nOther < wide3 && markedOther === 1, `${wide3} -> ${nOther} passages, Show less ${lessOther}`)
-    await open()
-
-    // 3. The queue: 30 rows, then "Show 30 more · N left".
-    const rows = page.locator('.queue-item')
-    check('the queue shows 30 rows of 409', (await rows.count()) === 30, `${await rows.count()} rows`)
-    const showMore = page.locator('.q-more')
-    const label = (await showMore.textContent()).replace(/\s+/g, ' ').trim()
-    check('the button counts what is left', new RegExp(`^Show 30 more · ${pending.length - 30} left$`).test(label), label)
-    await noScrollers('with the queue at 30 rows')
-
-    // 4. Filters open.
-    await page.locator('.q-filter-toggle').click()
-    await page.waitForSelector('#q-filters', { state: 'visible' })
-    await noScrollers('with Filters open')
-    await shot('4-filters-open')
-    // 4b. Bulk accept… menu open.
-    await page.locator('.q-bulk-btn').click()
-    await page.waitForSelector('.q-bulk-menu')
-    await noScrollers('with the Bulk accept… menu open')
-    await shot('4b-bulk-menu')
-    check('the Bulk accept… menu has a Close button', (await page.locator('.q-bulk-menu .bulk-close').count()) === 1)
-    await page.locator('.q-bulk-menu .bulk-close').click()
-    check('Close closes the menu', (await page.locator('.q-bulk-menu').count()) === 0)
-    await page.locator('.q-bulk-btn').click()
-    await page.keyboard.press('Escape')
-    check('Esc closes the menu', (await page.locator('.q-bulk-menu').count()) === 0)
-    await page.locator('.q-bulk-btn').click()
-    await page.waitForSelector('.q-bulk-menu')
-    // 4c. The confirmation: the sheet's body is the one scroller, the 409 rows are in its flow.
-    await page.locator('.bulk-choice').first().click()
-    await page.waitForSelector('dialog[open] .bulk-list li')
-    const dm = await page.evaluate(MEASURE)
-    const inList = await page.locator('dialog[open] .bulk-list li').count()
-    check(`the confirmation lists ${inList} candidates`, inList > 300, `${inList}`)
-    if (wide) check('the page behind it has only .q-body as its scroller', dm.boxes.length === 1 && dm.boxes[0].isQueueBody, JSON.stringify(dm.boxes))
-    else check('the page behind it has no scroller of its own', dm.boxes.length === 0, JSON.stringify(dm.boxes))
-    check('in the open dialog the sheet body is the one scroller and nothing inside it scrolls', dm.dialogBoxes.length === 1 && /ui-dialog-body/.test(dm.dialogBoxes[0].sel) && dm.dialogBoxes[0].v, JSON.stringify(dm.dialogBoxes))
-    const lock = await page.evaluate(() => scrollY)
-    await page.mouse.move(5, 300)
-    await page.mouse.wheel(0, 550)
-    await page.waitForTimeout(250)
-    check('the page does not scroll under the open dialog', (await y()) === lock, `${lock} -> ${await y()}`)
-    await shot('4c-bulk-dialog')
-    await page.locator('dialog[open] .bulk-cancel').click()
-    await page.waitForSelector('dialog[open]', { state: 'detached' })
-    await page.locator('.q-filter-toggle').click() // Filters closed again
-
-    // 5. The decide bar on a card taller than the window: a short window makes any card taller.
-    const full = screen.viewport
-    await page.setViewportSize({ width: full.width, height: screen.isMobile ? 440 : 300 })
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await page.waitForTimeout(150)
-    const geometry = () => page.evaluate(() => {
-      const card = document.querySelector('[data-tour="candidate"]').getBoundingClientRect()
-      const bar = document.querySelector('[data-tour="candidate"] [data-tour="decide"]')
-      const r = bar.getBoundingClientRect()
-      const nav = document.querySelector('.bottom-nav')
-      const floor = nav && nav.getClientRects().length ? nav.getBoundingClientRect().top : innerHeight
-      const bb = document.querySelector('.topbar')
-      const top = bb && getComputedStyle(bb).display !== 'none' ? bb.getBoundingClientRect().bottom : 0
-      const hit = [...bar.querySelectorAll('button')].map((b) => { const q = b.getBoundingClientRect(); const e = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!e && b.contains(e) })
-      return { cardTop: card.top, cardBottom: card.bottom, cardH: card.height, barTop: r.top, barBottom: r.bottom, barH: r.height, floor, top, vh: innerHeight, hit, btnMin: Math.min(...[...bar.querySelectorAll('button')].map(b => b.getBoundingClientRect().height)) }
-    })
-    const sticky = () => page.evaluate(() => getComputedStyle(document.querySelector('[data-tour="candidate"]')).position)
-    const g0 = await geometry()
-    check('a card taller than the window is not sticky (it scrolls with the page, never inside itself)', (await sticky()) !== 'sticky')
-    check('a short window makes the card taller than the window', g0.cardH > g0.vh - g0.top, JSON.stringify(g0))
-    check(`the decide bar is one short row (${Math.round(g0.barH)} px, at most 80)`, g0.barH <= 80)
-    // c192f: Accept's meaning sits in the bar as one line whose wording follows the bar's width; never wrapped or cut.
-    const means = await page.evaluate(() => { const p = document.querySelector('[data-tour="decide"] [data-test="accept-means"]'); return p && { text: p.innerText, lines: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)), cut: p.scrollWidth > p.clientWidth } })
-    check('Accept\'s meaning is one line in the bar, nothing cut, "More" shown', !!means && means.lines === 1 && !means.cut && /^Accept = the text says this\b.* More$/.test(means.text), JSON.stringify(means))
-    if (screen.viewport.width <= 720) check('its buttons are 44 px tall on phone widths', g0.btnMin >= 43.5, `${g0.btnMin}`)
-    check('the bar is fully inside the window under the tall card, and its buttons are on top', g0.barTop >= g0.top && g0.barBottom <= g0.floor + 1 && g0.hit.every(Boolean), JSON.stringify(g0))
-    let stuck = 0
-    for (let i = 1; i <= 6; i++) {
-      await page.evaluate(([d]) => window.scrollBy(0, d), [Math.round(g0.cardH / 6)])
-      await page.waitForTimeout(60)
-      const g = await geometry()
-      const cardOn = g.cardBottom > g.top + 1 && g.cardTop < g.floor
-      if (cardOn) {
-        stuck++
-        if (!(g.barTop >= g.top && g.barBottom <= g.floor + 1 && g.hit.every(Boolean))) check(`scrolling down the card (${i}/6): the bar stays in the window`, false, JSON.stringify(g))
-      }
-    }
-    check('the bar stayed reachable at every step while the card was on screen', stuck >= 3)
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-    await page.waitForTimeout(100)
-    const g1 = await geometry()
-    check('only on screen while the card is: scrolled to the end of the page the bar is gone', g1.barBottom <= g1.top || g1.barTop >= g1.floor, JSON.stringify(g1))
-    // A with the card out of sight only brings it back (wide screens: the shortcuts are off elsewhere).
-    if (screen.keys) {
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-      await page.waitForTimeout(100)
-      const off = await page.evaluate(() => { const r = document.querySelector('[data-tour="candidate"]').getBoundingClientRect(); return r.bottom <= 0 || r.top >= innerHeight })
-      const labelOff = await cardLabel()
-      const pendingOff = await page.locator('.q-count').textContent()
-      await page.keyboard.press('a')
-      await page.waitForTimeout(400)
-      const on = await page.evaluate(() => { const r = document.querySelector('[data-tour="candidate"]').getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight })
-      check('A with the card out of sight: the card was off, A brings it into view, and decides nothing', off && on && (await cardLabel()) === labelOff && (await page.locator('.q-count').textContent()) === pendingOff && (await page.evaluate(() => document.activeElement?.matches('[data-tour="candidate"]'))), JSON.stringify({ off, on, labelOff, now: await cardLabel() }))
-    }
-    await page.setViewportSize(full)
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await page.waitForTimeout(150)
-
-    // 5b. Wide screen: independent queue scroll with real wheel events, stuck queue while source scrolls, J/K, Accept, Bulk menu and Filters from scrolled list.
-    if (wide) {
-      await open()
-      const leftAndQueue = () => page.evaluate(() => {
-        const body = document.querySelector('.panel.queue > .q-body')
-        const br = body.getBoundingClientRect()
-        const firstRow = [...body.querySelectorAll('.queue-item')].find(el => el.getBoundingClientRect().bottom > br.top + 4)
-        const card = document.querySelector('[data-tour="candidate"]').getBoundingClientRect()
-        const passage = document.querySelector('.reader-panel .passage').getBoundingClientRect()
-        const qPanel = document.querySelector('.panel.queue').getBoundingClientRect()
-        return {
-          scrollY: Math.round(scrollY),
-          cardTop: Math.round(card.top),
-          passageTop: Math.round(passage.top),
-          qPanelTop: Math.round(qPanel.top),
-          qPanelBottom: Math.round(qPanel.bottom),
-          qPos: getComputedStyle(document.querySelector('.panel.queue')).position,
-          qScrollTop: Math.round(body.scrollTop),
-          qClientH: body.clientHeight,
-          qScrollH: body.scrollHeight,
-          firstRow: firstRow?.querySelector('.q-n')?.textContent?.trim() ?? null,
-          vh: innerHeight,
-        }
-      })
-
-      // a. Wheel over the queue 1,500px: page, card and source passage do not move; queue's first visible row changes.
-      const beforeW = await leftAndQueue()
-      if (screen.name === 'desktop-1280') await shot('before-wheel')
-      await wheelOver('.panel.queue > .q-body', 1500, 5)
-      const afterW = await leftAndQueue()
-      if (screen.name === 'desktop-1280') await shot('after-wheel')
-      check('wheel over queue 1,500px: window.scrollY, card top and source passage top are unchanged', afterW.scrollY === beforeW.scrollY && Math.abs(afterW.cardTop - beforeW.cardTop) <= 1 && Math.abs(afterW.passageTop - beforeW.passageTop) <= 1, JSON.stringify({ beforeW, afterW }))
-      check('wheel over queue 1,500px: queue scrolled and its first visible row changed', afterW.qScrollTop > beforeW.qScrollTop + 200 && afterW.firstRow !== beforeW.firstRow && Number(afterW.firstRow) > Number(beforeW.firstRow), JSON.stringify({ beforeW, afterW }))
-
-      // b. Keep wheeling at the end of the list: the page still does not move.
-      await wheelOver('.panel.queue > .q-body', 5000, 8)
-      await wheelOver('.panel.queue > .q-body', 1500, 5)
-      const atEnd = await leftAndQueue()
-      check('wheeling past the end of the list: .q-body reached its end and the page still did not move', atEnd.qScrollTop + atEnd.qClientH >= atEnd.qScrollH - 2 && atEnd.scrollY === beforeW.scrollY && Math.abs(atEnd.cardTop - beforeW.cardTop) <= 1 && Math.abs(atEnd.passageTop - beforeW.passageTop) <= 1, JSON.stringify({ beforeW, atEnd }))
-
-      // c. Wheel over the source text: the page moves, the stuck queue's top and list scrollTop are unchanged, and the queue stays fully in the window.
-      await wheelOver('.panel.queue > .q-body', -300, 2) // mid-list, not pinned to either end
-      for (let i = 0; i < 3; i++) await page.locator('.reader-panel button', { hasText: /^Show more context/ }).click()
-      await page.evaluate(() => window.scrollTo(0, 0)) // clicking Show more scrolled to the reader's foot; start wheeling from the top
-      await page.waitForTimeout(100)
-      await wheelOver('.reader-panel', 400, 2)
-      const stuck1 = await leftAndQueue()
-      await wheelOver('.reader-panel .reader', 1000, 4)
-      const stuck2 = await leftAndQueue()
-      check('wheel over source text: page moves, stuck queue top and list scrollTop stay unchanged, queue stays fully in the window', stuck1.scrollY > 0 && stuck2.scrollY > stuck1.scrollY + 200 && stuck2.qPos === 'sticky' && Math.abs(stuck2.qPanelTop - stuck1.qPanelTop) <= 1 && Math.abs(stuck2.qScrollTop - stuck1.qScrollTop) <= 1 && stuck2.qPanelTop >= -1 && stuck2.qPanelBottom <= stuck2.vh + 1, JSON.stringify({ stuck1, stuck2 }))
-      const gp = await geometry()
-      if (gp.cardH + 120 < gp.vh) check('the card (quote and buttons) is still on screen after the source is scrolled', (await sticky()) === 'sticky' && gp.cardTop >= -1 && gp.barBottom <= gp.vh && gp.hit.every(Boolean), JSON.stringify(gp))
-      await noScrollers('after wheeling queue and source')
-
-      // e1. J/K 15 times: open row stays inside .q-body's visible area and window.scrollY never moves.
-      await open()
-      const yJK = await y()
-      let jkBad = []
-      let maxQScroll = 0
-      for (let i = 0; i < 15; i++) {
-        await page.keyboard.press('j')
-        await page.waitForTimeout(40)
-        const v = await rowVisibleInQueue()
-        if (v.qScroll > maxQScroll) maxQScroll = v.qScroll
-        if (!v.ok || v.scrollY !== yJK) jkBad.push(`J#${i + 1}:${JSON.stringify(v)}`)
-      }
-      for (let i = 0; i < 15; i++) {
-        await page.keyboard.press('k')
-        await page.waitForTimeout(40)
-        const v = await rowVisibleInQueue()
-        if (!v.ok || v.scrollY !== yJK) jkBad.push(`K#${i + 1}:${JSON.stringify(v)}`)
-      }
-      check('J/K 15 times: open row stays inside .q-body, .q-body scrolled for lower rows, page did not move', jkBad.length === 0 && maxQScroll > 0, jkBad.slice(0, 4).join(' ; ') || `maxQScroll=${maxQScroll}`)
-
-      // e2. Accept from a scrolled list: clicking a visible row does not move the list; Accept keeps list place and shows the new open row.
-      await open()
-      await wheelOver('.panel.queue > .q-body', 900, 3)
-      const qBeforePick = await qScroll()
-      const yBeforePick = await y()
-      const visibleVerified = await page.evaluate(() => {
-        const br = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
-        const top = Math.max(br.top, 0)
-        const bottom = Math.min(br.bottom, innerHeight)
-        const items = [...document.querySelectorAll('.queue-item')]
-        for (let i = 0; i < items.length; i++) {
-          const el = items[i]
-          const r = el.getBoundingClientRect()
-          if (r.top >= top + 4 && r.bottom <= bottom - 4 && !el.querySelector('.badge.bad')) return i
-        }
-        return -1
-      })
-      assert.ok(visibleVerified >= 0, 'expected a visible verified row in scrolled .q-body')
-      await rows.nth(visibleVerified).click()
-      await page.waitForTimeout(200)
-      const qAfterPick = await qScroll()
-      check('clicking a visible row in a scrolled list does not move .q-body or the page', Math.abs(qAfterPick - qBeforePick) <= 1 && (await y()) === yBeforePick, `qScroll ${qBeforePick}->${qAfterPick}, y ${yBeforePick}->${await y()}`)
-      const labelBeforeAccept = await cardLabel()
-      await page.locator('[data-tour="candidate"] [data-tour="decide"] button', { hasText: /^Accept/ }).first().click()
-      const acceptMs = await labelChanges(labelBeforeAccept)
-      await page.waitForTimeout(550) // past row leave animation
-      const afterAcceptVis = await rowVisibleInQueue()
-      check('Accept from a scrolled list: next candidate opened, open row stays inside .q-body, list kept its place and page did not move', (await cardLabel()) !== labelBeforeAccept && afterAcceptVis.ok && afterAcceptVis.qScroll > 100 && Math.abs(afterAcceptVis.qScroll - qAfterPick) <= 100 && afterAcceptVis.scrollY === yBeforePick, JSON.stringify({ qAfterPick, afterAcceptVis, acceptMs }))
-
-      // e3. Bulk accept… menu from a scrolled list is visible and clickable (elementFromPoint) without moving the page or list.
-      const yBeforeBulk = await y()
-      const qBeforeBulk = await qScroll()
-      await page.locator('.q-bulk-btn').click()
-      await page.waitForSelector('.q-bulk-menu')
-      await page.waitForTimeout(100)
-      const bulkHit = await page.evaluate(() => {
-        const menu = document.querySelector('.q-bulk-menu')
-        const choice = menu?.querySelector('.bulk-choice')
-        const close = menu?.querySelector('.bulk-close')
-        if (!menu || !choice || !close) return null
-        const hitOk = (el) => {
-          const r = el.getBoundingClientRect()
-          const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-          return r.top >= 0 && r.bottom <= innerHeight && !!h && (h === el || el.contains(h))
-        }
-        const mr = menu.getBoundingClientRect()
-        return { inWindow: mr.top >= 0 && mr.bottom <= innerHeight, choiceOk: hitOk(choice), closeOk: hitOk(close), scrollY: Math.round(scrollY), qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop) }
-      })
-      check('Bulk accept menu from a scrolled list: visible, clickable (elementFromPoint), page and list did not move', !!bulkHit && bulkHit.inWindow && bulkHit.choiceOk && bulkHit.closeOk && bulkHit.scrollY === yBeforeBulk && Math.abs(bulkHit.qScroll - qBeforeBulk) <= 1, JSON.stringify({ yBeforeBulk, qBeforeBulk, bulkHit }))
-      await page.locator('.q-bulk-menu .bulk-close').click()
-      await page.waitForSelector('.q-bulk-menu', { state: 'detached' })
-
-      // e4. Opening Filters from a scrolled list brings them into view inside .q-body (visible and clickable) without moving the page.
-      const yBeforeFilters = await y()
-      check('list is still scrolled before opening Filters', (await qScroll()) > 100, `qScroll=${await qScroll()}`)
-      await page.locator('.q-filter-toggle').click()
-      await page.waitForSelector('#q-filters', { state: 'visible' })
-      await page.waitForTimeout(100)
-      const filtersHit = await page.evaluate(() => {
-        const box = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
-        const flt = document.querySelector('#q-filters')
-        const sel = flt?.querySelector('select')
-        if (!flt || !sel) return null
-        const fr = flt.getBoundingClientRect()
-        const sr = sel.getBoundingClientRect()
-        const hit = document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2)
-        return { inBox: fr.top >= box.top - 1 && sr.bottom <= box.bottom + 1, inWindow: sr.top >= 0 && sr.bottom <= innerHeight, hitOk: !!hit && (hit === sel || sel.contains(hit)), scrollY: Math.round(scrollY), qScroll: Math.round(document.querySelector('.panel.queue > .q-body').scrollTop) }
-      })
-      check('Filters from a scrolled list: brought into view inside .q-body, clickable (elementFromPoint), page did not move', !!filtersHit && filtersHit.inBox && filtersHit.inWindow && filtersHit.hitOk && filtersHit.scrollY === yBeforeFilters, JSON.stringify({ yBeforeFilters, filtersHit }))
-      await page.locator('.q-filter-toggle').click()
-      await page.evaluate(() => window.scrollTo(0, 0))
-    }
-
-    // 6. A row far down: its candidate opens and the card's top is in view.
-    if (wide) {
-      await open()
-      for (let i = 0; i < 12; i++) {
-        const vis = await page.evaluate((n) => {
-          const br = document.querySelector('.panel.queue > .q-body').getBoundingClientRect()
-          const r = document.querySelectorAll('.queue-item')[n - 1].getBoundingClientRect()
-          return r.top >= br.top + 4 && r.bottom <= Math.min(br.bottom, innerHeight) - 4
-        }, ROW)
-        if (vis) break
-        await wheelOver('.panel.queue > .q-body', 200, 1)
-      }
-    } else {
-      await page.evaluate((n) => document.querySelectorAll('.queue-item')[n - 1].scrollIntoView({ block: 'center' }), ROW)
-    }
-    await page.waitForTimeout(100)
-    const row = rows.nth(ROW - 1)
-    const rowText = (await row.locator('.q-text').textContent()).trim()
-    const y0 = await y()
-    const q0 = wide ? await qScroll() : 0
-    const fr = await frame()
-    if (wide) check(`row ${ROW} reached inside .q-body without moving the page`, q0 > 0 && y0 === 0, `qScroll ${q0}, scrollY ${y0}`)
-    else check(`row ${ROW} is below the card's top before the click`, (await cardTop()) < fr.top || y0 > 0, `scrollY ${y0}`)
-    await tap(row)
-    await page.waitForTimeout(400)
-    const ct = await cardTop()
-    check(`row ${ROW} opened its candidate (Candidate ${ROW} of …)`, new RegExp(`^Candidate ${ROW} of`).test((await cardLabel()) ?? ''), await cardLabel())
-    check('the card top is in view, below the top bar', ct >= fr.top - 1 && ct < fr.floor - 100, `card top ${ct}, frame ${JSON.stringify(fr)}`)
-    check('the card has focus after the tap', await page.evaluate(() => document.activeElement?.matches('[data-tour="candidate"]')))
-    check('the selected row is the one clicked', (await page.locator('.queue-item[aria-current="true"] .q-text').textContent()).trim() === rowText)
-    if (wide) check(`clicking row ${ROW} kept .q-body and the page still`, Math.abs((await qScroll()) - q0) <= 1 && (await y()) === y0, `qScroll ${q0}->${await qScroll()}, scrollY ${y0}->${await y()}`)
-    await shot('6-row-picked')
-
-    // 7. Accept: the next card's top is in view; the page moves only if the top was off the window; the bar settles.
-    const decideBtn = (re) => page.locator('[data-tour="candidate"] [data-tour="decide"] button', { hasText: re }).first()
-    const pinnedNow = (await sticky()) === 'sticky'
-    await page.evaluate((d) => window.scrollBy(0, d), (await cardTop()) - fr.top + 120) // the page scrolled 120 px past the card's top
-    await page.waitForTimeout(100)
-    const aboveBefore = await cardTop()
-    // (a sticky card never leaves the window: the check is for the card that scrolls with the page)
-    check('the card top is off the window before Accept, or the card is pinned', pinnedNow ? aboveBefore >= fr.top - 1 : aboveBefore < fr.top, `${aboveBefore} pinned ${pinnedNow}`)
-    const preLabel = await cardLabel()
-    const barOk = await page.evaluate(() => { const b = document.querySelector('[data-tour="candidate"] [data-tour="decide"]').getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0 })
-    check('the decide bar is on screen though the card top is not', barOk)
-    await tap(decideBtn(/^Accept/))
-    await page.waitForTimeout(500)
-    const t1 = await cardTop()
-    check('Accept opened another candidate', (await cardLabel()) !== preLabel, `${preLabel} -> ${await cardLabel()}`)
-    check('after Accept the new card top is in view (the page scrolled up to it)', t1 >= fr.top - 1 && t1 < fr.floor - 100, `${t1}`)
-    const toast = await page.evaluate(() => {
-      const p = document.querySelector('p.last')
-      const r = p?.getBoundingClientRect()
-      const bar = document.querySelector('[data-tour="candidate"] [data-tour="decide"]')?.getBoundingClientRect()
-      const cs = p && getComputedStyle(p)
-      return p && r ? { text: p.textContent.trim(), shown: cs.display !== 'none' && r.height > 0, inWindow: r.top >= 0 && r.bottom <= innerHeight, aboveBar: !bar || r.bottom <= bar.top + 1 || r.top >= bar.bottom - 1, noTap: cs.pointerEvents === 'none' } : null
-    })
-    check('the confirmation is on screen, above the bar, and takes no tap', !!toast && toast.shown && /Accepted into canon/.test(toast.text) && toast.inWindow && toast.aboveBar && toast.noTap, JSON.stringify(toast))
-    await shot('7-after-accept')
-    // Card top in view now: another Accept must not move the page.
-    const sy = await y()
-    const barTop = () => page.evaluate(() => { const c = document.querySelector('[data-tour="candidate"]'); return { bar: Math.round(c.querySelector('[data-tour="decide"]').getBoundingClientRect().top), card: Math.round(c.getBoundingClientRect().height), kids: [...c.children].map(k => k.className.split(' ')[0] + ':' + Math.round(k.getBoundingClientRect().height)).join(' ') } })
-    const barA = (await barTop()).bar
-    await tap(decideBtn(/^Accept/))
-    await page.waitForTimeout(300)
-    const bB = await barTop()
-    await page.waitForTimeout(500)
-    const bC = await barTop()
-    const [barB, barC] = [bB.bar, bC.bar]
-    const ct2 = await cardTop()
-    check('Accept with the card top in view: the page does not jump', ct2 >= fr.top - 1 && Math.abs((await y()) - sy) <= 1, `scrollY ${sy} -> ${await y()}`)
-    check('the decide bar does not move once the next card is in (nothing shifts under a finger)', Math.abs(barB - barC) <= 1, `${barA} / ${barB} / ${barC}; card ${bB.card} -> ${bC.card}; ${bB.kids} -> ${bC.kids}`)
-
-    // 8. Show 30 more adds rows.
-    const before = await rows.count()
-    await page.locator('.q-more').scrollIntoViewIfNeeded()
-    await tap(page.locator('.q-more'))
-    await page.waitForTimeout(150)
-    check('Show 30 more adds 30 rows', (await rows.count()) === before + 30, `${before} -> ${await rows.count()}`)
-    check('and the label counts what is left', /^Show 30 more · \d+ left$/.test((await page.locator('.q-more').textContent()).replace(/\s+/g, ' ').trim()))
-    await noScrollers('after Show 30 more')
-
-    // 9. The open candidate's row is shown past the slice (?fact= deep link), and the tour's links keep working.
-    const far = pending[150]
-    await open(`/review?fact=${far.id}`)
-    check('?fact= opens that candidate', /^Candidate \d+ of/.test((await cardLabel()) ?? '') && (await page.locator('[data-tour="candidate"]').getAttribute('data-fact')) === far.id)
-    const rowsFar = await rows.count()
-    check('its row is shown though it is past the first 30', rowsFar === 31 && (await page.locator('.queue-item[aria-current="true"]').count()) === 1, `${rowsFar} rows`)
-    if (wide) {
-      const farVis = await rowVisibleInQueue()
-      check('?fact= far candidate: its row is scrolled into view inside .q-body without moving the page', farVis.ok && farVis.scrollY === 0, JSON.stringify(farVis))
-    }
-    await noScrollers('with a far candidate open')
-    // Show 30 more always adds 30, also when the open row already sits just past the slice.
-    await open(`/review?fact=${pending[45].id}`) // a few were decided above, so this sits just past row 30
-    const r31 = await rows.count()
-    await page.locator('.q-more').scrollIntoViewIfNeeded()
-    await tap(page.locator('.q-more'))
-    await page.waitForTimeout(150)
-    check('with a candidate just past row 30 open, Show 30 more still adds 30 rows', r31 === 31 && (await rows.count()) === 61, `${r31} -> ${await rows.count()}`)
-    if (screen.keys) {
-      await open(`/review?fact=${pending[400].id}`)
-      const r0 = await rows.count()
-      const num = async () => Number(/^Candidate (\d+) of/.exec((await cardLabel()) ?? '')?.[1])
-      const n401 = await num()
-      await page.keyboard.press('k')
-      await page.waitForTimeout(600) // the row that leaves fades out first
-      const kVis = wide ? await rowVisibleInQueue() : { ok: true }
-      check('K from a far candidate moves the open row without growing the slice', r0 === 31 && (await rows.count()) === 31 && (await num()) === n401 - 1 && kVis.ok, `${r0} -> ${await rows.count()} ${n401} -> ${await num()} ${JSON.stringify(kVis)}`)
-    }
-    // Denser rows: a row of the same document as the one above leaves its source line out.
-    await open()
-    const srcLines = await page.locator('.queue-item .q-src').count()
-    check('rows of the same document as the row above carry no source line', srcLines >= 1 && srcLines < 30, `${srcLines} source lines on 30 rows`)
-
-    // 10. Nothing sticky covers the queue header or the filters, at 10 scroll positions. The decide bar is the only sticky thing on
-    // the page; the point is tested inside the window, between the top bar and the bottom nav.
-    await open()
-    await page.locator('.q-filter-toggle').click()
-    await page.waitForSelector('#q-filters', { state: 'visible' })
-    const fr2 = await frame()
-    const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
-    let covered = 0
-    const seen = []
-    for (let i = 0; i < POSITIONS; i++) {
-      const at = Math.round((max * i) / (POSITIONS - 1))
-      await page.evaluate((v) => window.scrollTo(0, v), at)
-      await page.waitForTimeout(60)
-      const bad = await page.evaluate(([sels, top, floor]) => {
-        const out = []
-        for (const sel of sels) {
-          const el = document.querySelector(sel)
-          if (!el) { out.push(`${sel} missing`); continue }
-          const r = el.getBoundingClientRect()
-          const a = Math.max(r.top, top + 1), b = Math.min(r.bottom, floor - 1)
-          if (b - a < 4) continue
-          for (const x of [r.left + 8, r.left + r.width / 2, r.right - 8]) {
-            const hit = document.elementFromPoint(x, (a + b) / 2)
-            if (!hit || !(el.contains(hit) || hit.contains(el))) out.push(`${sel} under ${hit?.tagName.toLowerCase()}.${String(hit?.className).slice(0, 30)}`)
-          }
-        }
-        return out
-      }, [['.q-head', '.q-top', '.q-filters', '.q-filter-toggle'], fr2.top, fr2.floor])
-      if (bad.length) { covered++; seen.push(`${at}: ${bad.join('; ')}`) }
-    }
-    check(`nothing covers the queue header or the filters at ${POSITIONS} scroll positions`, covered === 0, seen.join(' | '))
-
-    // 11. Edit & accept: the Note field sits clear of the bar (the form is opened with its time and note fields).
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await tap(decideBtn(/^Edit/))
-    await page.waitForTimeout(300)
-    const toggle = page.locator('[data-tour="candidate"] .more-toggle')
-    if (await toggle.isVisible()) { await tap(toggle); await page.waitForTimeout(300) }
-    const noteBox = await page.evaluate(() => {
-      const el = document.querySelector('[data-tour="candidate"] form input[placeholder^="e.g. Fixed"]')
-      const bar = document.querySelector('[data-tour="candidate"] form .decide-bar').getBoundingClientRect()
-      const r = el.getBoundingClientRect()
-      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-      return { inWindow: r.top >= 0 && r.bottom <= innerHeight, aboveBar: r.bottom <= bar.top + 1, free: !!hit && (hit === el || el.contains(hit)), barH: bar.height }
-    })
-    check('Edit & accept: the Note field is in the window, above the bar, and not covered', noteBox.inWindow && noteBox.aboveBar && noteBox.free, JSON.stringify(noteBox))
-    check('the form\'s bar is one short row too', noteBox.barH <= 80, `${noteBox.barH}`)
-    const ta = await page.evaluate(() => { const t = document.querySelector('[data-tour="candidate"] form textarea'); return { sh: t.scrollHeight, ch: t.clientHeight } })
-    check('the Statement box fits its text (no scroll inside it)', ta.sh <= ta.ch + 1, JSON.stringify(ta))
-    await page.locator('[data-tour="candidate"] form textarea').fill('A long statement that has to wrap over several lines on a phone, because it keeps going: '.repeat(3))
-    const ta2 = await page.evaluate(() => { const t = document.querySelector('[data-tour="candidate"] form textarea'); return { sh: t.scrollHeight, ch: t.clientHeight } })
-    check('and grows as it is typed', ta2.sh <= ta2.ch + 1 && ta2.ch > ta.ch, JSON.stringify({ ta, ta2 }))
-    await noScrollers('with Edit & accept open')
-    await shot('11-edit-open')
-    await tap(page.locator('[data-tour="candidate"] form button', { hasText: /^Cancel/ }).first())
-
-    // 12. Keys (wide screens only): j / k move, e opens Edit & accept, Esc closes it, r opens Reject.
-    if (screen.keys) {
-      await page.evaluate(() => window.scrollTo(0, 0))
-      const n0 = await cardLabel()
-      await page.keyboard.press('j')
-      const n1 = await cardLabel()
-      await page.keyboard.press('k')
-      check('j then k move to the next and back', n1 !== n0 && (await cardLabel()) === n0, `${n0} / ${n1}`)
-      // J/K take focus to the card like a row tap, also when it was on a button (Filters).
-      await page.locator('.q-filter-toggle').click()
-      await page.keyboard.press('j')
-      await page.waitForTimeout(200)
-      const fJ = await page.evaluate(() => document.activeElement?.matches('[data-tour="candidate"]'))
-      await page.locator('.q-filter-toggle').click()
-      await page.keyboard.press('k')
-      await page.waitForTimeout(200)
-      const fK = await page.evaluate(() => document.activeElement?.matches('[data-tour="candidate"]'))
-      check('J and K move focus to the card (it stayed on Filters before)', fJ && fK, `j ${fJ} k ${fK}`)
-      if (await page.locator('#q-filters').isVisible()) await page.locator('.q-filter-toggle').click()
-      await page.keyboard.press('e')
-      check('e opens Edit & accept', await page.locator('[data-tour="candidate"] form textarea').isVisible())
-      await page.keyboard.press('Escape')
-      await page.keyboard.press('r')
-      check('r opens Reject', await page.locator('[data-tour="candidate"] form input[list="reject-reasons"]').isVisible())
-      await page.keyboard.press('Escape')
-      const beforeA = await cardLabel()
-      await page.keyboard.press('a')
-      await labelChanges(beforeA)
-      await page.waitForTimeout(500)
-      check('a accepts and opens the next candidate', (await cardLabel()) !== n0 || (await page.locator('p.last').textContent()).includes('Accepted'))
-    }
-
-    // 4. Two documents with one title and version keep their source line: rows compare by document id.
+    // 1. Umur's 3rd complaint: wheel over the list -> text does NOT move by a pixel, page stays at 0, list scrolls.
     {
-      const fresh = await (await api.get('/api/facts?status=pending')).json()
-      const docOf = (f) => (f.evidence.find(x => x.verified) ?? f.evidence[0]).document_id
-      const first30 = fresh.slice(0, 30)
-      const docs = [...new Set(first30.map(docOf))]
-      assert.ok(docs.length >= 2, `first 30 rows should span two documents, got ${docs.length}`)
-      for (const id of docs.slice(0, 2)) await post('/api/library/organise', { document_ids: [id], title: 'One shared title' }) // one at a time
-      await open()
-      const expected = first30.filter((f, i) => i === 0 || docOf(f) !== docOf(first30[i - 1])).length
-      const shown = await page.locator('.queue-list li:nth-child(-n+30) .q-src').count()
-      check('documents with the same title and version still show their source line where the document changes', shown === expected && shown >= 2, `${shown} source lines, ${expected} document changes in 30 rows`)
+      const before = await state(page)
+      await wheelOver(page, PANE.queue, 4, 150)
+      const after = await state(page)
+      await shot('queue-wheel')
+      check(`${name}: wheel over list leaves page at scrollY 0`, after.y === 0, JSON.stringify({ before, after }))
+      check(`${name}: wheel over list leaves text completely still (scrollTop & first visible line)`, after.sourceTop === before.sourceTop && after.firstLine === before.firstLine, JSON.stringify({ before, after }))
+      check(`${name}: wheel over list scrolls the list`, after.queueTop > before.queueTop + 50, JSON.stringify({ before, after }))
     }
 
-    // 5. Wide screens: the pinned card has opaque plates over the gaps above and below it; the source or queue never show through.
-    if (screen.viewport.width > 1100) {
-      await open()
-      for (let i = 0; i < 3; i++) await page.locator('.reader-panel button', { hasText: /^Show more context/ }).click() // a long source runs under the card
-      await page.evaluate(() => window.scrollTo(0, 1500))
-      await page.waitForTimeout(250)
-      const gaps = await page.evaluate(() => {
-        const c = document.querySelector('[data-tour="candidate"]').getBoundingClientRect()
-        const pos = getComputedStyle(document.querySelector('[data-tour="candidate"]')).position
-        return { pos, x: Math.round(c.left + 12), w: Math.round(c.width - 24), above: { y: Math.max(0, Math.round(c.top) - 16), h: 16 }, below: { y: Math.round(c.bottom), h: 16 } } // the whole gap
-      })
-      check('the card is pinned for the plate test', gaps.pos === 'sticky', JSON.stringify(gaps))
-      const clip = (g) => ({ x: gaps.x, y: g.y, width: gaps.w, height: g.h })
-      const snap = async (g) => page.screenshot({ clip: clip(g) })
-      const [a1, b1] = [await snap(gaps.above), await snap(gaps.below)]
-      await page.addStyleTag({ content: '.reader, .panel.queue { visibility: hidden !important }' })
+    // 2. Reverse: wheel over the source text -> list does NOT move by a pixel, page stays at 0, text scrolls.
+    {
+      const before = await state(page)
+      // Ensure the source can scroll in either direction (if near bottom, wheel up; else wheel down).
+      const dir = before.sourceMax > 40 && before.sourceTop >= before.sourceMax - 20 ? -120 : 120
+      await wheelOver(page, `${PANE.source} .passage`, 4, dir)
+      const after = await state(page)
+      check(`${name}: wheel over text leaves list & selection completely still and page at 0`, after.y === 0 && after.queueTop === before.queueTop && after.selected === before.selected, JSON.stringify({ before, after }))
+      if (before.sourceMax > 20) check(`${name}: wheel over text actually scrolls the text`, after.sourceTop !== before.sourceTop, JSON.stringify({ before, after }))
+    }
+
+    // 3. Wheel over fixed chrome (toolbar, head, decide) moves nothing.
+    for (const part of ['toolbar', 'head', 'decide']) {
+      const before = await state(page)
+      await wheelOver(page, PANE[part], 3, 100)
+      const after = await state(page)
+      check(`${name}: wheel over ${part} moves nothing`, JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before, after }))
+    }
+
+    if (short) {
+      const geom = await page.evaluate((P) => {
+        const q = document.querySelector(P.queue)?.getBoundingClientRect()
+        const s = document.querySelector(P.source)?.getBoundingClientRect()
+        return { qH: Math.round(q?.height ?? 0), sH: Math.round(s?.height ?? 0) }
+      }, PANE)
+      check(`${name}: short desktop keeps usable queue and source heights`, geom.qH >= 250 && geom.sH >= 150, JSON.stringify(geom))
+    }
+
+    if (!full) return
+
+    // 4. Wheeling past the end of the queue still never moves the page or source.
+    {
+      const before = await state(page)
+      await page.evaluate((qs) => { const el = document.querySelector(qs); if (el) el.scrollTop = el.scrollHeight }, PANE.queue)
       await page.waitForTimeout(100)
-      const [a2, b2] = [await snap(gaps.above), await snap(gaps.below)]
-      check('nothing of the source or the queue shows in the gap above the pinned card', a1.equals(a2))
-      check('nor in the gap below it', b1.equals(b2))
-      await open()
-
-      // 2. A card that fits alone but not with the source header under it is not pinned, so Show less stays in the window.
-      const full = page.viewportSize()
-      await page.setViewportSize({ width: full.width, height: 720 })
-      await open()
-      await page.locator('.reader-panel button', { hasText: /^Show more context/ }).click()
-      await page.locator('[data-tour="candidate"] [data-tour="decide"] button', { hasText: /^Edit/ }).click()
-      const area = page.locator('[data-tour="candidate"] form textarea')
-      let text = 'A long statement to make the card tall. '
-      let dims
-      for (let i = 0; i < 40; i++) {
-        await area.fill(text)
-        await page.waitForTimeout(80)
-        dims = await page.evaluate(() => ({ card: document.querySelector('[data-tour="candidate"]').offsetHeight, head: document.querySelector('.source-head').offsetHeight, vh: innerHeight }))
-        if (dims.card + dims.head + 48 > dims.vh) break
-        text += 'More words to wrap onto another line of the form. '
-      }
-      check('test setup: the card fits the window alone but not with the source header', dims.card + 32 <= dims.vh && dims.card + dims.head + 48 > dims.vh, JSON.stringify(dims))
-      check('such a card is not pinned (it scrolls with the page)', (await sticky()) !== 'sticky')
-      const np = await passages()
-      await page.locator('.reader-panel .passage').nth(Math.max(0, np - 2)).scrollIntoViewIfNeeded()
-      await page.waitForTimeout(150)
-      const lessHit = await page.evaluate(() => {
-        const b = [...document.querySelectorAll('.source-head button')].find(x => /^Show less/.test(x.textContent.trim()))
-        if (!b) return null
-        const r = b.getBoundingClientRect()
-        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-        return { top: r.top, bottom: r.bottom, vh: innerHeight, hit: !!at && (at === b || b.contains(at)) }
-      })
-      check('Show less is inside the window and not covered while the source is read under the edit card', !!lessHit && lessHit.top >= 0 && lessHit.bottom <= lessHit.vh && lessHit.hit, JSON.stringify(lessHit))
-      await page.setViewportSize(full)
+      await wheelOver(page, PANE.queue, 4, 200)
+      const after = await state(page)
+      check(`${name}: wheeling past the end of the queue leaves page and source still`, after.y === 0 && after.sourceTop === before.sourceTop && after.firstLine === before.firstLine, JSON.stringify({ before, after }))
     }
-  } finally {
-    await context.close()
-  }
+
+    // 5. Row click from scrolled list: list does not jump, quote opens on screen.
+    {
+      await openReview(page)
+      await page.waitForSelector(`${PANE.source} .passage`)
+      await wheelOver(page, PANE.queue, 5, 160)
+      const qBefore = (await state(page)).queueTop
+      const pickIdx = await page.evaluate((qs) => {
+        const box = document.querySelector(qs).getBoundingClientRect()
+        const items = [...document.querySelectorAll('.queue-item')]
+        return items.findIndex((el) => {
+          const r = el.getBoundingClientRect()
+          return r.top >= box.top + 40 && r.bottom <= box.bottom - 12 && !el.querySelector('.chip.bad')
+        })
+      }, PANE.queue)
+      assert.ok(pickIdx >= 0, 'expected a visible verified row')
+      const wasFact = await cardFactId(page)
+      await page.locator('.queue-item').nth(pickIdx).click()
+      await labelChanges(page, wasFact, null)
+      await page.waitForTimeout(350)
+      const qAfter = (await state(page)).queueTop
+      const qv = await quoteVisible(page, false)
+      check(`${name}: clicking a visible row does not jump the list and puts its quote on screen`, Math.abs(qAfter - qBefore) <= 2 && qv.ok && qv.hasMark, JSON.stringify({ qBefore, qAfter, qv }))
+    }
+
+    // 6. J/K 15 times: selection stays in view with >= 2 rows below, page at 0, quote on screen.
+    {
+      await openReview(page)
+      await page.locator('.queue-item').first().click()
+      await page.waitForTimeout(200)
+      for (let i = 0; i < 15; i++) { await page.keyboard.press('j'); await page.waitForTimeout(45) }
+      await page.waitForTimeout(400)
+      const room = await page.evaluate((qs) => {
+        const q = document.querySelector(qs)
+        const rows = [...q.querySelectorAll('.queue-item')]
+        const i = rows.findIndex(r => r.getAttribute('aria-current') === 'true')
+        const qr = q.getBoundingClientRect()
+        const below = rows.slice(i + 1, i + 3).map(r => r.getBoundingClientRect())
+        return { i, y: Math.round(scrollY), selTop: Math.round(rows[i]?.getBoundingClientRect().top ?? 0), qTop: Math.round(qr.top), qBottom: Math.round(qr.bottom), below: below.map(b => Math.round(b.bottom)) }
+      }, PANE.queue)
+      const qvJ = await quoteVisible(page, false)
+      check(`${name}: j ×15 selects row 16 with >= 2 rows below and page at 0`, room.i === 15 && room.selTop >= room.qTop - 1 && room.below.length === 2 && room.below.every(b => b <= room.qBottom + 1) && room.y === 0, JSON.stringify(room))
+      check(`${name}: j ×15 puts the cited quote on screen`, qvJ.ok && qvJ.hasMark, JSON.stringify(qvJ))
+      await shot('after-j')
+
+      // 7. Accept: wait for change (labelChanges), decided row stays in place marked Accepted, no row above next candidate
+      // moves, confirmation never covers source text or next row, new quote on screen.
+      const boxes = () => page.evaluate((qs) => {
+        const q = document.querySelector(qs)
+        return [...q.querySelectorAll('.queue-item')].map((r) => {
+          const b = r.getBoundingClientRect()
+          return [r.closest('[data-id]')?.getAttribute('data-id'), Math.round(b.top + q.scrollTop), Math.round(b.height)]
+        })
+      }, PANE.queue)
+      const qTop = () => page.evaluate(qs => document.querySelector(qs).scrollTop, PANE.queue)
+      const t0 = await qTop()
+      const b0 = await boxes()
+      const sel0 = room.i
+      const wasFact = await cardFactId(page)
+      const wasLabel = await cardLabel(page)
+      await page.keyboard.press('a')
+      const ms = await labelChanges(page, wasFact, wasLabel)
+      await page.waitForTimeout(450)
+      const b1 = await boxes()
+      const sel1 = await page.evaluate(() => [...document.querySelectorAll('.queue-item')].findIndex(r => r.getAttribute('aria-current') === 'true'))
+      const moved = b0.slice(0, sel1 + 1).filter((r, i) => !b1[i] || r[0] !== b1[i][0] || Math.abs(r[1] - b1[i][1]) > 1 || Math.abs(r[2] - b1[i][2]) > 1)
+      const scrolled = (await qTop()) - t0
+      const nextH = b0[sel0 + 1]?.[2] ?? 60
+      const decidedText = await page.locator('.queue-item').nth(sel0).textContent()
+      const qvA = await quoteVisible(page, false)
+      const confirm = await page.evaluate((P) => {
+        const el = document.querySelector('[data-test="review-confirm"]')
+        if (!el) return { found: false }
+        const r = el.getBoundingClientRect()
+        const s = document.querySelector(P.source)?.getBoundingClientRect()
+        const q = document.querySelector(P.queue)?.getBoundingClientRect()
+        const overlaps = (a, b) => !!a && !!b && a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1
+        return {
+          found: true,
+          visible: r.width > 0 && r.height > 0,
+          text: el.textContent?.trim(),
+          overlapsSource: overlaps(r, s),
+          overlapsQueue: overlaps(r, q),
+        }
+      }, PANE)
+      check(`${name}: Accept advances to the next row (${ms}ms)`, sel1 === sel0 + 1, `${sel0} -> ${sel1}`)
+      check(`${name}: Accept moves no row above the next candidate`, moved.length === 0, JSON.stringify(moved.slice(0, 4)))
+      check(`${name}: queue scrolls at most by the next row`, scrolled >= 0 && scrolled <= nextH + 40, `${scrolled}px, next row ${nextH}px`)
+      check(`${name}: decided row stays in place, marked Accepted`, /Accepted/.test(decidedText ?? ''), decidedText ?? '')
+      check(`${name}: page stays at scrollY 0 after Accept`, (await page.evaluate(() => Math.round(scrollY))) === 0)
+      check(`${name}: confirmation shows and never covers source text or queue`, confirm.found && confirm.visible && !confirm.overlapsSource && !confirm.overlapsQueue, JSON.stringify(confirm))
+      check(`${name}: after Accept the new quote is on screen`, qvA.ok && qvA.hasMark, JSON.stringify(qvA))
+      await shot('after-accept')
+    }
+
+    // 8. Switch grouping to Document.
+    {
+      await page.locator('[data-pane="toolbar"] .rv-menu button').first().click()
+      await page.getByRole('button', { name: /^Document$/ }).click()
+      await page.waitForTimeout(300)
+      const docGrp = await page.evaluate(() => {
+        const heads = [...document.querySelectorAll('.rv-group-head')]
+        return { count: heads.length, first: heads[0]?.querySelector('.rv-group-name')?.textContent?.trim() ?? '', bulk: heads[0]?.querySelector('.rv-group-bulk')?.textContent?.trim() ?? '' }
+      })
+      check(`${name}: Document grouping shows document groups with group bulk accept`, docGrp.count >= 2 && /Accept verified \(\d+\)/.test(docGrp.bulk), JSON.stringify(docGrp))
+    }
+  } finally { await context.close() }
 }
 
-// c221: Broken Tide (recorded critic notes: the "sisters" candidate carries a current Reject): Bulk accept… leaves out AI-flagged
-// candidates, names them in its sub-line, and keeps every flagged statement out of the confirm sheet.
-async function bulkFlagsScenario() {
+// 2. Scrollers never nest at every required width.
+async function nesting(widths) {
+  console.log('\n== nesting')
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+  try {
+    await signedIn(context, 'nesting')
+    const page = await context.newPage()
+    for (const [w, h, isPhone] of widths) {
+      await page.setViewportSize({ width: w, height: h })
+      await openReview(page)
+      if (isPhone) {
+        await page.waitForTimeout(200)
+        const q = await page.evaluate(SCROLLERS)
+        check(`${w}×${h} list view: nothing scrolls on its own, only the page`, q.boxes.length === 0, JSON.stringify(q.boxes))
+        await page.locator('.queue-item').nth(2).click()
+        await page.waitForSelector('[data-pane="decide"]', { state: 'visible', timeout: 5000 }).catch(() => {})
+        await page.waitForTimeout(450)
+        const c = await page.evaluate(SCROLLERS)
+        check(`${w}×${h} suggestion view: nothing scrolls on its own, only the page`, c.boxes.length === 0, JSON.stringify(c.boxes))
+      } else {
+        await page.waitForSelector(`${PANE.source} .passage`).catch(() => {})
+        await page.waitForTimeout(300)
+        const m = await page.evaluate(SCROLLERS)
+        const nested = m.boxes.filter(b => b.outer)
+        check(`${w}×${h}: no scroll box inside another`, nested.length === 0, JSON.stringify(nested))
+        check(`${w}×${h}: page itself does not scroll`, m.scrollH <= m.innerH + 1, `${m.scrollH} > ${m.innerH}`)
+        check(`${w}×${h}: queue and source are sibling scrollers`, m.boxes.some(b => /queue/.test(b.sel)) && m.boxes.some(b => /source/.test(b.sel)), JSON.stringify(m.boxes))
+      }
+    }
+  } finally { await context.close() }
+}
+
+// 3. Phones: two views (List and Suggestion), quote on screen, Back restores scroll, nothing lies over the list.
+async function phone(viewport) {
+  const name = `phone ${viewport.width}x${viewport.height}`
+  console.log(`\n== ${name}`)
+  const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, baseURL: base })
+  try {
+    await signedIn(context, `phone-${viewport.width}`)
+    const page = await context.newPage()
+    const shot = async (n) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `review-phone-${viewport.width}-${n}.png`) }) } }
+    await openReview(page)
+    const nav = () => page.evaluate(() => { const n = document.querySelector('.bottom-nav'); return !!n && getComputedStyle(n).display !== 'none' && n.getClientRects().length > 0 })
+    check(`${name}: list view shows bottom nav`, await nav())
+    check(`${name}: list view hides decide bar`, !(await page.locator('[data-pane="decide"]').isVisible().catch(() => false)))
+    for (const y of [0, 600, 2000]) {
+      await page.evaluate(v => window.scrollTo(0, v), y)
+      await page.waitForTimeout(120)
+      const free = await page.evaluate(() => {
+        const chips = document.querySelector('[data-pane="toolbar"]')
+        if (!chips) return { ok: false, why: 'no toolbar' }
+        const r = chips.getBoundingClientRect()
+        const hits = [0.15, 0.5, 0.85].map(fx => document.elementFromPoint(r.left + r.width * fx, r.top + r.height / 2))
+        return { ok: hits.every(h => h && chips.contains(h)), top: Math.round(r.top) }
+      })
+      check(`${name}: nothing lies over the list's chip row at scrollY ${y}`, free.ok, JSON.stringify(free))
+    }
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await shot('list')
+
+    await page.evaluate(() => window.scrollTo(0, 1400))
+    await page.waitForTimeout(150)
+    const rowIdx = await page.evaluate(() => {
+      const items = [...document.querySelectorAll('.queue-item')]
+      return items.findIndex((el) => {
+        const r = el.getBoundingClientRect()
+        return r.top >= 150 && r.bottom <= innerHeight - 100 && !el.querySelector('.chip.bad')
+      })
+    })
+    const row = page.locator('.queue-item').nth(rowIdx >= 0 ? rowIdx : 20)
+    await row.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(120)
+    const yTap = await page.evaluate(() => Math.round(scrollY))
+    await row.tap()
+    await page.waitForSelector('[data-pane="decide"]', { state: 'visible', timeout: 5000 })
+    await page.waitForSelector(`${PANE.source} .passage`)
+    await page.waitForTimeout(450)
+    await shot('suggestion')
+    check(`${name}: tapping a row opens Suggestion view (?c=)`, /[?&]c=/.test(page.url()), page.url())
+    check(`${name}: Suggestion view hides bottom nav`, !(await nav()))
+    const bar = await page.locator('[data-pane="decide"]').boundingBox()
+    check(`${name}: decide bar sits at the bottom of the screen`, !!bar && bar.y >= 0 && bar.y + bar.height <= viewport.height + 2 && bar.y + bar.height >= viewport.height - 2, JSON.stringify(bar))
+    const btns = await page.evaluate(() => [...document.querySelectorAll('[data-pane="decide"] button')].filter(b => b.getClientRects().length).map(b => Math.round(b.getBoundingClientRect().height)))
+    check(`${name}: decide bar buttons are at least 44 px tall`, btns.length >= 3 && btns.every(h => h >= 44), JSON.stringify(btns))
+    const strip = await page.evaluate(() => {
+      const t = document.querySelector('.topbar').getBoundingClientRect()
+      const s = document.querySelector('[data-pane="strip"]')?.getBoundingClientRect()
+      return { topbar: Math.round(t.bottom), strip: s ? Math.round(s.top) : null }
+    })
+    check(`${name}: strip sits right under top bar (±1 px)`, strip.strip != null && Math.abs(strip.strip - strip.topbar) <= 1, JSON.stringify(strip))
+    const qvOpen = await quoteVisible(page, true)
+    check(`${name}: highlighted quote is visible above the decide bar on open`, qvOpen.ok && qvOpen.hasMark, JSON.stringify(qvOpen))
+
+    // Accept on phone -> next suggestion opens with its quote visible; Back returns to the same scroll place with no toast over list.
+    const wasFact = await cardFactId(page)
+    await page.locator('[data-pane="decide"] button', { hasText: /^Accept/ }).first().tap()
+    await labelChanges(page, wasFact, null)
+    await page.waitForTimeout(450)
+    const qvNext = await quoteVisible(page, true)
+    check(`${name}: after Accept on phone the next quote is visible above the decide bar`, qvNext.ok && qvNext.hasMark, JSON.stringify(qvNext))
+
+    await page.locator('[data-pane="strip"] button').first().tap()
+    await page.waitForSelector('.queue-item', { state: 'visible' })
+    await page.waitForTimeout(550)
+    const yBack = await page.evaluate(() => Math.round(scrollY))
+    check(`${name}: Back returns to the same scroll position in the list`, Math.abs(yBack - yTap) <= 3, `${yTap} -> ${yBack}`)
+    check(`${name}: Back restores bottom nav and leaves no confirmation over the list`, (await nav()) && !(await page.locator('[data-test="review-confirm-phone"], [data-test="review-confirm"]').first().isVisible().catch(() => false)))
+  } finally { await context.close() }
+}
+
+// 4. Kept behaviour: tour targets, ?fact= deep link, Edit & accept, 6 reject reasons, Bulk confirm dialog.
+async function kept() {
+  console.log('\n== kept 1280x800')
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+  try {
+    const pending = await signedIn(context, 'kept')
+    const page = await context.newPage()
+    await openReview(page)
+    for (const t of ['candidate', 'decide', 'bulk']) check(`data-tour="${t}" is present`, (await page.locator(`[data-tour="${t}"]`).count()) > 0)
+    check('cited passage is marked', (await page.locator(`${PANE.source} .passage.active`).count()) === 1)
+
+    // ?fact= deep link far down the queue.
+    const far = pending.filter(f => f.evidence.some(e => e.verified)).at(-15) ?? pending.at(-20)
+    await openReview(page, `/review?fact=${far.id}`)
+    await page.waitForSelector(`${PANE.source} .passage`)
+    await page.waitForTimeout(450)
+    check('?fact= opens that candidate', (await cardFactId(page)) === far.id)
+    const sel = await page.evaluate((qs) => {
+      const row = document.querySelector('.queue-item[aria-current="true"]')
+      const pane = document.querySelector(qs)
+      if (!row || !pane) return null
+      const r = row.getBoundingClientRect()
+      const b = pane.getBoundingClientRect()
+      return { id: row.closest('[data-id]')?.getAttribute('data-id'), top: Math.round(r.top), bottom: Math.round(r.bottom), pTop: Math.round(b.top), pBottom: Math.round(b.bottom) }
+    }, PANE.queue)
+    const qvFar = await quoteVisible(page, false)
+    check('?fact= deep link selects its row in view and puts its quote on screen', !!sel && sel.id === far.id && sel.top >= sel.pTop - 1 && sel.bottom <= sel.pBottom + 1 && qvFar.ok && qvFar.hasMark, JSON.stringify({ sel, qvFar }))
+
+    // Edit & accept.
+    await page.keyboard.press('e')
+    await page.waitForSelector('#rv-edit textarea, form.decision textarea', { state: 'visible' })
+    await page.waitForTimeout(200)
+    const ta = await page.evaluate(() => { const t = document.querySelector('#rv-edit textarea, form.decision textarea'); return { sh: t.scrollHeight, ch: t.clientHeight, focused: document.activeElement === t } })
+    check('e opens Edit & accept with statement focused and box fitting its text', ta.focused && ta.sh <= ta.ch + 2, JSON.stringify(ta))
+    const note = await page.evaluate(() => {
+      const f = [...document.querySelectorAll('#rv-edit input[type="text"], form.decision input[type="text"]')].pop()
+      f?.scrollIntoView({ block: 'nearest' })
+      if (!f) return null
+      const r = f.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, free: hit === f || f.contains(hit), y: Math.round(scrollY) }
+    })
+    check('Edit Note field is reachable on screen with scrollY 0', !!note && note.top >= 0 && note.bottom <= note.vh && note.free && note.y === 0, JSON.stringify(note))
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+    check('Esc closes Edit & accept', (await page.locator('#rv-edit, form.decision').count()) === 0)
+
+    // Reject reasons.
+    await page.keyboard.press('r')
+    await page.waitForTimeout(250)
+    check('r offers the 6 reject reasons', (await page.locator('[data-pane="decide"] .rv-reason:visible').count()) === 6)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+    check('Esc closes Reject', (await page.locator('[data-pane="decide"] .rv-reason').count()) === 0)
+
+    // Bulk accept confirm dialog.
+    await page.locator('[data-tour="bulk"]').click()
+    await page.waitForSelector('dialog[open]')
+    await page.waitForTimeout(300)
+    const before = await state(page)
+    const dlg = await page.evaluate(() => ({ focus: document.activeElement?.textContent?.trim(), y: Math.round(scrollY), inDialog: !!document.activeElement?.closest('dialog[open]') }))
+    check('Bulk accept opens confirmation with focus on Cancel', dlg.inDialog && dlg.focus === 'Cancel', JSON.stringify(dlg))
+    await wheelOver(page, 'dialog[open]', 3, 120)
+    const during = await state(page)
+    check('wheel over open dialog moves nothing behind it', during.y === 0 && during.queueTop === before.queueTop && during.sourceTop === before.sourceTop, JSON.stringify({ before, during }))
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+    check('Esc closes Bulk confirm and accepts nothing', (await page.locator('dialog[open]').count()) === 0 && (await (await context.request.get('/api/facts?status=pending')).json()).length === pending.length)
+  } finally { await context.close() }
+}
+
+// 5. c221: Broken Tide (recorded critic notes include a Reject flag on "sisters"): Bulk accept leaves out AI-flagged rows
+//    and names them in the confirmation sheet, on both desktop and phone.
+async function bulkFlags() {
   for (const vp of [
     { name: 'desktop-1280', viewport: { width: 1280, height: 800 } },
     { name: 'mobile-390', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
@@ -791,77 +620,1072 @@ async function bulkFlagsScenario() {
     console.log(`\n== bulk-flags ${vp.name} ${vp.viewport.width}×${vp.viewport.height}`)
     const context = await browser.newContext({ viewport: vp.viewport, isMobile: vp.isMobile, hasTouch: vp.hasTouch, baseURL: base })
     try {
-      const api = context.request
-      const post = async (path, data) => {
-        const r = await api.post(path, { data })
-        assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
-        return r.json()
-      }
-      await post('/api/auth/signup', { name: 'Reviewer', email: `bulk-flags-${vp.name}-${run}@probe.test`, password: 'correct horse' })
-      const studio = await post('/api/studios', { name: 'Bulk flags studio' })
-      await post('/api/projects', { auto_extract: true, name: 'Broken Tide (bulk flags)', studio_id: studio.id, medium: 'game' })
-      await post('/api/demo/load', { set: 'broken-tide' })
-      const pending = await (await api.get('/api/facts?status=pending')).json()
+      const pending = await signedIn(context, `bulk-flags-${vp.name}`, 'broken-tide', 'game')
       const verified = pending.filter(f => f.evidence.some(e => e.verified))
       const flagged = verified.filter(f => criticFlag(f.critic))
       const eligible = verified.filter(f => !criticFlag(f.critic))
-      check('Broken Tide has verified pending candidates and at least one Reject flag', verified.length > 0 && flagged.some(f => criticFlag(f.critic) === 'reject'), `verified=${verified.length} flagged=${flagged.length}`)
+      check(`${vp.name}: Broken Tide has verified candidates and at least one AI Reject flag`, verified.length > 0 && flagged.some(f => criticFlag(f.critic) === 'reject'), `verified=${verified.length} flagged=${flagged.length}`)
 
       const page = await context.newPage()
-      await page.goto('/review')
-      await page.waitForSelector('.queue-item')
-      await page.waitForLoadState('networkidle')
-      if (shots && vp.name === 'mobile-390') {
-        mkdirSync(shots, { recursive: true })
-        await page.screenshot({ path: join(shots, `mobile-${vp.viewport.width}x${vp.viewport.height}-opened.png`) })
-      }
-      const bulkBtn = page.locator('.q-bulk-btn')
-      await bulkBtn.scrollIntoViewIfNeeded()
+      await openReview(page)
+      const bulkBtn = page.locator('[data-tour="bulk"]')
       await (vp.hasTouch ? bulkBtn.tap() : bulkBtn.click())
-      await page.waitForSelector('.q-bulk-menu')
-      await page.locator('.q-bulk-menu').scrollIntoViewIfNeeded()
-      await page.waitForTimeout(150)
-      if (shots) {
-        mkdirSync(shots, { recursive: true })
-        await page.screenshot({ path: join(shots, `bulk-menu-${vp.viewport.width}x${vp.viewport.height}.png`) })
-      }
-      const title = (await page.locator('.q-bulk-menu .bulk-choice .bulk-title').first().textContent()).trim()
-      const sub = (await page.locator('.q-bulk-menu .bulk-choice .bulk-sub').first().textContent()).trim()
-      const wantTitle = `Accept ${eligible.length} ${eligible.length === 1 ? 'candidate' : 'candidates'} with verified quotes…`
-      check(`bulk menu count equals verified pending minus current flags (${eligible.length})`, title === wantTitle, `got "${title}", want "${wantTitle}"`)
-      check('bulk menu sub-line names the Reject flag(s)', sub.includes('Each quote was found word for word in its source.') && sub.includes('marked Reject by the AI'), `sub="${sub}"`)
-
-      await page.locator('.q-bulk-menu .bulk-choice').first().click()
-      await page.waitForSelector('dialog[open] .bulk-list li')
-      const listed = await page.locator('dialog[open] .bulk-list li .statement').allTextContents()
+      await page.waitForSelector('dialog[open]')
+      await page.waitForTimeout(200)
+      const listed = await page.locator('dialog[open] [data-test="bulk-statement"], dialog[open] .bulk-list li .statement').allTextContents()
       const flaggedStatements = new Set(flagged.map(f => f.statement))
-      const leaked = listed.filter(s => flaggedStatements.has(s.trim()))
-      check(`confirm sheet lists ${eligible.length} unflagged candidates and no flagged statement`, listed.length === eligible.length && leaked.length === 0, `listed=${listed.length} leaked=${JSON.stringify(leaked)}`)
-      const staysText = (await page.locator('dialog[open] p.small.faint').first().textContent()).trim()
-      const wantFlagged = `${flagged.length} ${flagged.length === 1 ? 'candidate' : 'candidates'} the AI flagged`
-      check('confirm sheet notes the AI-flagged candidates staying waiting', staysText.includes(wantFlagged), staysText)
-      await page.locator('dialog[open] .bulk-cancel').click()
+      const leaked = listed.filter(s => [...flaggedStatements].some(fs => s.includes(fs)))
+      check(`${vp.name}: bulk confirm lists ${eligible.length} unflagged candidates and no AI-flagged row`, listed.length === eligible.length && leaked.length === 0, `listed=${listed.length} leaked=${JSON.stringify(leaked)}`)
+      const dialogText = await page.locator('dialog[open]').textContent()
+      check(`${vp.name}: bulk confirm notes AI-flagged rows left out`, /AI flagged|flagged by the AI/i.test(dialogText ?? ''), (dialogText ?? '').slice(0, 300))
+      await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
       await page.waitForSelector('dialog[open]', { state: 'detached' })
-    } finally {
-      await context.close()
-    }
+    } finally { await context.close() }
   }
 }
 
-// REVIEW_VIEW_ONLY narrows the run by name, width or size ("desktop", "360", "1280x800", "bulk-flags"); a filter that matches nothing fails.
-const only = process.env.REVIEW_VIEW_ONLY
-const selected = SCREENS.filter(x => !only || x.name.includes(only) || only === String(x.viewport.width) || only === `${x.viewport.width}x${x.viewport.height}`)
-const runBulkFlags = !only || 'bulk-flags'.includes(only) || only === 'broken-tide'
-if (!selected.length && !runBulkFlags) { failed++; console.log(`FAIL no scenario matches REVIEW_VIEW_ONLY=${only}`) }
+// 6. Review redesign fixes 1-9 (each check fails on 5710fae and passes after; condition waits only, no fixed sleeps).
+async function fixes() {
+  console.log('\n== fixes 1-9')
+
+  // Helper: open /review and wait for hydrated queue without fixed sleeps.
+  async function gotoReview(page, path = '/review') {
+    await page.goto(path)
+    await page.waitForSelector('.queue-item')
+    await page.waitForLoadState('networkidle')
+    await page.evaluate(() => document.fonts?.ready).catch(() => {})
+  }
+
+  // ---- Checks 1, 2 (AI note), 3, 4, 6 on Broken Tide (has AI reject + keep + none notes) ----
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+    try {
+      const initialPending = await signedIn(context, 'fixes-bt', 'broken-tide', 'game')
+      // Add one verified pending candidate with no AI note so AI-note filters ("No note yet" and "No issue found") are strict subsets of eligible rows.
+      const sampleVer = initialPending.find(f => f.evidence.some(e => e.verified))
+      const sampleEv = sampleVer.evidence.find(e => e.verified)
+      const addRes = await context.request.post('/api/facts', {
+        data: {
+          to: 'review',
+          document_id: sampleEv.document_id,
+          passage_id: sampleEv.passage_id,
+          quote: sampleEv.quote,
+          kind: 'character',
+          subject: 'Odo',
+          predicate: 'role_is',
+          object: 'ferryman',
+          statement: 'Odo works the harbor crossing without an AI note yet.',
+        },
+      })
+      assert.ok(addRes.ok(), `POST /api/facts failed: ${addRes.status()} ${await addRes.text()}`)
+      const pending = await (await context.request.get('/api/facts?status=pending')).json()
+      const page = await context.newPage()
+      await gotoReview(page)
+
+      // Open Filters panel.
+      const filtersBtn = page.locator('[data-pane="toolbar"] button', { hasText: /^Filters/ })
+      await filtersBtn.click()
+      const aiSelect = page.locator('select[aria-label="Filter by AI note"]')
+      await aiSelect.waitFor({ state: 'visible' })
+
+      // Check 3: Bulk accept takes exactly the waiting rows on screen (AI-note filter included).
+      const keepRows = pending.filter(f => f.critic?.current && f.critic.verdict === 'keep' && !f.critic.canon_changed)
+      const keepEligible = keepRows.filter(f => f.evidence.some(e => e.verified))
+      const allEligible = pending.filter(f => f.evidence.some(e => e.verified) && !criticFlag(f.critic))
+      assert.ok(keepEligible.length > 0 && keepEligible.length < allEligible.length, `expected keepEligible (${keepEligible.length}) < allEligible (${allEligible.length})`)
+
+      await aiSelect.selectOption('keep')
+      await page.waitForFunction(n => document.querySelectorAll('.rv-rows li').length === n, keepRows.length)
+
+      // Check 2 (AI-note filter): progress line counts what the AI-note filter shows and equals sum of groups' "N left".
+      const aiProg = await page.evaluate(() => {
+        const p = document.querySelector('[data-pane="toolbar"] .rv-progress')
+        const spans = p ? [...p.querySelectorAll('span')].filter(s => !s.classList.contains('rv-meter') && getComputedStyle(s).display !== 'none') : []
+        const text = (spans.map(s => s.textContent).join(' ') || p?.textContent || '').replace(/\s+/g, ' ').trim()
+        const groupSum = [...document.querySelectorAll('.rv-group-left')].reduce((n, el) => n + (parseInt(el.textContent ?? '0', 10) || 0), 0)
+        return { text, groupSum }
+      })
+      const aiProgMatch = aiProg.text.match(/(\d+)\s+left\b.*·\s*(\d+)\s+in all/i)
+      check('fix 2 (AI note): progress line counts filtered waiting and equals sum of groups',
+        !!aiProgMatch && Number(aiProgMatch[1]) === aiProg.groupSum && Number(aiProgMatch[1]) === keepRows.length && Number(aiProgMatch[2]) === pending.length && !/reviewed/i.test(aiProg.text),
+        JSON.stringify({ aiProg, expectedHere: keepRows.length, expectedAll: pending.length }))
+
+      await page.locator('[data-tour="bulk"]').click()
+      await page.locator('dialog[open]').waitFor({ state: 'visible' })
+      const dlgInfo = await page.evaluate(() => {
+        const d = document.querySelector('dialog[open]')
+        const title = d?.querySelector('h2, .ui-dialog-title, header')?.textContent?.trim() ?? ''
+        const rows = [...(d?.querySelectorAll('[data-test="bulk-statement"]') ?? [])].map(el => el.textContent?.trim() ?? '')
+        return { title, count: rows.length }
+      })
+      check('fix 3: Bulk accept obeys AI-note filter (title, count and rows match screen)',
+        dlgInfo.count === keepEligible.length && dlgInfo.title.includes(String(keepEligible.length)) && /from this filter/i.test(dlgInfo.title),
+        JSON.stringify({ dlgInfo, expected: keepEligible.length, allEligible: allEligible.length }))
+      await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
+      await page.locator('dialog[open]').waitFor({ state: 'detached' })
+
+      // Check 3b: On "Says reject" (all waiting rows on screen are AI-flagged), toolbar Bulk accept is disabled.
+      const rejectRows = pending.filter(f => f.critic?.current && f.critic.verdict === 'reject')
+      assert.ok(rejectRows.length > 0, 'expected at least one Says reject row in Broken Tide')
+      await aiSelect.selectOption('reject')
+      await page.waitForFunction(n => document.querySelectorAll('.rv-rows li').length === n, rejectRows.length)
+      const bulkDisabledOnReject = await page.locator('[data-tour="bulk"]').isDisabled()
+      check('fix 3: Bulk accept is disabled when AI-note filter shows only AI-flagged rows', bulkDisabledOnReject)
+
+      // Check 1: Decide every row matching "Says reject" -> criticFilter resets to "all" by itself, status line says so,
+      // and the next undecided candidate is selected (and J/K work).
+      for (let i = 0; i < rejectRows.length; i++) {
+        const doneBefore = await page.locator('.rv-rows li.done').count()
+        const rejectBtn = page.locator('[data-pane="decide"] button', { hasText: /^Reject/ }).first()
+        await rejectBtn.click()
+        const reasonBtn = page.locator('[data-pane="decide"] .rv-reason').first()
+        await reasonBtn.waitFor({ state: 'visible' })
+        await Promise.all([
+          page.waitForResponse(r => r.url().includes('/review') && r.request().method() === 'POST'),
+          reasonBtn.click(),
+        ])
+        await page.waitForFunction(prev => document.querySelectorAll('.rv-rows li.done').length > prev, doneBefore)
+      }
+      await page.waitForLoadState('networkidle')
+      const afterReset = await page.evaluate(() => {
+        const sel = document.querySelector('select[aria-label="Filter by AI note"]')
+        const statuses = [...document.querySelectorAll('[data-pane="toolbar"] [role="status"], [data-test="filter-status"]')]
+          .map(el => el.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+        const curId = document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') ?? null
+        const curLi = curId ? document.querySelector(`.rv-rows li[data-id="${CSS.escape(curId)}"]`) : null
+        const waitingRows = document.querySelectorAll('.rv-rows li:not(.done)').length
+        return {
+          filterVal: sel?.value ?? null,
+          statuses,
+          curId,
+          curDecided: !!curLi?.classList.contains('done'),
+          waitingRows,
+        }
+      })
+      const wasFact = afterReset.curId
+      await page.keyboard.press('j')
+      let movedOnJ = false
+      try {
+        await page.waitForFunction(prev => {
+          const cur = document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') ?? null
+          return !!cur && cur !== prev
+        }, wasFact, { timeout: 1500 })
+        movedOnJ = true
+      } catch { movedOnJ = false }
+      const statusSaysReset = afterReset.statuses.some(t => /Says reject/i.test(t) && /(reset|all|cleared)/i.test(t))
+      check('fix 1: AI-note filter resets to all when emptied, says so in status line, and selects next undecided',
+        afterReset.filterVal === 'all' && statusSaysReset && !!afterReset.curId && !afterReset.curDecided && afterReset.waitingRows > 0 && movedOnJ,
+        JSON.stringify({ afterReset, movedOnJ }))
+
+      // Check 4: Bulk accept > 500 (BULK_MAX) with second batch returning 409 via route interception (no 500 real rows).
+      const verifiedBase = pending.find(f => f.evidence.some(e => e.verified) && !criticFlag(f.critic))
+      assert.ok(verifiedBase, 'expected a verified unflagged candidate')
+      const batch1 = Array.from({ length: 500 }, (_, i) => ({
+        ...verifiedBase,
+        id: `fact_synth_b1_${i}`,
+        statement: `Synthetic batch one candidate ${i + 1}.`,
+      }))
+      const batch2 = Array.from({ length: 5 }, (_, i) => ({
+        ...verifiedBase,
+        id: `fact_synth_b2_${i}`,
+        statement: `Batch two candidate ${i + 1}.`,
+      }))
+      const syntheticAll = [...batch1, ...batch2]
+      let batch1Accepted = false
+      let bulkCalls = 0
+
+      const factsRoute = /\/api\/facts(\/accept-verified|\?|$)/
+      await page.route(factsRoute, async (route) => {
+        const url = new URL(route.request().url())
+        if (route.request().method() === 'GET' && url.pathname === '/api/facts' && url.searchParams.get('status') === 'pending') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(batch1Accepted ? batch2 : syntheticAll),
+          })
+          return
+        }
+        if (route.request().method() === 'POST' && url.pathname === '/api/facts/accept-verified') {
+          bulkCalls++
+          const body = route.request().postDataJSON()
+          if (bulkCalls === 1) {
+            batch1Accepted = true
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ accepted: body.items.map(x => x.id), skipped: [] }),
+            })
+          } else {
+            await route.fulfill({
+              status: 409,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                statusCode: 409,
+                statusMessage: 'CHANGED_SINCE_SHOWN',
+                message: '1 candidate has changed since you opened the list. Nothing was accepted; review the list again.',
+                data: { changed: [body.items[0].id] },
+              }),
+            })
+          }
+          return
+        }
+        await route.continue()
+      })
+
+      // Navigate via client-side router from / to /review so the browser fetches /api/facts?status=pending through our route.
+      await page.goto('/')
+      await page.waitForSelector('a[href="/review"]')
+      await page.locator('a[href="/review"]').first().click()
+      await page.waitForFunction(() => document.querySelectorAll('.rv-rows li').length === 505)
+
+      await page.locator('[data-tour="bulk"]').click()
+      await page.locator('dialog[open]').waitFor({ state: 'visible' })
+      await page.waitForFunction(() => document.querySelectorAll('dialog[open] [data-test="bulk-statement"]').length === 505)
+      await page.locator('dialog[open] button[type="submit"]').click()
+      await page.locator('dialog[open] [role="alert"]').waitFor({ state: 'visible' })
+      await page.waitForFunction(() => !document.querySelector('dialog[open] button[type="submit"]')?.getAttribute('aria-busy'))
+
+      const partial409 = await page.evaluate(() => {
+        const d = document.querySelector('dialog[open]')
+        const alert = d?.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+        const rows = [...(d?.querySelectorAll('[data-test="bulk-statement"]') ?? [])].map(el => el.textContent?.trim() ?? '')
+        return { alert, remaining: rows.length, rows }
+      })
+      check('fix 4: partial bulk 409 reports 500 accepted, names changed row, and keeps only still-waiting rows',
+        bulkCalls === 2
+        && !/Nothing was accepted/i.test(partial409.alert)
+        && /500\s+candidates?/i.test(partial409.alert)
+        && /accepted/i.test(partial409.alert)
+        && partial409.alert.includes('Batch two candidate 1.')
+        && partial409.remaining === 4
+        && partial409.rows.every(r => /Batch two candidate [2-5]\./.test(r)),
+        JSON.stringify({ bulkCalls, alert: partial409.alert, remaining: partial409.remaining }))
+      await page.unroute(factsRoute)
+    } finally { await context.close() }
+  }
+
+  // ---- Check 6 (Phone Select mode bottom clearance) on Broken Tide at 390x844 ----
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: base })
+    try {
+      await signedIn(context, 'fixes-phone-sel', 'broken-tide', 'game')
+      const page = await context.newPage()
+      await gotoReview(page)
+      await page.locator('[data-pane="toolbar"] .rv-more button').tap()
+      const selectMenuItem = page.locator('.menu-pop button', { hasText: /^Select$/ })
+      await selectMenuItem.waitFor({ state: 'visible' })
+      await selectMenuItem.tap()
+      await page.locator('.rv-selectbar').waitFor({ state: 'visible' })
+      await page.locator('.q-tick input[type="checkbox"]').first().waitFor({ state: 'visible' })
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+      await page.waitForFunction(() => window.scrollY > 0)
+      const selGeom = await page.evaluate(() => {
+        const cbs = [...document.querySelectorAll('.q-tick input[type="checkbox"]')]
+        const lastCb = cbs.at(-1)
+        const lastLi = [...document.querySelectorAll('.rv-rows li')].at(-1)
+        const bar = document.querySelector('.rv-selectbar')
+        if (!lastCb || !lastLi || !bar) return null
+        const cr = lastCb.getBoundingClientRect()
+        const lr = lastLi.getBoundingClientRect()
+        const br = bar.getBoundingClientRect()
+        const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2)
+        return {
+          cbBottom: Math.round(cr.bottom),
+          liBottom: Math.round(lr.bottom),
+          barTop: Math.round(br.top),
+          hitOk: !!hit && (hit === lastCb || lastCb.closest('.q-tick')?.contains(hit)),
+        }
+      })
+      check('fix 6: phone Select mode scrolls last row and checkbox fully above Accept/Cancel bar',
+        !!selGeom && selGeom.cbBottom <= selGeom.barTop && selGeom.liBottom <= selGeom.barTop && selGeom.hitOk,
+        JSON.stringify(selGeom))
+    } finally { await context.close() }
+  }
+
+  // ---- Checks 2 (doc filter desktop + phone), 5 (entity grouping a & b), 7 (decided rows), 8 (fixed head), 9 (phone focus) on Sherlock Holmes ----
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+    try {
+      const pending = await signedIn(context, 'fixes-sh', 'sherlock-holmes', 'prose')
+      const api = context.request
+      const page = await context.newPage()
+      await gotoReview(page)
+
+      // Check 2 (document filter on desktop): progress line counts what filter shows and equals sum of groups' "N left".
+      await page.locator('[data-pane="toolbar"] button', { hasText: /^Filters/ }).click()
+      const docSelect = page.locator('select[aria-label="Filter by document"]')
+      await docSelect.waitFor({ state: 'visible' })
+      await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Filter by document"] option').length > 2)
+      const docVal = await page.evaluate(() => document.querySelectorAll('select[aria-label="Filter by document"] option')[1]?.getAttribute('value') ?? '')
+      assert.ok(docVal, 'expected a document filter option')
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes('/api/facts') && r.url().includes(`doc=${encodeURIComponent(docVal)}`)),
+        docSelect.selectOption(docVal),
+      ])
+      await page.waitForFunction(total => document.querySelectorAll('.rv-rows li').length < total, pending.length)
+      const docProg = await page.evaluate(() => {
+        const p = document.querySelector('[data-pane="toolbar"] .rv-progress')
+        const spans = p ? [...p.querySelectorAll('span')].filter(s => !s.classList.contains('rv-meter') && getComputedStyle(s).display !== 'none') : []
+        const text = (spans.map(s => s.textContent).join(' ') || p?.textContent || '').replace(/\s+/g, ' ').trim()
+        const groupSum = [...document.querySelectorAll('.rv-group-left')].reduce((n, el) => n + (parseInt(el.textContent ?? '0', 10) || 0), 0)
+        return { text, groupSum }
+      })
+      const docMatch = docProg.text.match(/(\d+)\s+left\b.*·\s*(\d+)\s+in all/i)
+      check('fix 2 (document desktop): progress line counts filtered waiting and equals sum of groups',
+        !!docMatch && Number(docMatch[1]) === docProg.groupSum && Number(docMatch[2]) === pending.length && !/reviewed/i.test(docProg.text),
+        JSON.stringify({ docProg, pendingLen: pending.length }))
+
+      // Check 2 (document filter on phone): one line on 390x844 and equals sum of groups.
+      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: base })
+      try {
+        const cookies = await context.cookies()
+        await phoneCtx.addCookies(cookies)
+        const pPage = await phoneCtx.newPage()
+        await gotoReview(pPage, `/review?doc=${encodeURIComponent(docVal)}`)
+        const phoneProg = await pPage.evaluate(() => {
+          const p = document.querySelector('[data-pane="toolbar"] .rv-progress')
+          const span = p ? [...p.querySelectorAll('span')].find(s => !s.classList.contains('rv-meter') && getComputedStyle(s).display !== 'none') : null
+          const r = span?.getBoundingClientRect()
+          const lh = span ? parseFloat(getComputedStyle(span).lineHeight) || 20 : 20
+          const text = (span?.textContent ?? p?.textContent ?? '').replace(/\s+/g, ' ').trim()
+          const groupSum = [...document.querySelectorAll('.rv-group-left')].reduce((n, el) => n + (parseInt(el.textContent ?? '0', 10) || 0), 0)
+          return { text, groupSum, lines: r ? Math.round(r.height / lh) : 0 }
+        })
+        const pMatch = phoneProg.text.match(/(\d+)\s+left\b.*·\s*(\d+)\s+in all/i)
+        check('fix 2 (document phone): progress line fits one line, counts filtered waiting and equals sum of groups',
+          !!pMatch && Number(pMatch[1]) === phoneProg.groupSum && Number(pMatch[2]) === pending.length && phoneProg.lines === 1 && !/reviewed/i.test(phoneProg.text),
+          JSON.stringify({ phoneProg, pendingLen: pending.length }))
+
+        // Check 9: Phone opening suggestion focuses candidate heading (tabindex -1), Back returns focus to originating row.
+        await gotoReview(pPage, '/review')
+        await pPage.evaluate(() => window.scrollTo({ top: 900, behavior: 'instant' }))
+        const targetId = await pPage.evaluate(() => {
+          const items = [...document.querySelectorAll('.rv-rows li')]
+          const hit = items.find((li) => {
+            const r = li.getBoundingClientRect()
+            return r.top >= 150 && r.bottom <= innerHeight - 100
+          })
+          return hit?.getAttribute('data-id') ?? null
+        })
+        assert.ok(targetId, 'expected a visible row on phone')
+        await pPage.locator(`.rv-rows li[data-id="${targetId}"] .queue-item`).tap()
+        await pPage.locator('[data-pane="decide"]').waitFor({ state: 'visible' })
+        await pPage.waitForFunction(() => document.querySelector('[data-tour="candidate"]')?.getBoundingClientRect().height > 0)
+        // Wait briefly via condition for heading focus to settle (or time out fast on unfixed code).
+        await pPage.waitForFunction(() => {
+          const a = document.activeElement
+          return !!a && !!a.closest('[data-tour="candidate"]') && /^H[1-6]$/.test(a.tagName)
+        }, { timeout: 1000 }).catch(() => {})
+        const focusOpen = await pPage.evaluate(() => {
+          const a = document.activeElement
+          return {
+            tag: a?.tagName ?? null,
+            tabindex: a?.getAttribute('tabindex') ?? null,
+            inCandidate: !!a?.closest('[data-tour="candidate"]'),
+            inHead: !!a?.closest('[data-pane="head"]'),
+          }
+        })
+        check('fix 9 (open): phone opening suggestion focuses candidate heading with tabindex -1',
+          focusOpen.inCandidate && focusOpen.inHead && /^H[1-6]$/.test(focusOpen.tag ?? '') && focusOpen.tabindex === '-1',
+          JSON.stringify(focusOpen))
+
+        await pPage.locator('[data-pane="strip"] button').first().tap()
+        await pPage.locator('.queue-item').first().waitFor({ state: 'visible' })
+        await pPage.waitForFunction(id => {
+          const a = document.activeElement
+          return !!a && a.classList.contains('queue-item') && a.closest('[data-id]')?.getAttribute('data-id') === id
+        }, targetId, { timeout: 1000 }).catch(() => {})
+        const focusBack = await pPage.evaluate(() => {
+          const a = document.activeElement
+          return {
+            tag: a?.tagName ?? null,
+            cls: a?.className ?? '',
+            rowId: a?.closest('[data-id]')?.getAttribute('data-id') ?? null,
+          }
+        })
+        check('fix 9 (back): phone Back returns focus to the row it came from',
+          focusBack.rowId === targetId && focusBack.cls.includes('queue-item'),
+          JSON.stringify({ expected: targetId, focusBack }))
+      } finally { await phoneCtx.close() }
+
+      // Check 5: Group by entity: (a) entity filter shows one group under that entity's name;
+      // (b) names belonging to the same page (title, analysis name, alias) group together under the page's title.
+      // Find a name A that is subject of some pending facts AND object of a different subject's pending fact, plus a distinct subject B.
+      const subjs = new Map()
+      for (const f of pending) {
+        const s = (f.kind === 'claim' && f.speaker ? f.speaker : f.subject)?.trim()
+        if (s) subjs.set(s, (subjs.get(s) ?? 0) + 1)
+      }
+      const pairObj = pending.find(f => f.object && subjs.has(f.object) && f.subject !== f.object)
+      assert.ok(pairObj, 'expected a pending fact whose object is also another fact subject')
+      const nameA = pairObj.object
+      const nameB = [...subjs.keys()].find(n => n.toLowerCase() !== nameA.toLowerCase() && n.toLowerCase() !== pairObj.subject.toLowerCase())
+      assert.ok(nameB, 'expected a second distinct subject name')
+
+      // Ensure an entity page exists for nameA, rename it to a distinct title (pinning nameA), and add nameB as an alias.
+      let entities = await (await api.get('/api/entities')).json()
+      let ent = entities.find(e => e.names.some(n => n.toLowerCase() === nameA.toLowerCase()))
+      if (!ent) {
+        const created = await (await api.post('/api/entities', { data: { name: nameA, kind: 'character' } })).json()
+        ent = { id: created.id, name: nameA }
+      }
+      const pageTitle = `${nameA} (Canonical Title)`
+      const patchRes = await api.patch(`/api/entities/${ent.id}`, { data: { name: pageTitle, aliases: [nameA, nameB] } })
+      assert.ok(patchRes.ok(), `PATCH entity failed: ${patchRes.status()} ${await patchRes.text()}`)
+
+      // 5(a): Open /review?entity=<id> -> one single group under pageTitle, not other people's headers.
+      await gotoReview(page, `/review?entity=${ent.id}`)
+      const grp5a = await page.evaluate(() => {
+        const heads = [...document.querySelectorAll('.rv-group-head')]
+        return {
+          count: heads.length,
+          names: heads.map(h => h.querySelector('.rv-group-name')?.textContent?.trim() ?? ''),
+          rows: document.querySelectorAll('.rv-rows li').length,
+        }
+      })
+      check('fix 5a: entity filter shows one group under that entity’s name',
+        grp5a.count === 1 && grp5a.names[0] === pageTitle && grp5a.rows >= 2,
+        JSON.stringify({ expected: pageTitle, grp5a }))
+
+      // 5(b): Unfiltered /review -> nameA and nameB are grouped together under pageTitle, no separate headers, each candidate once.
+      await gotoReview(page, '/review')
+      const grp5b = await page.evaluate(({ title, a, b }) => {
+        const heads = [...document.querySelectorAll('.rv-group-head')].map(h => ({
+          name: h.querySelector('.rv-group-name')?.textContent?.trim() ?? '',
+          left: parseInt(h.querySelector('.rv-group-left')?.textContent ?? '0', 10) || 0,
+        }))
+        const ids = [...document.querySelectorAll('.rv-rows li[data-id]')].map(li => li.getAttribute('data-id'))
+        return {
+          titleGroup: heads.find(h => h.name === title) ?? null,
+          hasSeparateA: heads.some(h => h.name.toLowerCase() === a.toLowerCase()),
+          hasSeparateB: heads.some(h => h.name.toLowerCase() === b.toLowerCase()),
+          totalRows: ids.length,
+          uniqueRows: new Set(ids).size,
+        }
+      }, { title: pageTitle, a: nameA, b: nameB })
+      const expectedMerged = (subjs.get(nameA) ?? 0) + (subjs.get(nameB) ?? 0)
+      check('fix 5b: title, analysis name and aliases share one group under the page title and each candidate appears once',
+        !!grp5b.titleGroup && grp5b.titleGroup.left >= expectedMerged && !grp5b.hasSeparateA && !grp5b.hasSeparateB && grp5b.totalRows === grp5b.uniqueRows,
+        JSON.stringify({ expectedMerged, grp5b }))
+
+      // Check 8: Wide screens: document name stays in fixed head next to #n and line, with kind chip on same line,
+      // and never scrolls away when a long source text scrolls to the bottom.
+      await page.waitForSelector(`${PANE.source} .passage`)
+      // Pick a candidate whose source is long enough to scroll far down.
+      await page.waitForFunction((sel) => {
+        const s = document.querySelector(sel)
+        return !!s && s.scrollHeight > s.clientHeight + 300
+      }, PANE.source)
+      const headBefore = await page.evaluate((P) => {
+        const head = document.querySelector(P.head)
+        const candHead = head?.querySelector('.cand-head')
+        const pos = candHead?.querySelector('.rv-pos')
+        const doc = candHead?.querySelector('[data-test="head-doc"]')
+        const kind = candHead?.querySelector('[data-test="head-kind"]')
+        const dupKind = head?.querySelector('.fact .row .chip')
+        const srcTitle = document.querySelector(`[data-pane="source"] .rv-src-title`)?.textContent?.trim() ?? ''
+        const hr = head?.getBoundingClientRect()
+        const pr = pos?.getBoundingClientRect()
+        const dr = doc?.getBoundingClientRect()
+        const kr = kind?.getBoundingClientRect()
+        return {
+          srcTitle,
+          docText: doc?.textContent?.trim() ? doc.getAttribute('title') ?? '' : '', // shown short, the full title on hover
+          kindText: kind?.textContent?.trim() ?? '',
+          hasDupKind: !!dupKind && dupKind.textContent?.trim() === kind?.textContent?.trim(),
+          docTop: dr ? Math.round(dr.top) : null,
+          docInHead: !!dr && !!hr && dr.height > 0 && dr.top >= hr.top - 1 && dr.bottom <= hr.bottom + 1,
+          sameLine: !!pr && !!dr && !!kr && Math.abs((pr.top + pr.height / 2) - (dr.top + dr.height / 2)) <= 6 && Math.abs((pr.top + pr.height / 2) - (kr.top + kr.height / 2)) <= 6,
+        }
+      }, PANE)
+      // Scroll source all the way to the bottom.
+      await page.evaluate((sel) => {
+        const s = document.querySelector(sel)
+        if (s) s.scrollTop = s.scrollHeight
+      }, PANE.source)
+      await page.waitForFunction((sel) => {
+        const s = document.querySelector(sel)
+        return !!s && s.scrollTop > 200
+      }, PANE.source)
+      const headAfter = await page.evaluate((P) => {
+        const head = document.querySelector(P.head)
+        const doc = head?.querySelector('[data-test="head-doc"]')
+        const hr = head?.getBoundingClientRect()
+        const dr = doc?.getBoundingClientRect()
+        return {
+          docTop: dr ? Math.round(dr.top) : null,
+          docVisible: !!dr && !!hr && dr.height > 0 && dr.top >= hr.top - 1 && dr.bottom <= hr.bottom + 1,
+        }
+      }, PANE)
+      check('fix 8: wide screen keeps document name in fixed head with #n, line and kind chip on same line',
+        headBefore.docInHead && headBefore.sameLine && !headBefore.hasDupKind && !!headBefore.docText && headBefore.srcTitle.includes(headBefore.docText)
+        && headAfter.docVisible && headAfter.docTop === headBefore.docTop,
+        JSON.stringify({ headBefore, headAfter }))
+
+      // Check 7: Decided rows: no blanket 56px right padding, and "✓ Accepted" / "✕ Rejected" mark is visible (not clipped)
+      // on every decided row, including a 1-line statement that previously wrapped and clipped .q-done.
+      const pickWrapRow = await page.evaluate(() => {
+        const items = [...document.querySelectorAll('.rv-rows li:not(.done)')]
+        let best = null
+        for (const li of items) {
+          if (li.querySelector('.chip.bad')) continue
+          const st = li.querySelector('.q-statement')
+          if (!st) continue
+          const r = st.getBoundingClientRect()
+          const lh = parseFloat(getComputedStyle(st).lineHeight) || 21
+          const lines = Math.round(r.height / lh)
+          const len = (st.textContent ?? '').trim().length
+          // Prefer a 1-line verified row with the longest text (most likely to wrap if 56px padding-right were applied).
+          if (lines === 1 && (!best || len > best.len)) best = { id: li.getAttribute('data-id'), len }
+        }
+        return best
+      })
+      assert.ok(pickWrapRow?.id, 'expected a 1-line verified candidate row')
+      await page.locator(`.rv-rows li[data-id="${pickWrapRow.id}"] .queue-item`).click()
+      await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, pickWrapRow.id)
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/facts/${pickWrapRow.id}/review`) && r.request().method() === 'POST'),
+        page.keyboard.press('a'),
+      ])
+      await page.locator(`.rv-rows li[data-id="${pickWrapRow.id}"].done .q-done`).waitFor({ state: 'attached' })
+
+      // Also reject the next row so we check a decided row WITH Undo too (respecting the 300ms double-tap guard via retry).
+      const rejId = await cardFactId(page)
+      assert.ok(rejId && rejId !== pickWrapRow.id, 'expected next candidate selected after accept')
+      const reasonBtn = page.locator('[data-pane="decide"] .rv-reason').first()
+      for (let attempt = 0; attempt < 10 && !(await reasonBtn.isVisible().catch(() => false)); attempt++) {
+        await page.locator('[data-pane="decide"] button', { hasText: /^Reject/ }).first().click().catch(() => {})
+        if (await reasonBtn.waitFor({ state: 'visible', timeout: 250 }).then(() => true, () => false)) break
+      }
+      await reasonBtn.waitFor({ state: 'visible' })
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/facts/${rejId}/review`) && r.request().method() === 'POST'),
+        reasonBtn.click(),
+      ])
+      await page.locator(`.rv-rows li[data-id="${rejId}"].done .q-undo`).waitFor({ state: 'visible' })
+
+      const decidedCheck = await page.evaluate(({ accId, rejId }) => {
+        const inspect = (id) => {
+          const li = document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"]`)
+          const btn = li?.querySelector('.queue-item')
+          const done = li?.querySelector('.q-done')
+          const undo = li?.querySelector('.q-undo')
+          if (!li || !btn || !done) return null
+          const lr = li.getBoundingClientRect()
+          const dr = done.getBoundingClientRect()
+          const ur = undo?.getBoundingClientRect()
+          return {
+            text: done.textContent?.trim() ?? '',
+            padRight: parseFloat(getComputedStyle(btn).paddingRight),
+            visible: dr.height > 0 && dr.top >= lr.top - 1 && dr.bottom <= lr.bottom + 1,
+            liH: Math.round(lr.height),
+            doneTop: Math.round(dr.top - lr.top),
+            doneBottom: Math.round(dr.bottom - lr.top),
+            hasUndo: !!ur && ur.height > 0,
+            undoFits: !ur || (ur.top >= lr.top - 1 && ur.bottom <= lr.bottom + 1),
+          }
+        }
+        return { acc: inspect(accId), rej: inspect(rejId) }
+      }, { accId: pickWrapRow.id, rejId })
+      check('fix 7: decided rows keep Accepted/Rejected mark visible and reserve room only where Undo is',
+        !!decidedCheck.acc && decidedCheck.acc.visible && decidedCheck.acc.padRight < 30 && /Accepted/.test(decidedCheck.acc.text)
+        && !!decidedCheck.rej && decidedCheck.rej.visible && decidedCheck.rej.padRight < 30 && decidedCheck.rej.hasUndo && decidedCheck.rej.undoFits && /Rejected/.test(decidedCheck.rej.text),
+        JSON.stringify(decidedCheck))
+    } finally { await context.close() }
+  }
+}
+
+// 7. Published canon lock on the redesigned Review page (1280×800 and 390×844).
+// A published passage can be a whole paragraph: with every clash open the tick and Accept stay on screen, and the bar leaves the fact and
+// the text their room (Grok, second review).
+async function longWarning(page, label) {
+  const m = await page.evaluate(async () => {
+    for (const el of document.querySelectorAll('[data-test="review-pub-hit"] .faint')) el.textContent = 'She counted the lanterns along the harbour wall and every one of them was dark. '.repeat(9)
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const seen = (el) => {
+      const r = el?.getBoundingClientRect()
+      if (!r || r.top < 0 || r.bottom > innerHeight + 1) return false
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return !!at && (el.contains(at) || at.contains(el))
+    }
+    return {
+      tick: seen(document.querySelector('[data-test="review-ack-published"]')),
+      accept: seen(document.querySelector('[data-pane="decide"] .rv-accept')),
+      bar: Math.round(document.querySelector('[data-pane="decide"]').getBoundingClientRect().height), height: innerHeight,
+    }
+  })
+  check(`${label}: with long quotes the tick and Accept stay on screen and the bar takes at most 60%`, m.tick && m.accept && m.bar <= m.height * 0.6, JSON.stringify(m))
+}
+
+async function publishedLock() {
+  console.log('\n== published-lock')
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+  const api = context.request
+  const post = async (path, data) => {
+    const r = await api.post(path, { data })
+    assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
+    return r.json()
+  }
+  const uploadDoc = async (name, text, fields) => {
+    const r = await api.post('/api/documents', {
+      multipart: {
+        ...fields,
+        files: { name, mimeType: 'text/markdown', buffer: Buffer.from(text, 'utf8') },
+      },
+    })
+    assert.ok(r.ok(), `POST /api/documents (${name}) -> ${r.status()} ${await r.text()}`)
+    return (await r.json()).results[0].document_id
+  }
+
+  try {
+    await post('/api/auth/signup', { name: 'Editor', email: `review-lock-ed-${run}@probe.test`, password: 'correct horse' })
+    const studio = await post('/api/studios', { name: 'Published Lock Studio' })
+    const proj = await post('/api/projects', { auto_extract: false, name: 'Published Lock Review', studio_id: studio.id, medium: 'prose' })
+
+    const book1Id = await uploadDoc('01-book-one.md', [
+      '# Book One',
+      '',
+      'Mara took a wound to her left shoulder at the harbor.',
+      '',
+      'Nora turned 28 in the spring of Book One.',
+      '',
+      'The census roll listed Nora as 30 years old.',
+      '',
+      'The harbor captain noted Nora was 32 years old.',
+    ].join('\n'), { type: 'works', work_state: 'published' })
+
+    const book2Id = await uploadDoc('02-book-two.md', [
+      '# Book Two',
+      '',
+      'Mara limped from the old wound in her leg.',
+      '',
+      'Nora claimed she was 25 years old at the gate.',
+      '',
+      'Mara rubbed the old wound on her knee.',
+      '',
+      'Mara bandaged the old wound on her wrist.',
+      '',
+      'Mara speaks three languages fluently.',
+      '',
+      'Tarin carries a silver compass in his coat.',
+    ].join('\n'), { type: 'works', work_state: 'draft' })
+
+    // Published locked canon facts: 1 for Mara, 3 for Nora (so one Nora candidate hits 3 published clashes).
+    const fMaraPub = await post('/api/facts', {
+      to: 'canon', document_id: book1Id, quote: 'Mara took a wound to her left shoulder at the harbor.',
+      kind: 'character', subject: 'Mara', predicate: 'wound_location_is', value: 'shoulder',
+      statement: 'Mara was wounded in her shoulder.',
+    })
+    const fNora28 = await post('/api/facts', {
+      to: 'canon', document_id: book1Id, quote: 'Nora turned 28 in the spring of Book One.',
+      kind: 'character', subject: 'Nora', predicate: 'age_is', value: '28', time_from: 'D2', precision: 'exact',
+      statement: 'Nora is 28 years old.',
+    })
+    const fNora30 = await post('/api/facts', {
+      to: 'canon', document_id: book1Id, quote: 'The census roll listed Nora as 30 years old.',
+      kind: 'character', subject: 'Nora', predicate: 'age_is', value: '30', time_from: 'D2', precision: 'exact',
+      statement: 'Nora is 30 years old.', acknowledge_published: [fNora28.id],
+    })
+    const fNora32 = await post('/api/facts', {
+      to: 'canon', document_id: book1Id, quote: 'The harbor captain noted Nora was 32 years old.',
+      kind: 'character', subject: 'Nora', predicate: 'age_is', value: '32', time_from: 'D2', precision: 'exact',
+      statement: 'Nora is 32 years old.', acknowledge_published: [fNora28.id, fNora30.id],
+    })
+
+    // Pending candidates in draft Book Two.
+    const candSingle = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Mara limped from the old wound in her leg.',
+      kind: 'character', subject: 'Mara', predicate: 'wound_location_is', value: 'leg',
+      statement: 'Mara was wounded in her leg.',
+    })
+    const candTriple = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Nora claimed she was 25 years old at the gate.',
+      kind: 'character', subject: 'Nora', predicate: 'age_is', value: '25', time_from: 'D2', precision: 'exact',
+      statement: 'Nora is 25 years old.',
+    })
+    const candEditFix = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Mara rubbed the old wound on her knee.',
+      kind: 'character', subject: 'Mara', predicate: 'wound_location_is', value: 'knee',
+      statement: 'Mara was wounded in her knee.',
+    })
+    const candEditKeep = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Mara bandaged the old wound on her wrist.',
+      kind: 'character', subject: 'Mara', predicate: 'wound_location_is', value: 'wrist',
+      statement: 'Mara was wounded in her wrist.',
+    })
+    const candCleanMara = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Mara speaks three languages fluently.',
+      kind: 'character', subject: 'Mara', predicate: 'speaks', object: 'three languages',
+      statement: 'Mara speaks three languages.',
+    })
+    const candCleanTarin = await post('/api/facts', {
+      to: 'review', document_id: book2Id, quote: 'Tarin carries a silver compass in his coat.',
+      kind: 'character', subject: 'Tarin', predicate: 'item_is', value: 'silver compass',
+      statement: 'Tarin carries a silver compass.',
+    })
+
+    // Sanity check API carries published_contradictions.
+    const pendingList = await (await api.get('/api/facts?status=pending')).json()
+    const apiTriple = pendingList.find(f => f.id === candTriple.id)
+    assert.equal(apiTriple?.published_contradictions?.length, 3, 'expected 3 published contradictions on candTriple')
+
+    // Helper to check warning + Accept visibility inside viewport without scrolling.
+    const checkWarnInView = async (page, label, { expectMore, expectTick }) => {
+      const m = await page.evaluate(() => {
+        const warn = document.querySelector('[data-test="review-published-warning"]')
+        const ack = document.querySelector('[data-test="review-ack-published"]')
+        const more = document.querySelector('[data-test="review-pub-more"]')
+        const acceptBtn = [...document.querySelectorAll('[data-pane="decide"] button')].find(b => /^(Accept|Save & accept)\b/i.test(b.textContent?.trim() ?? ''))
+        const hits = warn ? [...warn.querySelectorAll('[data-test="review-pub-hit"]')] : []
+        const inView = (el) => {
+          if (!el) return false
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 && r.top >= -1 && r.bottom <= innerHeight + 1
+        }
+        return {
+          hasWarn: !!warn,
+          warnInView: inView(warn),
+          warnText: warn?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+          hasAck: !!ack,
+          ackInView: inView(ack),
+          hasMore: !!more,
+          moreText: more?.textContent?.trim() ?? '',
+          hitCount: hits.length,
+          hasAccept: !!acceptBtn,
+          acceptInView: inView(acceptBtn),
+          acceptDisabled: !!acceptBtn?.disabled,
+        }
+      })
+      const sc = await page.evaluate(SCROLLERS)
+      const nested = sc.boxes.filter(b => b.outer)
+      check(`${label}: warning and Accept both visible in viewport without scrolling`,
+        m.hasWarn && m.warnInView && (expectTick ? (m.hasAck && m.ackInView && m.hasAccept && m.acceptInView) : !m.hasAck) && nested.length === 0,
+        JSON.stringify({ m, nested }))
+      if (expectMore) {
+        check(`${label}: 3 clashes shows only first clash plus "and 2 more" toggle`,
+          m.hitCount === 1 && m.hasMore && /and 2 more/i.test(m.moreText),
+          JSON.stringify({ hitCount: m.hitCount, moreText: m.moreText }))
+      }
+      return m
+    }
+
+    // ---- 1. Desktop 1280×800 checks ----
+    const page = await context.newPage()
+    await openReview(page, `/review?fact=${candSingle.id}`)
+
+    // Queue badge on clashing rows, absent on clean rows.
+    const badges = await page.evaluate(({ clashIds, cleanIds }) => {
+      const hasBadge = (id) => {
+        const li = document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"]`)
+        return /Clashes with published/i.test(li?.textContent ?? '')
+      }
+      return { clash: clashIds.map(hasBadge), clean: cleanIds.map(hasBadge) }
+    }, { clashIds: [candSingle.id, candTriple.id, candEditFix.id, candEditKeep.id], cleanIds: [candCleanMara.id, candCleanTarin.id] })
+    check('lock desktop: queue rows carry "Clashes with published" badge only on clashing candidates',
+      badges.clash.every(Boolean) && badges.clean.every(x => !x),
+      JSON.stringify(badges))
+
+    // Group link counts, Bulk accept, and Select mode exclude contradicting candidates with accurate counts.
+    const groupBulk = await page.evaluate(() => {
+      return [...document.querySelectorAll('.rv-group')].map(g => ({
+        name: g.querySelector('.rv-group-name')?.textContent?.trim() ?? '',
+        left: g.querySelector('.rv-group-left')?.textContent?.trim() ?? '',
+        bulk: g.querySelector('.rv-group-bulk')?.textContent?.trim() ?? null,
+      }))
+    })
+    const maraGrp = groupBulk.find(g => g.name === 'Mara')
+    const noraGrp = groupBulk.find(g => g.name === 'Nora')
+    const tarinGrp = groupBulk.find(g => g.name === 'Tarin')
+    check('lock desktop: group "Accept verified (N)" excludes published clashes (Mara=1, Nora=none, Tarin=1)',
+      maraGrp?.bulk === 'Accept verified (1)' && noraGrp?.bulk === null && tarinGrp?.bulk === 'Accept verified (1)',
+      JSON.stringify({ maraGrp, noraGrp, tarinGrp }))
+
+    // Click Mara group "Accept verified (1)" -> lists 1, left out mentions 3 contradicting published canon.
+    const maraBulkBtn = page.locator('.rv-group', { has: page.locator('.rv-group-name', { hasText: /^Mara$/ }) }).locator('.rv-group-bulk')
+    if (await maraBulkBtn.count()) {
+      const pageRight = () => page.evaluate(() => Math.round(document.querySelector('.rv').getBoundingClientRect().right))
+      const rightBefore = await pageRight()
+      await maraBulkBtn.click()
+      await page.locator('dialog[open]').waitFor({ state: 'visible' })
+      const rightOpen = await pageRight()
+      check('lock desktop: the page behind the bulk dialog stays where it was', rightOpen === rightBefore, `${rightBefore} -> ${rightOpen}`)
+      const grpDlg = await page.evaluate(() => ({
+        count: document.querySelectorAll('dialog[open] [data-test="bulk-statement"]').length,
+        text: document.querySelector('dialog[open]')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+      }))
+      check('lock desktop: group bulk dialog lists only 1 clean Mara row and names 3 contradicting published canon as left out',
+        grpDlg.count === 1 && /Mara speaks three languages/i.test(grpDlg.text) && /Left out:.*3\s+candidates?\b.*published canon/i.test(grpDlg.text),
+        JSON.stringify(grpDlg))
+      await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
+      await page.locator('dialog[open]').waitFor({ state: 'detached' })
+    } else {
+      check('lock desktop: group bulk dialog lists only 1 clean Mara row and names 3 contradicting published canon as left out', false, 'no Mara Accept verified button')
+    }
+
+    // Toolbar Bulk accept -> lists only 2 clean candidates, names 4 contradicting published canon as left out.
+    await page.locator('[data-tour="bulk"]').click()
+    await page.locator('dialog[open]').waitFor({ state: 'visible' })
+    const allDlg = await page.evaluate(() => ({
+      count: document.querySelectorAll('dialog[open] [data-test="bulk-statement"]').length,
+      text: document.querySelector('dialog[open]')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+    }))
+    check('lock desktop: toolbar Bulk accept lists only 2 clean rows and names 4 contradicting published canon as left out',
+      allDlg.count === 2 && /Left out:.*4\s+candidates?\b.*published canon/i.test(allDlg.text),
+      JSON.stringify(allDlg))
+    await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
+
+    // Select mode: tick 1 clean + 1 clashing -> dialog accepts only 1 and names 1 left out.
+    await page.locator('[data-pane="toolbar"] button.rv-select').click()
+    await page.locator(`.rv-rows li[data-id="${candCleanMara.id}"] .q-tick input`).check()
+    await page.locator(`.rv-rows li[data-id="${candTriple.id}"] .q-tick input`).check()
+    await page.locator('.rv-selectbar button', { hasText: /^Accept 2/ }).click()
+    await page.locator('dialog[open]').waitFor({ state: 'visible' })
+    const selDlg = await page.evaluate(() => ({
+      count: document.querySelectorAll('dialog[open] [data-test="bulk-statement"]').length,
+      text: document.querySelector('dialog[open]')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+    }))
+    check('lock desktop: Select mode lets clashing row be ticked and names it as left out in dialog',
+      selDlg.count === 1 && /Mara speaks three languages/i.test(selDlg.text) && /Left out:.*1\s+candidate\b.*published canon/i.test(selDlg.text),
+      JSON.stringify(selDlg))
+    await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
+    await page.locator('.rv-selectbar button', { hasText: /^Cancel$/ }).click()
+
+    // Idle single clash at 1280×800: warning + tick + Accept in viewport, Accept disabled, Edit & accept enabled.
+    await page.locator(`.rv-rows li[data-id="${candSingle.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candSingle.id)
+    const mSingle = await checkWarnInView(page, 'lock 1280x800 idle (1 clash)', { expectMore: false, expectTick: true })
+    const editEnabled = await page.locator('[data-pane="decide"] button.rv-editbtn').isEnabled()
+    check('lock 1280x800: Accept is off while unticked and Edit & accept stays open',
+      mSingle.acceptDisabled && editEnabled && /Contradicts published canon/i.test(mSingle.warnText) && /Book One/.test(mSingle.warnText) && /shoulder/.test(mSingle.warnText),
+      JSON.stringify({ acceptDisabled: mSingle.acceptDisabled, editEnabled }))
+
+    // Pressing A key while unticked must NOT accept and must say why (focus tick or show short line).
+    let reviewCallsOnA = 0
+    const onReq = (req) => { if (req.url().includes('/review') && req.method() === 'POST') reviewCallsOnA++ }
+    page.on('request', onReq)
+    await page.locator('[data-tour="candidate"]').focus()
+    await page.keyboard.press('a')
+    await page.waitForTimeout(200)
+    const afterA = await page.evaluate(() => {
+      const ack = document.querySelector('[data-test="review-ack-published"]')
+      const hint = document.querySelector('[data-test="review-pub-ack-hint"]')?.textContent?.trim() ?? ''
+      return { focusedAck: !!ack && document.activeElement === ack, hint }
+    })
+    check('lock 1280x800: A key while unticked refuses silently? No: focuses tick or says why, sends no request',
+      reviewCallsOnA === 0 && (afterA.focusedAck || afterA.hint.length > 0),
+      JSON.stringify({ reviewCallsOnA, afterA }))
+    page.off('request', onReq)
+
+    // Tick enables Accept, and Accept sends acknowledge_published with unique published id.
+    if (mSingle.hasAck) {
+      await page.locator('[data-test="review-ack-published"]').check()
+      const acceptEnabledAfter = await page.locator('[data-pane="decide"] button.rv-accept').isEnabled()
+      check('lock 1280x800: Accept turns on after ticking confirmation', acceptEnabledAfter)
+      let sentBody = null
+      const [revRes] = await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/facts/${candSingle.id}/review`) && r.request().method() === 'POST'),
+        page.locator('[data-pane="decide"] button.rv-accept').click(),
+      ])
+      sentBody = revRes.request().postDataJSON()
+      check('lock 1280x800: Accept sends acknowledge_published with unique published id and succeeds',
+        revRes.status() === 200 && Array.isArray(sentBody?.acknowledge_published) && sentBody.acknowledge_published.length === 1 && sentBody.acknowledge_published[0] === fMaraPub.id,
+        JSON.stringify({ status: revRes.status(), sentBody }))
+      await page.waitForTimeout(350) // let 300ms double-tap guard clear before next open()
+    } else {
+      check('lock 1280x800: Accept turns on after ticking confirmation', false, 'no ack checkbox')
+      check('lock 1280x800: Accept sends acknowledge_published with unique published id and succeeds', false, 'no ack checkbox')
+    }
+
+    // Idle 3 clashes at 1280×800: first clash + "and 2 more" that opens the rest.
+    await page.locator(`.rv-rows li[data-id="${candTriple.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candTriple.id)
+    const mTriple = await checkWarnInView(page, 'lock 1280x800 idle (3 clashes)', { expectMore: true, expectTick: true })
+    if (mTriple.hasMore) {
+      await page.locator('[data-test="review-pub-more"]').click()
+      const expandedHits = await page.locator('[data-test="review-published-warning"] [data-test="review-pub-hit"]').count()
+      check('lock 1280x800: clicking "and 2 more" reveals all 3 clashes', expandedHits === 3, `expandedHits=${expandedHits}`)
+      await longWarning(page, 'lock 1280x800')
+      await page.setViewportSize({ width: 1280, height: 600 })
+      await longWarning(page, 'lock 1280x600')
+      await page.setViewportSize({ width: 1280, height: 800 })
+      // Collapse back for clean state.
+      await page.locator('[data-test="review-pub-more"]').click()
+      // Tick, then switch to another candidate and back -> tick must clear; tick, open Reject, cancel -> tick must clear.
+      await page.locator('[data-test="review-ack-published"]').check()
+      await page.locator(`.rv-rows li[data-id="${candCleanTarin.id}"] .queue-item`).click()
+      await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candCleanTarin.id)
+      await page.locator(`.rv-rows li[data-id="${candTriple.id}"] .queue-item`).click()
+      await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candTriple.id)
+      const clearedOnSwitch = !(await page.locator('[data-test="review-ack-published"]').isChecked())
+      await page.locator('[data-test="review-ack-published"]').check()
+      await page.locator('[data-pane="decide"] button.rv-rejectbtn').click()
+      await page.locator('[data-pane="decide"] button', { hasText: /^Cancel/ }).click()
+      const clearedOnCancel = !(await page.locator('[data-test="review-ack-published"]').isChecked())
+      check('lock state: selecting another candidate or opening/cancelling a form clears the tick', clearedOnSwitch && clearedOnCancel, JSON.stringify({ clearedOnSwitch, clearedOnCancel }))
+    } else {
+      check('lock 1280x800: clicking "and 2 more" reveals all 3 clashes', false, 'no toggle button')
+      check('lock state: selecting another candidate or opening/cancelling a form clears the tick', false, 'no ack checkbox')
+    }
+
+    // Edit that removes the clash saves WITHOUT a tick.
+    await page.locator(`.rv-rows li[data-id="${candEditFix.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candEditFix.id)
+    await page.locator('[data-pane="decide"] button.rv-editbtn').click()
+    await page.locator('#rv-edit').waitFor({ state: 'visible' })
+    const warnInEditOpen = await page.locator('[data-test="review-published-warning"]').count()
+    check('lock edit: pre-edit warning is cleared when opening Edit & accept', warnInEditOpen === 0, `warnInEditOpen=${warnInEditOpen}`)
+    await page.locator('#rv-edit textarea').fill('Mara was wounded in her shoulder.')
+    await page.locator('#rv-edit .rv-triple input').nth(2).fill('shoulder')
+    const [fixRes] = await Promise.all([
+      page.waitForResponse(r => r.url().includes(`/api/facts/${candEditFix.id}/review`) && r.request().method() === 'POST'),
+      page.locator('[data-pane="decide"] button[type="submit"]').click(),
+    ])
+    check('lock edit: edit removing clash saves cleanly without a tick', fixRes.status() === 200, `status=${fixRes.status()}`)
+    await page.waitForTimeout(350) // let the 300ms double-tap guard clear before opening Edit on the next row
+
+    // Edit that keeps a clash warns again; Ctrl+Enter stays off until ticked; editing a field clears warning; ticking then saves.
+    await page.locator(`.rv-rows li[data-id="${candEditKeep.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, candEditKeep.id)
+    await page.locator('[data-pane="decide"] button.rv-editbtn').click()
+    await page.locator('#rv-edit').waitFor({ state: 'visible' })
+    // Ctrl+Enter belongs to the form (and its tick): from the toolbar or the list it must not accept the open candidate.
+    let outsideCalls = 0
+    const onOutside = (req) => { if (req.url().includes('/review') && req.method() === 'POST') outsideCalls++ }
+    page.on('request', onOutside)
+    for (const at of ['.rv-toolbar button', '.rv-rows .queue-item']) {
+      await page.evaluate(sel => document.querySelector(sel).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })), at)
+    }
+    await page.waitForTimeout(250)
+    page.off('request', onOutside)
+    check('lock edit: Ctrl+Enter from the toolbar or the list accepts nothing', outsideCalls === 0, `calls=${outsideCalls}`)
+    await page.locator('#rv-edit textarea').fill('Mara was wounded in her ankle.')
+    await page.locator('#rv-edit .rv-triple input').nth(2).fill('ankle')
+    const [keep409] = await Promise.all([
+      page.waitForResponse(r => r.url().includes(`/api/facts/${candEditKeep.id}/review`) && r.request().method() === 'POST'),
+      page.locator('[data-pane="decide"] button[type="submit"]').click(),
+    ])
+    await page.waitForTimeout(150)
+    const mEditWarn = await checkWarnInView(page, 'lock 1280x800 edit (409)', { expectMore: false, expectTick: true })
+    check('lock edit: edit keeping clash gets 409, shows warning and disables Save & accept',
+      keep409.status() === 409 && mEditWarn.hasWarn && mEditWarn.acceptDisabled,
+      JSON.stringify({ status: keep409.status(), mEditWarn }))
+
+    // Ctrl+Enter while unticked must stay off (no request sent).
+    let ctrlEnterCalls = 0
+    const onCtrlReq = (req) => { if (req.url().includes('/review') && req.method() === 'POST') ctrlEnterCalls++ }
+    page.on('request', onCtrlReq)
+    await page.locator('#rv-edit textarea').focus()
+    await page.keyboard.press('Control+Enter')
+    await page.waitForTimeout(200)
+    check('lock edit: Ctrl+Enter stays off while clash warning is unticked', ctrlEnterCalls === 0, `calls=${ctrlEnterCalls}`)
+    page.off('request', onCtrlReq)
+
+    // Changing any field clears warning and tick.
+    if (mEditWarn.hasWarn) {
+      await page.locator('#rv-edit textarea').fill('Mara was wounded in her left ankle.')
+      await page.waitForTimeout(100)
+      const clearedAfterEdit = (await page.locator('[data-test="review-published-warning"]').count()) === 0
+      check('lock edit: changing a field clears the edit clash warning and tick', clearedAfterEdit)
+      // Submit again -> warns again -> tick -> Ctrl+Enter saves with acknowledge_published.
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/facts/${candEditKeep.id}/review`) && r.request().method() === 'POST'),
+        page.locator('[data-pane="decide"] button[type="submit"]').click(),
+      ])
+      await page.locator('[data-test="review-ack-published"]').waitFor({ state: 'visible' })
+      await page.locator('[data-test="review-ack-published"]').check()
+      const [savedEditRes] = await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/facts/${candEditKeep.id}/review`) && r.request().method() === 'POST'),
+        page.keyboard.press('Control+Enter'),
+      ])
+      const savedBody = savedEditRes.request().postDataJSON()
+      check('lock edit: after ticking, Ctrl+Enter sends acknowledge_published and saves',
+        savedEditRes.status() === 200 && savedBody?.acknowledge_published?.[0] === fMaraPub.id,
+        JSON.stringify({ status: savedEditRes.status(), savedBody }))
+    } else {
+      check('lock edit: changing a field clears the edit clash warning and tick', false, 'no edit warning')
+      check('lock edit: after ticking, Ctrl+Enter sends acknowledge_published and saves', false, 'no edit warning')
+    }
+
+    // ---- 2. Phone 390×844 checks (queue badge + 3 clashes warning & Accept in viewport) ----
+    const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: base })
+    try {
+      await phoneCtx.addCookies(await context.cookies())
+      const pPage = await phoneCtx.newPage()
+      await openReview(pPage)
+      const phoneBadge = await pPage.evaluate((id) => {
+        const li = document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"]`)
+        return /Clashes with published/i.test(li?.textContent ?? '')
+      }, candTriple.id)
+      check('lock 390x844: queue row shows "Clashes with published" badge on phone', phoneBadge)
+      await pPage.locator(`.rv-rows li[data-id="${candTriple.id}"] .queue-item`).tap()
+      await pPage.locator('[data-pane="decide"]').waitFor({ state: 'visible' })
+      await pPage.waitForTimeout(300)
+      await checkWarnInView(pPage, 'lock 390x844 idle (3 clashes)', { expectMore: true, expectTick: true })
+      if (await pPage.locator('[data-test="review-pub-more"]').count()) {
+        await pPage.locator('[data-test="review-pub-more"]').click()
+        await longWarning(pPage, 'lock 390x844')
+      } else check('lock 390x844: long quotes in the warning', false, 'no "and N more" on the phone')
+    } finally { await phoneCtx.close() }
+
+    // ---- 3. Viewer check (1280×800 and 390×844): sees warning without tick ----
+    const invite = await post('/api/team/invites', { role: 'viewer', days: 1 })
+    const viewerCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+    try {
+      const vPost = async (path, data) => {
+        const r = await viewerCtx.request.post(path, { data })
+        assert.ok(r.ok(), `viewer ${path} -> ${r.status()} ${await r.text()}`)
+        return r.json()
+      }
+      await vPost('/api/auth/signup', { name: 'Viewer', email: `review-lock-vw-${run}@probe.test`, password: 'correct horse' })
+      await vPost(`/api/invites/${invite.token}/accept`, {})
+      await vPost(`/api/projects/${proj.id}/switch`, {})
+      const vPage = await viewerCtx.newPage()
+      await openReview(vPage, `/review?fact=${candTriple.id}`)
+      const vDesk = await checkWarnInView(vPage, 'lock viewer 1280x800', { expectMore: true, expectTick: false })
+      check('lock viewer 1280x800: sees warning without tick and sees View only',
+        vDesk.hasWarn && !vDesk.hasAck && /View only/i.test((await vPage.locator('[data-pane="decide"]').textContent()) ?? ''))
+
+      // Viewer on 390x844 phone.
+      const vPhoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: base })
+      try {
+        await vPhoneCtx.addCookies(await viewerCtx.cookies())
+        const vpPage = await vPhoneCtx.newPage()
+        await vpPage.goto(`/review?c=${candTriple.id}`)
+        await vpPage.locator('[data-pane="decide"]').waitFor({ state: 'visible' })
+        await vpPage.waitForLoadState('networkidle')
+        await vpPage.evaluate(() => document.fonts?.ready).catch(() => {})
+        await vpPage.waitForTimeout(250)
+        await checkWarnInView(vpPage, 'lock viewer 390x844', { expectMore: true, expectTick: false })
+      } finally { await vPhoneCtx.close() }
+    } finally { await viewerCtx.close() }
+  } finally { await context.close() }
+}
+
 try {
-  for (const screen of selected) {
-    try { await scenario(screen) } catch (e) { failed++; console.log(`FAIL ${screen.name} scenario threw — ${e.message}`) }
+  if (only.has('desktop')) {
+    await desktop({ width: 1280, height: 800 }, { full: true, short: false })
+    await desktop({ width: 1280, height: 600 }, { full: false, short: true })
+    await desktop({ width: 1440, height: 900 }, { full: false, short: false })
+    await desktop({ width: 840, height: 900 }, { full: false, short: false })
   }
-  if (runBulkFlags) {
-    try { await bulkFlagsScenario() } catch (e) { failed++; console.log(`FAIL bulk-flags scenario threw — ${e.message}`) }
+  if (only.has('nesting')) {
+    await nesting([[360, 800, true], [412, 915, true], [840, 900, false], [1280, 800, false], [1280, 600, false], [1440, 900, false]])
   }
+  if (only.has('phone')) {
+    await phone({ width: 360, height: 800 })
+    await phone({ width: 412, height: 915 })
+  }
+  if (only.has('kept')) await kept()
+  if (only.has('bulk-flags')) await bulkFlags()
+  if (only.has('fixes')) await fixes()
+  if (only.has('published-lock')) await publishedLock()
+} catch (e) {
+  failed++
+  console.log(`FAIL ${e.stack ?? e}`)
 } finally {
   await browser.close()
 }
-console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed')
+console.log(failed ? `\n${failed} check(s) failed` : '\nreview-view-probe: all checks passed')
 process.exit(failed ? 1 : 0)

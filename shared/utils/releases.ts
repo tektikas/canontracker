@@ -25,6 +25,15 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.16',
+    date: '2026-12-22',
+    items: [
+      { title: 'A new Review page', text: 'The list, the text and your decision each have their own place. On a computer the page stays still and nothing jumps after you decide.' },
+      { title: 'Suggestions by entity', text: 'Everything waiting about one person, place or thing now stands together, with how many are left.' },
+      { title: 'Review on a phone', text: 'The list and the suggestion are two simple views. Back takes you to the same place in the list.' },
+    ],
+  },
+  {
     version: '1.1.15',
     date: '2026-12-22',
     items: [
