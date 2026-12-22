@@ -9,6 +9,7 @@ import { readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -37,6 +38,7 @@ const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Probe
 const project = (await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Probe Pass', studio_id: studio.id } })).data
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const pending = (await ada('/api/facts?status=pending')).data
+await notTheSame((path, body) => ada(path, { method: 'POST', body }), pending)
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
 await ada('/api/conflicts/scan', { method: 'POST' })
 const canon = (await ada('/api/facts?status=canon')).data

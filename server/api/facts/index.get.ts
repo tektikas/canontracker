@@ -8,6 +8,9 @@ const STATUSES = ['pending', 'canon', 'rejected', 'superseded']
 // same list as the Review banner's count and what Re-phrase sends (notInLanguage); read-only, every member.
 // ?timeline=main|<timeline id>: the facts that timeline sees (its own and its shared history; server/utils/timelines.ts). Every
 // fact carries timeline_id (where it lives), so a page can tell shared history from the timeline's own.
+// Pending rows carry dup_with: the ids of the other pending candidates the possible-duplicate rule offers for it
+// (shared/utils/duplicates.ts, server/utils/merge-candidates.ts), minus the pairs a person called "Not the same"; [] when none.
+// Every row carries merged_into ({ id, statement, status } of the candidate a person merged it into, else null).
 export default defineEventHandler((event) => {
   const q = getQuery(event)
   const status = String(q.status ?? 'canon')
@@ -74,6 +77,7 @@ export default defineEventHandler((event) => {
   const runs = entityRunsOf(facts)
   // Pending candidates: cheap check against locked published canon (short-circuits to [] when no published Works exist).
   const pubCtx = status === 'pending' ? lockedCanonContext() : null
+  const survivors = mergedInto(facts as (typeof facts[number] & { merged_into?: string | null })[])
   const withProposal = facts.map((f) => {
     let published_contradictions: PublishedContradiction[] = []
     if (status === 'pending' && pubCtx) {
@@ -87,10 +91,14 @@ export default defineEventHandler((event) => {
     }
     return {
       ...f,
+      merged_into: survivors.get(f.id) ?? null,
       ...(status === 'pending' ? { published_contradictions } : {}),
       entity_proposal: f.origin.startsWith('entity:') ? proposals.get(f.origin.slice(7)) ?? null : null,
       entity_run: runs.get(f.id) ?? null,
     }
   })
-  return status === 'pending' ? withCritic(withProposal) : withProposal.map(f => ({ ...f, critic: null }))
+  if (status !== 'pending') return withProposal.map(f => ({ ...f, critic: null }))
+  const narrowed = where.length > 1 || !!inOther
+  const dups = duplicateSuggestions(timeline, narrowed ? undefined : { rows: facts as unknown as NonNullable<Parameters<typeof duplicateSuggestions>[1]>['rows'], view })
+  return withCritic(withProposal).map(f => ({ ...f, dup_with: dups.get(f.id) ?? [] }))
 })

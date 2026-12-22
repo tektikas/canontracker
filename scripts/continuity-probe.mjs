@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -46,6 +47,7 @@ check('create project', (await a('/api/projects', { method: 'POST', body: { auto
 check('load ashbell-pass', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 check('recorded mode', (await a('/api/stats')).data.model.mode, 'mock')
 const pending = (await a('/api/facts?status=pending')).data
+await notTheSame((path, body) => a(path, { method: 'POST', body }), pending)
 await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })
 const canon = (await a('/api/facts?status=canon')).data
 const watch = canon.find(f => f.statement === WATCH)

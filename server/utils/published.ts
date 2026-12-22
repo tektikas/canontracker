@@ -637,6 +637,79 @@ export function conflictPrecedence(left: FactWithEvidence, right: FactWithEviden
   }
 }
 
+// --- Changed before publishing: accepted facts the published text has no quote for ---------------------------------------------
+
+const LATEST_OF = (d: string, l: string) => `join documents ${l} on ${l}.project_id = ${d}.project_id and ${l}.filename = ${d}.filename
+      and ${l}.version = (select max(x.version) from documents x where x.project_id = ${d}.project_id and x.filename = ${d}.filename)`
+
+/** The ONE rule for "which facts": canon facts that cite one of the documents `filenames` (published, or about to be) only with
+ * earlier wording ('prior_source'), so publishing doesn't lock them. Left out:
+ * - a fact any published Works document (or one of `filenames`) has a supporting quote for: it is locked;
+ * - a fact a person said this version of the document doesn't state (evidence.absent_version; the next version asks again);
+ * - the added side of an active "from here on" link whose published side cites the same document: that text says the other one.
+ * Derived on every read, never stored. */
+export function unquotedFacts(filenames: string[], projectId = pid()): string[] {
+  if (!filenames.length) return []
+  return (useDb().prepare(`
+    select distinct f.id, f.rowid from facts f
+    join evidence e on e.fact_id = f.id and e.verified = 1 and e.repinned_to is null and e.support = 'prior_source'
+    join documents d on d.id = e.document_id
+    ${LATEST_OF('d', 'l')}
+    where f.project_id = ?1 and f.status = 'canon' and d.filename in (select value from json_each(?2))
+      and coalesce(e.absent_version, 0) < l.version
+      and not exists (
+        select 1 from evidence e2 join documents d2 on d2.id = e2.document_id
+        ${LATEST_OF('d2', 'l2')}
+        where e2.fact_id = f.id and e2.verified = 1 and e2.repinned_to is null and coalesce(e2.support, 'supports') != 'prior_source'
+          and ((l2.type = 'works' and l2.work_state = 'published') or d2.filename in (select value from json_each(?2))))
+      and not exists (
+        select 1 from fact_overrides o join evidence pe on pe.fact_id = o.published_fact_id and pe.verified = 1 and pe.repinned_to is null
+        join documents pd on pd.id = pe.document_id
+        where o.project_id = ?1 and o.ended_at is null and o.new_fact_id = f.id and pd.filename = d.filename)
+    order by f.rowid`).all(projectId, JSON.stringify(filenames)) as { id: string }[]).map(r => r.id)
+}
+
+/** `input` word for word in the latest version of one of the published `sources` (findQuotePassage), else 422 QUOTE_NOT_IN_PUBLISHED. */
+export function requirePublishedQuote(sources: Pick<PublishedSource, 'document_id' | 'title'>[], input: string) {
+  const { document_id, title } = sources[0]!
+  const refuse = (message: string) => createError({ statusCode: 422, statusMessage: 'QUOTE_NOT_IN_PUBLISHED', message, data: { code: 'QUOTE_NOT_IN_PUBLISHED', published_source: { document_id, title } } })
+  if (!input) throw refuse(`Paste the exact quote from “${title}” that shows the published wording, then try again.`)
+  for (const doc of sources) {
+    const passages = useDb().prepare('select * from passages where document_id = ? order by ordinal').all(doc.document_id) as unknown as PassageRow[]
+    const hit = findQuotePassage(passages, input)
+    if (hit) return { doc, passage: hit.passage, quote: hit.quote }
+  }
+  throw refuse(`Those words were not found word for word in the latest version of “${title}”. Copy the exact words from one paragraph and try again.`)
+}
+
+/** A person's answer about one fact on `doc`'s list (unquotedFacts), inside the caller's write transaction. A quote becomes a
+ * verified citation of the latest version, so the fact is locked from then on; `absent` ("The text doesn't say this") leaves the
+ * fact as it is and off the list for this version. */
+export function answerUnquotedFact(doc: DocumentRow, factId: string, answer: { quote: string } | { absent: true }) {
+  const db = useDb()
+  const latest = latestDocument(doc.filename)!
+  if (!isPublishedSource(latest)) throw createError({ statusCode: 409, statusMessage: 'NOT_PUBLISHED', message: `“${latest.title}” is not published, so its facts are not protected yet.` })
+  const fact = getFact(factId)
+  if (!unquotedFacts([doc.filename]).includes(factId)) throw createError({ statusCode: 409, statusMessage: 'NOT_LISTED', message: 'This fact no longer needs a quote from this text. Reload the page to see the current list.' })
+  const where = { document_id: latest.id, title: latest.title, filename: latest.name, version: latest.version, statement: fact.statement }
+  if ('absent' in answer) {
+    if (doc.id !== latest.id) throw createError({ statusCode: 409, statusMessage: 'OLD_VERSION', message: `This is v${doc.version}; open the latest version (v${latest.version}) to say what its text doesn’t hold.` })
+    db.prepare(`update evidence set absent_version = ? where fact_id = ? and support = 'prior_source' and repinned_to is null
+      and document_id in (select id from documents where project_id = ? and filename = ?)`).run(latest.version, factId, pid(), doc.filename)
+    audit('citation.published_absent', 'fact', factId, where)
+    return { fact_id: factId, absent: true as const }
+  }
+  const { passage, quote } = requirePublishedQuote([{ document_id: latest.id, title: latest.title }], answer.quote)
+  // One current citation per fact, passage and quote (as a re-pin): the earlier wording's own words, when they state the new one too.
+  const there = (db.prepare('select id, quote from evidence where fact_id = ? and passage_id = ? and verified = 1 and repinned_to is null order by rowid').all(factId, passage.id) as { id: string, quote: string }[])
+    .find(e => foldQuoteText(e.quote).str === foldQuoteText(quote).str)
+  const evidenceId = there?.id ?? newId('ev')
+  if (there) db.prepare(`update evidence set support = 'supports' where id = ?`).run(evidenceId)
+  else db.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, 'supports', ?)`).run(evidenceId, factId, latest.id, passage.id, quote, pid())
+  audit('citation.published_added', 'fact', factId, { ...where, quote: there?.quote ?? quote, passage_id: passage.id, evidence_id: evidenceId })
+  return { fact_id: factId, evidence_id: evidenceId, quote: there?.quote ?? quote }
+}
+
 // --- Unpublishing helper ----------------------------------------------------------------------------------------------------
 
 /** How many canon facts would lose their published protection if `filenames` are unpublished (i.e. currently locked by a

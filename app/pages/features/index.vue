@@ -25,7 +25,7 @@ useMarketingSeo({ title: 'Features', description: 'Canon and review, conflicts a
 
       <section class="planned">
         <h2>On the roadmap, not built yet</h2>
-        <p>Branching canon for player choices, project-level access, episodes and reveals for series, game script formats (Ink, Yarn Spinner, articy:draft, Twine) and a translation glossary. We list them here so you know what isn’t there today.</p>
+        <p>Timeline branches that join up again after a player’s choice, project-level access, episodes and reveals for series, choices and variables read from game scripts (Ink and Yarn files import as plain text today; articy:draft and Twine don’t) and a translation glossary. We list them here so you know what isn’t there today.</p>
       </section>
     </div>
 

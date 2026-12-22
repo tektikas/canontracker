@@ -8,7 +8,7 @@ export function typeFields({ type, state, kind }: TypeChoice) {
   return { type }
 }
 
-export interface TypePreview { documents: number, changing: number, unchanged: number, resuming: number, closing: number, keeping: number, canon_citing: number, reading: number, not_read: number, role_changing: number, unpublishing?: number, unprotecting_facts?: number }
+export interface TypePreview { documents: number, changing: number, unchanged: number, resuming: number, closing: number, keeping: number, canon_citing: number, reading: number, not_read: number, role_changing: number, unpublishing?: number, unprotecting_facts?: number, unquoted_facts?: number }
 export interface TypeChange {
   documents: number, failed: number, closed: number
   changed: { id: string, title: string, outcome: string, reason?: string, from: 'canon' | 'reference', to: 'canon' | 'reference', kind_to: string, type_to: LibraryType, state_to: WorkState | null, closed: number, read?: boolean, extraction?: { status: string, queued_at: string } }[]

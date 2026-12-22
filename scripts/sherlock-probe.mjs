@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
@@ -95,6 +96,7 @@ check('one candidate blocked: its quote is not verbatim in its source', unverifi
 step(2)
 t = Date.now()
 const skipped = []
+await notTheSame((path, body) => a(path, { method: 'POST', body }), pending)
 for (let i = 0; i < pending.length; i += 500) {
   const r = (await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.slice(i, i + 500).map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
   skipped.push(...r.skipped)

@@ -32,7 +32,7 @@
 //    the warning without the tick.
 //
 // Needs Playwright (playwright-core) and Chromium; neither found = one SKIP line and exit 0 (exit 1 with REVIEW_VIEW_REQUIRED=1).
-// REVIEW_VIEW_ONLY=desktop,nesting,phone,kept,bulk-flags,fixes,published-lock narrows the run (a filter matching nothing fails).
+// REVIEW_VIEW_ONLY=desktop,nesting,phone,kept,bulk-flags,fixes,published-lock,dup-merge narrows the run (a filter matching nothing fails).
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
@@ -43,8 +43,8 @@ import { criticFlag } from '../shared/utils/review.ts'
 const base = process.argv[2] ?? 'http://localhost:3000'
 const shots = process.argv[3]
 const run = Date.now().toString(36)
-const only = new Set((process.env.REVIEW_VIEW_ONLY || 'desktop,nesting,phone,kept,bulk-flags,fixes,published-lock').split(',').map(s => s.trim()).filter(Boolean))
-const KNOWN = new Set(['desktop', 'nesting', 'phone', 'kept', 'bulk-flags', 'fixes', 'published-lock'])
+const only = new Set((process.env.REVIEW_VIEW_ONLY || 'desktop,nesting,phone,kept,bulk-flags,fixes,published-lock,dup-merge').split(',').map(s => s.trim()).filter(Boolean))
+const KNOWN = new Set(['desktop', 'nesting', 'phone', 'kept', 'bulk-flags', 'fixes', 'published-lock', 'dup-merge'])
 
 function findPlaywright() {
   const tries = [() => createRequire(import.meta.url)('playwright-core'), () => createRequire(import.meta.url)('playwright')]
@@ -1663,6 +1663,310 @@ async function publishedLock() {
   } finally { await context.close() }
 }
 
+// ---------------------------------------------------------------------------------------------------------- 9. Dup merge UI
+async function dupMerge() {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+  try {
+    const api = context.request
+    const post = async (path, data) => {
+      const r = await api.post(path, { data })
+      assert.ok(r.ok(), `${path} -> ${r.status()} ${await r.text()}`)
+      return r.json()
+    }
+    const saveDoc = async (title, content, { type = 'works', work_state = 'draft' } = {}) => {
+      const d = await post('/api/drafts', { title, content, kind: 'scene' })
+      return post(`/api/drafts/${d.id}/save`, { type, ...(type === 'works' ? { work_state } : {}) })
+    }
+    await post('/api/auth/signup', { name: 'Merge UI', email: `review-dup-${run}@probe.test`, password: 'correct horse' })
+    const studio = await post('/api/studios', { name: 'Dup UI Studio' })
+    const proj = await post('/api/projects', { name: 'Dup UI', studio_id: studio.id, medium: 'prose', auto_extract: false })
+
+    const docPub = await saveDoc('Published Book', 'Mira has grey eyes in the portrait.', { type: 'works', work_state: 'published' })
+    const docDraft = await saveDoc('Draft Chapter', [
+      'Cagri Isik lives in the old observatory on the hill.',
+      'Cagri Isik resides in the old observatory at dusk.',
+      'Cagri Isik stays in the old observatory on the ridge.',
+      'Cagri Isik carries a brass astrolabe.',
+      'Mira has brown eyes in the lantern light.',
+      'Mira has dark brown eyes by the harbour.',
+      'Tarin forged the iron key before winter.',
+      'Tarin made the iron key before winter.',
+    ].join('\n\n'), { type: 'works', work_state: 'draft' })
+
+    // Published canon fact for badge priority & Merge and accept published clash check.
+    await post('/api/facts', { to: 'canon', document_id: docPub.document_id, quote: 'Mira has grey eyes in the portrait.', kind: 'character', subject: 'Mira', predicate: 'eye_colour_is', object: 'grey', statement: 'Mira has grey eyes.' })
+
+    // 3 mutually-duplicate candidates about Cagri (so "and 1 more" shows!), 1 clean Cagri candidate (for bulk accept count),
+    // 2 duplicate Mira candidates that ALSO clash with published canon (Clashes badge must win over Duplicate?),
+    // and 2 duplicate Tarin candidates (for Edit the wording + Merge and accept + Rejected view).
+    const c1 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Cagri Isik lives in the old observatory on the hill.', kind: 'event', subject: 'Cagri Isik', predicate: 'located_at', object: 'observatory', statement: 'Cagri Isik lives in the observatory.' })
+    const c2 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Cagri Isik resides in the old observatory at dusk.', kind: 'event', subject: 'Cagri Isik', predicate: 'located_at', object: 'observatory', time_from: 'D3 19:00', statement: 'Cagri Isik resides in the observatory.' })
+    const c3 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Cagri Isik stays in the old observatory on the ridge.', kind: 'event', subject: 'Cagri Isik', predicate: 'located_at', object: 'old observatory', statement: 'Cagri Isik stays in the old observatory.' })
+    const cClean = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Cagri Isik carries a brass astrolabe.', kind: 'character', subject: 'Cagri Isik', predicate: 'carries', object: 'brass astrolabe', statement: 'Cagri Isik carries a brass astrolabe.' })
+    const mPub1 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Mira has brown eyes in the lantern light.', kind: 'character', subject: 'Mira', predicate: 'eye_colour_is', object: 'brown', statement: 'Mira has brown eyes.' })
+    const mPub2 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Mira has dark brown eyes by the harbour.', kind: 'character', subject: 'Mira', predicate: 'eye_colour_is', object: 'dark brown', statement: 'Mira has dark brown eyes.' })
+    const t1 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Tarin forged the iron key before winter.', kind: 'event', subject: 'Tarin', predicate: 'forged', object: 'iron key', statement: 'Tarin forged the iron key.' })
+    const t2 = await post('/api/facts', { to: 'review', document_id: docDraft.document_id, quote: 'Tarin made the iron key before winter.', kind: 'event', subject: 'Tarin', predicate: 'forged', object: 'iron key', statement: 'Tarin made the iron key.' })
+
+    const shot = async (p, name) => {
+      if (!shots) return
+      mkdirSync(shots, { recursive: true })
+      await p.screenshot({ path: join(shots, name) })
+    }
+    const setTheme = async (p, theme) => {
+      await p.evaluate((t) => { document.documentElement.dataset.theme = t }, theme)
+      await p.waitForTimeout(100)
+    }
+
+    const page = await context.newPage()
+    await openReview(page, `/review?fact=${c1.id}`)
+
+    // 1. Queue badge & badge priority: Duplicate? on c1, Clashes with published wins on mPub1 (no Duplicate? there).
+    const badges = await page.evaluate(([idC1, idMPub]) => {
+      const hasDup = id => !!document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"] [data-test="queue-dup-badge"]`)
+      const hasPub = id => !!document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"] [data-test="queue-published-badge"]`)
+      return { c1Dup: hasDup(idC1), mPubDup: hasDup(idMPub), mPubPub: hasPub(idMPub) }
+    }, [c1.id, mPub1.id])
+    check('dup 1280: quiet Duplicate? badge on duplicate row; Clashes badge wins over Duplicate?',
+      badges.c1Dup && badges.mPubPub && !badges.mPubDup, JSON.stringify(badges))
+
+    // 2. Candidate head line: "May say the same as #N: ..." + "and 1 more" + Compare + Not the same; no nested scrollers.
+    const head = await page.evaluate(() => {
+      const el = document.querySelector('[data-test="dup-line"]')
+      return {
+        text: el?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        hasCompare: !!document.querySelector('[data-test="dup-compare"]'),
+        hasDismiss: !!document.querySelector('[data-test="dup-dismiss"]'),
+        scrollers: (() => {
+          const out = []
+          const scrolls = (n) => /(auto|scroll)/.test(getComputedStyle(n).overflowY + getComputedStyle(n).overflowX) && (n.scrollHeight > n.clientHeight + 1)
+          for (const n of document.querySelectorAll('body *')) {
+            if (n.closest('.sidebar') || n.closest('dialog[open]') || !scrolls(n)) continue
+            for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) if (scrolls(p)) { out.push(n.className); break }
+          }
+          return out
+        })(),
+      }
+    })
+    check('dup 1280: candidate head shows "May say the same as #N: …", "and 1 more", Compare and Not the same, zero nested scrollers',
+      /May say the same as #\d+:/i.test(head.text) && /and 1 more/i.test(head.text) && head.hasCompare && head.hasDismiss && head.scrollers.length === 0,
+      JSON.stringify(head))
+
+    await shot(page, 'dup-head-1280-light.png')
+    await setTheme(page, 'dark')
+    await shot(page, 'dup-head-1280-dark.png')
+    await setTheme(page, 'light')
+
+    // 3. Bulk accept leaves out duplicate candidates & names them in Left out; Not the same brings them back in.
+    const cagriBulk = page.locator('.rv-group', { has: page.locator('.rv-group-name', { hasText: /Cagri Isik/ }) }).locator('.rv-group-bulk')
+    check('dup 1280: Cagri group Accept verified counts only the 1 non-duplicate row',
+      /Accept verified \(1\)/.test((await cagriBulk.textContent()) ?? ''), await cagriBulk.textContent())
+    await cagriBulk.click()
+    await page.locator('dialog[open]').waitFor({ state: 'visible' })
+    const bulkText = (await page.locator('dialog[open]').textContent())?.replace(/\s+/g, ' ').trim() ?? ''
+    check('dup 1280: bulk dialog lists 1 clean Cagri row and names 3 possible duplicates in Left out',
+      (await page.locator('dialog[open] [data-test="bulk-statement"]').count()) === 1 && /Left out:.*3\s+possible duplicates?/i.test(bulkText),
+      bulkText)
+    // M key must NOT open Compare while another dialog is open!
+    await page.keyboard.press('m')
+    await page.waitForTimeout(150)
+    check('dup 1280: M key does not open Compare while bulk dialog is open', (await page.locator('[data-test="merge-compare"]').count()) === 0)
+    await page.locator('dialog[open] button', { hasText: /^Cancel$/ }).click()
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
+
+    // 4. Key M opens Compare; Esc closes it; side by side at 1280 (>= 900 px), stacked at 840 (< 900 px); nothing preselected.
+    await page.locator('[data-tour="candidate"]').focus()
+    await page.keyboard.press('m')
+    await page.locator('dialog[open] [data-test="merge-compare"]').waitFor({ state: 'visible' })
+    const cmp1280 = await page.evaluate(() => {
+      const dlg = document.querySelector('dialog[open]')
+      const a = dlg?.querySelector('[data-test="merge-side-a"]')?.getBoundingClientRect()
+      const b = dlg?.querySelector('[data-test="merge-side-b"]')?.getBoundingClientRect()
+      const mergeBtn = dlg?.querySelector('[data-test="merge-submit"]')
+      const acceptBtn = dlg?.querySelector('[data-test="merge-accept"]')
+      const text = dlg?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      return {
+        sideBySide: !!a && !!b && Math.abs(a.top - b.top) < 12 && a.right <= b.left + 2,
+        mergeDisabled: !!mergeBtn?.disabled,
+        acceptDisabled: !!acceptBtn?.disabled,
+        hasExplain: /Both quotes stay with the one you keep\. The other goes to Rejected and can be reopened\./.test(text),
+        hasDiff: /Differs|Time:/i.test(text),
+        hasKeepButtons: !!dlg?.querySelector('[data-test="keep-a"]') && !!dlg?.querySelector('[data-test="keep-b"]'),
+      }
+    })
+    check('dup 1280: Compare dialog side-by-side, nothing chosen beforehand, plain explanation and diff shown',
+      cmp1280.sideBySide && cmp1280.mergeDisabled && cmp1280.acceptDisabled && cmp1280.hasExplain && cmp1280.hasDiff && cmp1280.hasKeepButtons,
+      JSON.stringify(cmp1280))
+
+    await shot(page, 'dup-compare-1280-light.png')
+    await setTheme(page, 'dark')
+    await shot(page, 'dup-compare-1280-dark.png')
+    await setTheme(page, 'light')
+
+    // Below 900 px (840x900) stacked vertically.
+    await page.setViewportSize({ width: 840, height: 900 })
+    await page.waitForTimeout(150)
+    const stacked840 = await page.evaluate(() => {
+      const a = document.querySelector('dialog[open] [data-test="merge-side-a"]')?.getBoundingClientRect()
+      const b = document.querySelector('dialog[open] [data-test="merge-side-b"]')?.getBoundingClientRect()
+      return !!a && !!b && b.top >= a.bottom - 2
+    })
+    check('dup 840: Compare dialog stacks below 900 px', stacked840)
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    // Esc closes Compare.
+    await page.keyboard.press('Escape')
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
+    check('dup 1280: Esc closes Compare', (await page.locator('dialog[open]').count()) === 0)
+
+    // 5. Merge keeping side A -> absorbed row stays in place marked "Merged into #N" with Undo (= Reopen); Undo restores it.
+    await page.locator('[data-test="dup-compare"]').click()
+    await page.locator('dialog[open] [data-test="merge-compare"]').waitFor({ state: 'visible' })
+    await page.locator('dialog[open] [data-test="keep-a"]').click()
+    check('dup 1280: choosing Keep this wording enables Merge and Merge and accept',
+      await page.locator('dialog[open] [data-test="merge-submit"]').isEnabled() && await page.locator('dialog[open] [data-test="merge-accept"]').isEnabled())
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/facts/merge') && r.request().method() === 'POST'),
+      page.locator('dialog[open] [data-test="merge-submit"]').click(),
+    ])
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
+    await page.waitForTimeout(250)
+    const afterMerge = await page.evaluate((absorbId) => {
+      const li = document.querySelector(`.rv-rows li[data-id="${CSS.escape(absorbId)}"]`)
+      return {
+        text: li?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        hasUndo: !!li?.querySelector('.q-undo button'),
+      }
+    }, c2.id)
+    check('dup 1280: absorbed row stays in place marked "Merged into #N" with Undo',
+      /Merged into #\d+/.test(afterMerge.text) && afterMerge.hasUndo, JSON.stringify(afterMerge))
+    await shot(page, 'dup-after-1280-light.png')
+    await setTheme(page, 'dark')
+    await shot(page, 'dup-after-1280-dark.png')
+    await setTheme(page, 'light')
+
+    // Click Undo -> reopens absorbed row!
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes(`/api/facts/${c2.id}/reopen`) && r.request().method() === 'POST'),
+      page.locator(`.rv-rows li[data-id="${c2.id}"] .q-undo button`).click(),
+    ])
+    await page.waitForTimeout(250)
+    const afterUndo = await page.evaluate((id) => !document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"].done`), c2.id)
+    check('dup 1280: Undo (= Reopen) brings absorbed row back to waiting', afterUndo)
+
+    // 6. "Not the same" on Tarin pair brings both back into bulk accept.
+    await page.locator(`.rv-rows li[data-id="${t1.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, t1.id)
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/facts/duplicates/dismiss') && r.request().method() === 'POST'),
+      page.locator('[data-test="dup-dismiss"]').click(),
+    ])
+    await page.waitForTimeout(250)
+    const tarinAfterDismiss = await page.evaluate((id) => {
+      const grp = [...document.querySelectorAll('.rv-group')].find(g => /Tarin/.test(g.querySelector('.rv-group-name')?.textContent ?? ''))
+      return {
+        bulk: grp?.querySelector('.rv-group-bulk')?.textContent?.trim() ?? null,
+        hasDupLine: !!document.querySelector('[data-test="dup-line"]'),
+        hasDupBadge: !!document.querySelector(`.rv-rows li[data-id="${CSS.escape(id)}"] [data-test="queue-dup-badge"]`),
+      }
+    }, t1.id)
+    check('dup 1280: Not the same clears duplicate line/badge and brings both Tarin rows back into Accept verified (2)',
+      tarinAfterDismiss.bulk === 'Accept verified (2)' && !tarinAfterDismiss.hasDupLine && !tarinAfterDismiss.hasDupBadge,
+      JSON.stringify(tarinAfterDismiss))
+
+    // 7. "Edit the wording" in Compare opens the page's existing #rv-edit form (no second form), then Merge and accept -> Rejected view says "Merged into: …" and canon quotes stay.
+    await page.locator(`.rv-rows li[data-id="${c1.id}"] .queue-item`).click()
+    await page.waitForFunction(id => document.querySelector('[data-tour="candidate"]')?.getAttribute('data-fact') === id, c1.id)
+    await page.locator('[data-test="dup-compare"]').click()
+    await page.locator('dialog[open] [data-test="merge-compare"]').waitFor({ state: 'visible' })
+    await page.locator('dialog[open] [data-test="keep-a"]').click()
+    await page.locator('dialog[open] [data-test="merge-edit-wording"]').click()
+    await page.locator('#rv-edit').waitFor({ state: 'visible' })
+    check('dup 1280: "Edit the wording" closes Compare and opens the page’s existing #rv-edit form',
+      (await page.locator('dialog[open]').count()) === 0 && (await page.locator('#rv-edit').count()) === 1)
+    await page.locator('#rv-edit textarea').fill('Cagri Isik lives in the old hill observatory.')
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/facts/merge') && r.request().method() === 'POST'),
+      page.locator('[data-pane="decide"] [data-test="edit-merge-accept"]').click(),
+    ])
+    await page.waitForTimeout(300)
+
+    // Switch to Rejected view: shows "Merged into: <statement>" with Reopen and notes that canon quotes stay there.
+    await page.goto('/review?view=rejected')
+    await page.waitForSelector('.queue-item')
+    await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(250)
+    const rejText = (await page.locator('[data-pane="head"]').textContent())?.replace(/\s+/g, ' ').trim() ?? ''
+    const hasReopen = await page.locator('[data-pane="decide"] button', { hasText: /^Reopen$/ }).count()
+    check('dup 1280: Rejected view shows "Merged into: <statement>", Reopen, and says canon quotes stay there',
+      /Merged into:.*Cagri Isik lives in the old hill observatory/i.test(rejText) && /canon.*quotes stay/i.test(rejText) && hasReopen === 1,
+      JSON.stringify({ rejText, hasReopen }))
+    await shot(page, 'dup-rejected-1280-light.png')
+    await setTheme(page, 'dark')
+    await shot(page, 'dup-rejected-1280-dark.png')
+    await setTheme(page, 'light')
+
+    // 8. Phone 390x844: full sheet with buttons always on screen (light & dark), using mPub1/mPub2 (still pending!).
+    const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: base })
+    try {
+      await phoneCtx.addCookies(await context.cookies())
+      const pPage = await phoneCtx.newPage()
+      await pPage.goto(`/review?c=${mPub1.id}`)
+      await pPage.locator('[data-test="dup-compare"]').waitFor({ state: 'visible' })
+      await pPage.waitForTimeout(200)
+      await shot(pPage, 'dup-head-390-light.png')
+      await setTheme(pPage, 'dark')
+      await shot(pPage, 'dup-head-390-dark.png')
+      await setTheme(pPage, 'light')
+      await pPage.locator('[data-test="dup-compare"]').click()
+      await pPage.locator('dialog[open] [data-test="merge-compare"]').waitFor({ state: 'visible' })
+      await pPage.waitForTimeout(200)
+      const pCmp = await pPage.evaluate(() => {
+        const dlg = document.querySelector('dialog[open]')
+        const r = dlg?.getBoundingClientRect()
+        const a = dlg?.querySelector('[data-test="merge-side-a"]')?.getBoundingClientRect()
+        const b = dlg?.querySelector('[data-test="merge-side-b"]')?.getBoundingClientRect()
+        const actions = dlg?.querySelector('.ui-dialog-actions')?.getBoundingClientRect()
+        const btns = [...(dlg?.querySelectorAll('.ui-dialog-actions button') ?? [])].map(x => x.getBoundingClientRect())
+        return {
+          fullSheet: !!r && r.width >= 388 && r.height >= 800,
+          stacked: !!a && !!b && b.top >= a.bottom - 2,
+          actionsOnScreen: !!actions && actions.bottom <= 845 && actions.top >= 0 && btns.length >= 4 && btns.every(x => x.bottom <= 845 && x.height >= 40),
+        }
+      })
+      check('dup 390x844: Compare is a full sheet, stacked, with all buttons on screen',
+        pCmp.fullSheet && pCmp.stacked && pCmp.actionsOnScreen, JSON.stringify(pCmp))
+      await shot(pPage, 'dup-compare-390-light.png')
+      await setTheme(pPage, 'dark')
+      await shot(pPage, 'dup-compare-390-dark.png')
+      await setTheme(pPage, 'light')
+    } finally { await phoneCtx.close() }
+
+    // 9. Viewer sees the duplicate line WITHOUT buttons at 1280x800 and 390x844.
+    const invite = await post('/api/team/invites', { role: 'viewer', days: 1 })
+    const viewerCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: base })
+    try {
+      const vPost = async (path, data) => {
+        const r = await viewerCtx.request.post(path, { data })
+        assert.ok(r.ok(), `viewer ${path} -> ${r.status()} ${await r.text()}`)
+        return r.json()
+      }
+      await vPost('/api/auth/signup', { name: 'Dup Viewer', email: `review-dup-vw-${run}@probe.test`, password: 'correct horse' })
+      await vPost(`/api/invites/${invite.token}/accept`, {})
+      await vPost(`/api/projects/${proj.id}/switch`, {})
+      const vPage = await viewerCtx.newPage()
+      await openReview(vPage, `/review?fact=${mPub1.id}`)
+      const vwDesk = await vPage.evaluate(() => ({
+        text: document.querySelector('[data-test="dup-line"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        hasCompare: !!document.querySelector('[data-test="dup-compare"]'),
+        hasDismiss: !!document.querySelector('[data-test="dup-dismiss"]'),
+      }))
+      check('dup viewer 1280: sees duplicate line without Compare or Not the same buttons',
+        /May say the same as #\d+:/i.test(vwDesk.text) && !vwDesk.hasCompare && !vwDesk.hasDismiss, JSON.stringify(vwDesk))
+    } finally { await viewerCtx.close() }
+  } finally { await context.close() }
+}
+
 try {
   if (only.has('desktop')) {
     await desktop({ width: 1280, height: 800 }, { full: true, short: false })
@@ -1681,6 +1985,7 @@ try {
   if (only.has('bulk-flags')) await bulkFlags()
   if (only.has('fixes')) await fixes()
   if (only.has('published-lock')) await publishedLock()
+  if (only.has('dup-merge')) await dupMerge()
 } catch (e) {
   failed++
   console.log(`FAIL ${e.stack ?? e}`)

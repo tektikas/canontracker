@@ -52,7 +52,8 @@ const GROUPS = [
       'Sessions are a sealed, httpOnly cookie that holds only your user id and current project. Passwords are hashed with scrypt.',
       'Failed log-ins are throttled per email and per address; sign-ups are throttled too.',
       'API tokens and share links are stored only as a hash and shown once. Share links are read-only, can expire and never show names, notes, candidates or the audit log.',
-      'Not built yet: single sign-on and password reset by email. Ask your studio owner to reset access.',
+      'A forgotten password is reset by email, with a link that works once and for one hour. Changing or resetting a password signs out every other browser.',
+      'Not built yet: single sign-on.',
     ],
   },
   {

@@ -89,7 +89,7 @@ defineExpose({ cycleGroup, setView, clearFilters })
     </div>
 
     <p v-if="q.last.value && !q.confirmShown.value && q.last.value.undo" class="rv-last small muted">
-      Last: Rejected #{{ q.last.value.n }} · <button type="button" class="linklike" :disabled="!!q.reopening.value" @click="q.undo()">Undo</button>
+      Last: {{ q.last.value.decision === 'merged' ? `Merged #${q.last.value.n} into #${q.last.value.mergedIntoN ?? '?'}` : `Rejected #${q.last.value.n}` }} · <button type="button" class="linklike" :disabled="!!q.reopening.value" @click="q.undo()">Undo</button>
     </p>
     <p v-if="q.filterNotice.value" class="rv-last small muted" data-test="filter-status" role="status">{{ q.filterNotice.value }}</p>
     <p v-if="q.criticNote.value" class="rv-last small muted" role="status">{{ q.criticNote.value }}</p>

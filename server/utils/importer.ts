@@ -376,7 +376,7 @@ function judgePendingCandidates(key: string, documentId: string, version: number
   const db = useDb()
   const rows = db.prepare(`select e.id, e.fact_id, e.quote, e.verified, e.document_id, e.passage_id, d.version, p.start_line, f.statement from evidence e
     join facts f on f.id = e.fact_id join documents d on d.id = e.document_id left join passages p on p.id = e.passage_id
-    where f.project_id = ? and f.status = 'pending' and d.filename = ? and d.version < ? and (?4 is null or f.id in (select value from json_each(?4)))
+    where f.project_id = ? and f.status = 'pending' and e.repinned_to is null and d.filename = ? and d.version < ? and (?4 is null or f.id in (select value from json_each(?4)))
     order by e.rowid`).all(pid(), key, version, onlyFacts ? JSON.stringify(onlyFacts) : null) as { id: string, fact_id: string, quote: string, verified: number, document_id: string, passage_id: string | null, version: number, start_line: number | null, statement: string }[]
   // A blocked citation (quote never found) whose words the new version now holds verbatim is verified there, as extraction would.
   const move = db.prepare('update evidence set document_id = ?, passage_id = ?, quote = ?, verified = 1 where id = ?')
@@ -412,7 +412,7 @@ function judgePendingCandidates(key: string, documentId: string, version: number
     o.lost.push({ reason: pair?.op === 'changed' ? 'changed' : 'removed', quote: r.quote, from: { document_id: r.document_id, version: r.version, line: r.start_line } })
   }
   // A verified citation in another document still backs the candidate: it stays pending (that citation is that document's business).
-  const elsewhere = db.prepare(`select 1 from evidence e join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 and d.filename != ? limit 1`)
+  const elsewhere = db.prepare(`select 1 from evidence e join documents d on d.id = e.document_id where e.fact_id = ? and e.verified = 1 and e.repinned_to is null and d.filename != ? limit 1`)
   const reject = db.prepare(`update facts set status = 'rejected', decided_at = ?, rationale = ?, decided_by = null, decided_token = null, auto_rejected_doc = ?, auto_rejected_reason = ?
     where id = ? and status = 'pending'`)
   const { user, agent } = access()

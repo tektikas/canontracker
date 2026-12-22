@@ -480,6 +480,7 @@ async function main() {
   const countText = c => KEYS.map(k => `${k} ${c[k]}`).join(', ')
   if (typeTodo) {
     const total = Object.fromEntries(KEYS.map(k => [k, 0]))
+    let unquoted = 0
     const per = []
     for (const g of groups) {
       if (!g.todo.length) continue
@@ -487,11 +488,13 @@ async function main() {
       for (const chunk of chunksOf(g.todo.map(d => d.id))) {
         const p = must(await call('POST', '/api/library/type', { ...body(g, chunk), preview: true }), `type preview (${typeText(g.type, g.work_state)})`)
         for (const k of KEYS) { mine[k] += Number(p[k]) || 0; total[k] += Number(p[k]) || 0 }
+        unquoted += Number(p.unquoted_facts) || 0
       }
       per.push(`  ${typeText(g.type, g.work_state)}: ${countText(mine)}`)
     }
     console.log(`\nPreview: ${countText(total)}`)
     for (const line of per) console.log(line)
+    if (groups.some(g => g.work_state === 'published' && g.todo.length)) console.log(`  Publishing: ${plural(unquoted, 'fact')} changed before publishing ${unquoted === 1 ? 'has' : 'have'} no quote from the text yet, so not protected; add the quotes on each document's page`)
     console.log('  role_changing = documents that stop or start being a canon source; closing = pending candidates rejected (reopenable); keeping = pending that stay (a verified citation in another canon source); canon_citing = canon that stays canon; reading = documents read again (extraction queued); not_read = documents that become a canon source unread (the project\'s auto_extract is off)')
   } else console.log('\nPreview: no type to change.')
 

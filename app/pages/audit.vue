@@ -53,6 +53,8 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
       `Now cites v${d.citations?.[0]?.to?.version}${d.citations?.[0]?.to?.line ? `, line ${d.citations[0].to.line}` : ''} (was v${d.citations?.[0]?.from?.version}): ${q(d.citations?.[0]?.quote)}`]
     case 'citation.kept': return [`${who} kept a citation of a canon fact as it is after its quote ${d.citations?.[0]?.quote_count ? 'appeared more than once in' : 'left'} ${d.citations?.[0]?.filename} v${d.citations?.[0]?.checked_against?.version}`,
       `Still cites v${d.citations?.[0]?.from?.version}: ${q(d.citations?.[0]?.quote)}`]
+    case 'citation.published_added': return [`${who} added the quote from ${d.title ?? d.filename} v${d.version} for a fact changed before publishing: ${q(d.statement)}`, `Protected as published canon: ${q(d.quote)}`]
+    case 'citation.published_absent': return [`${who} said ${d.title ?? d.filename} v${d.version} doesn’t state a fact changed before publishing`, `${q(d.statement)} stays as it is, not protected by this text`]
     case 'candidate.created':
       if (d.research_note_id) return [`${who} promoted a research note to a candidate: ${q(d.statement)}`, 'Cites the note, saved read-only · waiting for a human decision']
       if (d.via === 'mcp') return [`Agent “${d.token_name}” proposed a candidate for ${e.actor_name}`, 'Quote found in source · waiting for a human decision']

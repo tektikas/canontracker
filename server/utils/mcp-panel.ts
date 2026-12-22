@@ -18,13 +18,14 @@ import { TYPE_ICONS } from '../../shared/utils/entities'
 // guessed action) is refused FORBIDDEN before any tool runs (buildMcpServer), and the routes refuse in-process calls too
 // (requireHuman). Value: where in the app a person makes that decision.
 const HUMAN_ONLY: Record<string, (a: Args) => string | null> = {
-  ct_review: a => (['accept', 'edit_accept', 'reject', 'accept_verified', 'reopen'].includes(a.action) || (a.action === 'add' && a.to === 'canon') ? 'Review'
+  ct_review: a => (['accept', 'edit_accept', 'reject', 'accept_verified', 'reopen', 'merge', 'dismiss_duplicate'].includes(a.action) || (a.action === 'add' && a.to === 'canon') ? 'Review'
     // Moving an accepted canon fact to another timeline changes what conflicts with what (pending candidates may be moved).
     : a.action === 'move' && isCanonFact(a.fact_id) ? 'Canon (the fact\'s timeline)' : null),
   ct_recheck: () => 'Canon > Re-check',
   ct_change: a => (['decide', 'accept', 'reject', 'apply', 'revert'].includes(a.action) ? 'Changes' : null),
   ct_conflict: a => (['decide', 'confirm', 'confirmed', 'false_positive', 'uncertain', 'severity'].includes(a.action) ? 'Conflicts' : null),
   ct_entity: a => (['merge', 'unmerge'].includes(a.action) ? 'the entity page (Merge or Unmerge)' : null),
+  ct_document: a => (['published_quote', 'not_in_published'].includes(a.action) ? 'the document page (accepted facts without a quote from the published text)' : null),
   ct_library: a => (a.action === 'set_type' && wouldUnpublish(a) ? 'Library (Change type)' : null),
 }
 

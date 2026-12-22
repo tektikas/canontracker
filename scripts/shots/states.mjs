@@ -4,6 +4,7 @@
 // in the order below, once. Nothing here edits the page: what a shot shows is what the app stored.
 import { readFileSync } from 'node:fs'
 import { candidateFingerprint } from '../../shared/utils/review.ts'
+import { notTheSame } from '../lib/not-the-same.mjs'
 
 const asset = file => JSON.parse(readFileSync(new URL(`../../server/assets/${file}`, import.meta.url), 'utf8'))
 
@@ -73,7 +74,9 @@ export function createWorld(base) {
   const by = (list, s) => { const f = list.find(x => x.statement === s); if (!f) throw new Error(`not found: ${s}`); return f }
   // The server takes at most 500 per request (Sherlock Holmes has over a thousand candidates).
   const acceptVerified = async () => {
-    const items = (await pending()).map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) }))
+    const waiting = await pending()
+    await notTheSame((path, body) => w.api(path, { method: 'POST', body }), waiting)
+    const items = waiting.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) }))
     for (let i = 0; i < items.length; i += 500) await w.api('/api/facts/accept-verified', { method: 'POST', body: { items: items.slice(i, i + 500) } })
   }
   const load = async (key, name, set) => {

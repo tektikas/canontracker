@@ -448,6 +448,12 @@ create table if not exists fact_entities (
   primary key (fact_id, entity_id, role)
 );
 create index if not exists fact_entities_entity on fact_entities(project_id, entity_id);
+-- "Not the same": a person's answer to a possible-duplicate suggestion (shared/utils/duplicates.ts), keyed by both candidates'
+-- statement identity (importer.ts identityKeys[0], sorted) so it survives a re-run that makes the same candidates again.
+create table if not exists duplicate_dismissals (
+  project_id text not null, key text not null, a_identity text not null, b_identity text not null, created_by text, created_at text not null,
+  primary key (project_id, key)
+);
 create index if not exists facts_project on facts(project_id, status);
 create index if not exists evidence_fact on evidence(fact_id);
 create index if not exists passages_document on passages(document_id);
@@ -634,6 +640,10 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   // evidence.repinned_to (c181): the evidence row that re-pinned this canon citation on a newer version of its source; null =
   // a current citation (every older row), else history, kept so the old quote still opens its revision (recheck.ts repinCitations).
   ['evidence', 'repinned_to', 'text'],
+  // evidence.absent_version: on a published text's earlier-wording citation ('prior_source') of a canon fact, the version of the
+  // document a person said doesn't state the fact ("The text doesn't say this"); a later version asks again. Null = not asked
+  // (server/utils/published.ts unquotedFacts).
+  ['evidence', 'absent_version', 'integer'],
   // entity_runs.missing (c192): JSON array of the names an instruction asks for that the document's text doesn't hold ("Update
   // Corin" on a text with no Corin), so the dialog says so instead of "nothing new"; null on runs from before it and on runs
   // without an instruction (server/utils/entity-generation.ts readNames).
@@ -651,7 +661,11 @@ export const ADD_COLUMNS = [['drafts', 'base_document_id', 'text'], ['model_call
   ['changes', 'proposed_answer', 'text'],
   // facts.translated_*: confirmed translation stored beside a locked published fact so the published original stays canon.
   ['facts', 'translated_statement', 'text'], ['facts', 'translated_language', 'text'],
-  ['facts', 'translated_by', 'text'], ['facts', 'translated_at', 'text']] as const
+  ['facts', 'translated_by', 'text'], ['facts', 'translated_at', 'text'],
+  // facts.merged_into: the pending candidate a person merged this (rejected) one into (POST /api/facts/merge); null otherwise.
+  // evidence.merged_from / fact_entities.merged_from: on citations and twin links copied onto the survivor, the absorbed
+  // candidate they came from; reopening that candidate takes these rows off a still-pending survivor (merge-candidates.ts).
+  ['facts', 'merged_into', 'text'], ['evidence', 'merged_from', 'text'], ['fact_entities', 'merged_from', 'text']] as const
 
 // The connection is shared only once it is fully set up: if the upgrade fails, it is closed and the next request tries again.
 // A refused database (guardSchema) is never opened for writing, and stays refused.
@@ -1068,7 +1082,7 @@ export function resetData() {
     useDb().prepare(`update model_calls set detached_at = ?, input = null, output_summary = null, error = null, input_refs = '[]'
       where project_id = ? and detached_at is null and usage_source in ('provider', 'estimate', ?)`).run(now(), pid(), RETIRED_USAGE_SOURCE)
     useDb().prepare(`delete from model_calls where project_id = ? and detached_at is null`).run(pid())
-    for (const t of ['fact_overrides', 'fact_entities', 'entity_runs', 'entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
+    for (const t of ['fact_overrides', 'fact_entities', 'entity_runs', 'entity_proposals', 'timelines', 'review_rerun_docs', 'review_reruns', 'duplicate_dismissals', 'extractions', 'continuity_runs', 'critic_opinions', 'research_notes', 'messages', 'conversations', 'document_tags', 'tags', 'folders', 'notes', 'tasks', 'drafts', 'images', 'eval_runs', 'changes', 'conflicts', 'evidence', 'facts', 'recordings', 'passages', 'documents', 'entities', 'entity_merges'])
       useDb().prepare(`delete from ${t} where project_id = ?`).run(pid())
   })
   rmSync(portraitDir(), { recursive: true, force: true })

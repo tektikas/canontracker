@@ -126,6 +126,8 @@ export function repinCitations(citations: StaleCitation[], via: 'import' | 'rech
   const currentHere = db.prepare('select id, quote from evidence where fact_id = ? and passage_id = ? and verified = 1 and repinned_to is null order by rowid')
   const ins = db.prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, ?, ?)')
   const mark = db.prepare('update evidence set repinned_to = ? where id = ? and repinned_to is null')
+  // Joined citations keep the stronger support: an earlier-wording row never takes the lock off a quote that states the fact.
+  const states = db.prepare("update evidence set support = ? where id = ? and support = 'prior_source'")
   const same = (a: string, b: string) => foldQuoteText(a).str === foldQuoteText(b).str
   const byFact = new Map<string, StaleCitation[]>()
   for (const c of citations) if (c.state === 'unchanged' && c.to) byFact.set(c.fact_id, [...(byFact.get(c.fact_id) ?? []), c])
@@ -137,7 +139,9 @@ export function repinCitations(citations: StaleCitation[], via: 'import' | 'rech
       // A current row of this fact on that passage with the same words (made a moment ago for another old row, or there already).
       const there = (currentHere.all(factId, c.to!.passage_id) as { id: string, quote: string }[]).find(r => same(r.quote, quote))
       const to = there?.id ?? newId('ev')
-      if (!there) ins.run(to, factId, c.latest_id, c.to!.passage_id, quote, (supportOf.get(c.evidence_id) as { support: string }).support, pid())
+      const { support } = supportOf.get(c.evidence_id) as { support: string }
+      if (!there) ins.run(to, factId, c.latest_id, c.to!.passage_id, quote, support, pid())
+      else if (support !== 'prior_source') states.run(support, to)
       mark.run(to, c.evidence_id)
       return { from: c.evidence_id, to, quote, joined: !!there, c }
     })
@@ -153,11 +157,11 @@ export function repinCitations(citations: StaleCitation[], via: 'import' | 'rech
   return out
 }
 
-type CitationRow = { id: string, document_id: string, passage_id: string | null, quote: string, verified: number, support: string, checked_version: number | null, repinned_to: string | null }
+type CitationRow = { id: string, document_id: string, passage_id: string | null, quote: string, verified: number, support: string, checked_version: number | null, absent_version: number | null, repinned_to: string | null }
 
 /** A fact's evidence rows with, for each, the current citation its re-pin chain ends at (itself when current). */
 function citationChains(factId: string) {
-  const rows = useDb().prepare('select id, document_id, passage_id, quote, verified, support, checked_version, repinned_to from evidence where fact_id = ? order by rowid').all(factId) as CitationRow[]
+  const rows = useDb().prepare('select id, document_id, passage_id, quote, verified, support, checked_version, absent_version, repinned_to from evidence where fact_id = ? order by rowid').all(factId) as CitationRow[]
   const byId = new Map(rows.map(r => [r.id, r]))
   const tipOf = (r: CitationRow) => {
     const seen = new Set<string>()
@@ -173,24 +177,45 @@ function citationChains(factId: string) {
 /** Writes the chains of `rows` that end at one of `tips` onto fact `toId`: every row with a new id, `repinned_to` pointing at the
  * copy of the row it pointed at, so the copy has the same current citations AND the same history (the quote as first cited and
  * the passage it came from, which later versions, the reader and the gold scoring read). `support`: the support each chain gets
- * (by its tip), else the row's own; `checked`: keep checked_version (a person's "keep"). Runs in the caller's transaction. */
-function writeChains(from: ReturnType<typeof citationChains>, tips: Map<string, string | undefined>, toId: string, checked: boolean) {
+ * (by its tip), else the row's own; `checked`: keep checked_version and absent_version (a person's "keep" and "the text doesn't say this"). Runs in the caller's transaction. */
+function writeChains(from: ReturnType<typeof citationChains>, tips: Map<string, string | undefined>, toId: string, checked: boolean, mergedFrom: string | null = null) {
   const picked = from.rows.map(r => ({ r, tip: from.tipOf(r).id })).filter(x => tips.has(x.tip))
   const ids = new Map(picked.map(({ r }) => [r.id, newId('ev')]))
-  const ins = useDb().prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id, checked_version, repinned_to) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const ins = useDb().prepare('insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id, checked_version, absent_version, repinned_to, merged_from) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   for (const { r, tip } of picked)
-    ins.run(ids.get(r.id)!, toId, r.document_id, r.passage_id, r.quote, r.verified, tips.get(tip) ?? r.support, pid(), checked ? r.checked_version : null, r.repinned_to ? ids.get(r.repinned_to) ?? null : null)
+    ins.run(ids.get(r.id)!, toId, r.document_id, r.passage_id, r.quote, r.verified, tips.get(tip) ?? r.support, pid(), checked ? r.checked_version : null, checked ? r.absent_version : null, r.repinned_to ? ids.get(r.repinned_to) ?? null : null, mergedFrom)
   return picked.length
 }
 
-/** A new canon version of a fact (an applied change, a confirmed translation) gets every citation of the version it replaces
- * (c181): the current ones and their re-pin history, so the new version still opens the revisions its quotes came from, a later
- * version of the source is searched with the quote as first cited, and the gold scoring reads the sample's own line. `support`
- * overrides every copied row's support (an applied change: 'prior_source'); `checked` keeps a person's "keep". */
-export function copyCitations(fromId: string, toId: string, opts: { support?: string, checked?: boolean } = {}) {
+/** A new canon version of a fact (an applied change, a confirmed translation) or a merged survivor (facts/merge) gets the
+ * citations of `fromId` with their whole re-pin chains (c181): the current ones and their history, so the copy still opens the
+ * revisions its quotes came from, a later version of the source is searched with the quote as first cited, and the gold scoring
+ * reads the sample's own line. `support` overrides every copied row's support (an applied change: 'prior_source'); `checked`
+ * keeps a person's "keep"; `onlyTips` narrows to selected current evidence ids; `mergedFrom` tags every copied row with the
+ * absorbed candidate id (reopen removes them); `dedupe` skips any tip whose (passage_id, folded quote) is already a current
+ * citation of `toId` (never a second current row for the same fact, passage and quote). Returns the number of current citations
+ * (chains) copied. */
+export function copyCitations(fromId: string, toId: string, opts: { support?: string, checked?: boolean, onlyTips?: Set<string>, mergedFrom?: string, dedupe?: boolean } = {}) {
   const from = citationChains(fromId)
-  const tips = new Map(from.rows.filter(r => !r.repinned_to).map(r => [r.id, opts.support]))
-  return writeChains(from, tips, toId, !!opts.checked)
+  const seen = new Set<string>()
+  if (opts.dedupe) {
+    const existing = useDb().prepare('select passage_id, quote from evidence where fact_id = ? and repinned_to is null').all(toId) as { passage_id: string | null, quote: string }[]
+    for (const e of existing) seen.add(`${e.passage_id ?? ''}\0${foldQuoteText(e.quote).str}`)
+  }
+  const tips = new Map<string, string | undefined>()
+  for (const r of from.rows) {
+    if (r.repinned_to) continue
+    if (opts.onlyTips && !opts.onlyTips.has(r.id)) continue
+    if (opts.dedupe) {
+      const k = `${r.passage_id ?? ''}\0${foldQuoteText(r.quote).str}`
+      if (seen.has(k)) continue
+      seen.add(k)
+    }
+    tips.set(r.id, opts.support)
+  }
+  if (!tips.size) return 0
+  writeChains(from, tips, toId, !!opts.checked, opts.mergedFrom ?? null)
+  return tips.size
 }
 
 /** The citations a revert gives back (c181). A change's new fact got a copy of each of the old fact's citations; a version

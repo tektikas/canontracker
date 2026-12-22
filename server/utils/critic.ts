@@ -27,7 +27,7 @@ export function criticReasoning(effort: { reasoning: string, confirm: string }) 
 }
 
 type Listed = ReturnType<typeof listFacts>[number]
-const shown = (f: Listed) => candidateFingerprint({ ...f, identity: identityOf(f) })
+const shown = (f: Listed) => criticFingerprint({ ...f, identity: identityOf(f) })
 
 type CanonRow = { id: string, statement: string, subject: string, predicate: string, object: string | null, time_label: string | null }
 // Accepted canon about a candidate's names (kept identities after merges): the closest few are what the Critic reads for
@@ -128,7 +128,7 @@ export async function runCritic(factIds: string[]) {
 // The newest opinion per candidate, for the review list. current = the candidate still reads as it did when the Critic read it
 // (same wording, evidence, versions and merge mappings); an older opinion is shown as such and never counts as a "keep".
 // canon_changed = canon about its names changed since (see canonNear): the opinion still shows, but a keep no longer counts.
-// The statement an opinion read: the first element of its fingerprint (shared/utils/review.ts candidateFingerprint).
+// The statement an opinion read: the first element of its fingerprint (shared/utils/review.ts criticFingerprint).
 function seenStatement(seen: string) {
   try {
     const v = JSON.parse(seen) as unknown
@@ -152,7 +152,7 @@ export function withCritic<T extends Listed & { identity: ReturnType<typeof iden
     return { ...f, critic: {
       id: o.id, verdict: o.verdict, reason: o.reason, explanation: wordingChanged ? null : o.explanation, created_at: o.created_at,
       duplicate_of: o.duplicate_of, duplicate_statement: dup, suggestion: o.suggestion && !wordingChanged ? JSON.parse(o.suggestion) as CriticSuggestion : null,
-      current: o.seen === candidateFingerprint(f), canon_changed: o.canon_seen !== near(f).hash, wording_changed: wordingChanged,
+      current: o.seen === criticFingerprint(f), canon_changed: o.canon_seen !== near(f).hash, wording_changed: wordingChanged,
     } }
   })
 }

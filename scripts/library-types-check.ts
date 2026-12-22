@@ -178,6 +178,7 @@ Object.assign(globalThis, {
   now: () => at,
   newId: (p: string) => `${p}_${Math.random().toString(16).slice(2, 18).padEnd(16, '0')}`,
   autoExtractOn: () => false,
+  ...await import('../server/utils/published.ts'), // auto-imported in the app
   folderPath: () => null,
   roleClosedRationale: (name: string, date: string, type: string) => `Source set to ${type === 'research' ? 'Research' : 'Notes'} by ${name} on ${date.slice(0, 10)}`,
   plainOf: (e: unknown) => (e as { message?: string })?.message ?? '',

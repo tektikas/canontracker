@@ -6,7 +6,7 @@
 import { REJECT_REASONS } from '~/composables/reviewQueue'
 
 const q = useReview()
-const emit = defineEmits<{ accept: [], edit: [], reject: [], confirmReject: [reason?: string], cancel: [], skip: [], reopen: [id: string] }>()
+const emit = defineEmits<{ accept: [], edit: [], reject: [], confirmReject: [reason?: string], cancel: [], skip: [], reopen: [id: string], merge: [], mergeAccept: [] }>()
 const f = computed(() => q.current.value)
 const decidedNow = computed(() => !!q.currentRow.value?.decision)
 const standing = computed(() => (f.value ? q.sourceType(f.value) : ''))
@@ -25,6 +25,7 @@ const confirmText = computed(() => {
   const l = q.last.value
   if (!l) return ''
   if (l.decision === 'bulk' || l.decision === 'added' || l.decision === 'undone') return l.statement
+  if (l.decision === 'merged') return l.n ? `Merged #${l.n} into #${l.mergedIntoN ?? '?'}` : `Merged: ${l.statement}`
   const what = l.decision === 'accepted' ? 'Accepted' : 'Rejected'
   return l.n ? `${what} #${l.n}` : `${what}: ${l.statement}`
 })
@@ -54,7 +55,12 @@ defineExpose({ reasonInput })
     <p v-else-if="!q.editor.value" class="rv-viewonly small muted"><UiIcon name="lock" :size="14" /> View only. An editor, admin or owner decides on candidates.</p>
 
     <template v-else-if="f && q.mode.value === 'edit'">
-      <div class="rv-decide-row" data-tour="decide">
+      <div v-if="q.pendingMerge.value" class="rv-decide-row" data-tour="decide">
+        <UiButton type="button" :loading="q.busy.value" :disabled="q.busy.value" data-test="edit-merge-submit" @click="emit('merge')">Merge</UiButton>
+        <UiButton type="submit" form="rv-edit" variant="primary" icon="check" :loading="q.busy.value" :disabled="q.busy.value || q.needsPublishedAck.value" class="rv-main" data-test="edit-merge-accept">Merge and accept <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
+        <UiButton @click="emit('cancel')">Cancel <kbd>{{ keyLabel('review.cancel') }}</kbd></UiButton>
+      </div>
+      <div v-else class="rv-decide-row" data-tour="decide">
         <UiButton type="submit" form="rv-edit" variant="primary" icon="check" :loading="q.busy.value" :disabled="q.busy.value || q.needsPublishedAck.value" class="rv-main">Save &amp; accept <kbd>{{ keyLabel('review.submit') }}</kbd></UiButton>
         <UiButton @click="emit('cancel')">Cancel <kbd>{{ keyLabel('review.cancel') }}</kbd></UiButton>
       </div>

@@ -122,6 +122,7 @@ async function typeChanged(r: TypeChange) {
   typed.value = typeChangeText(r, medium.value) // a failed document is said here, with its reason, never closed silently
   await Promise.all([refresh(), refreshNuxtData('stats')])
 }
+const unquotedChanged = () => Promise.all([refresh(), refreshNuxtData('stats')])
 const undo = ref('')
 async function undoRemove() {
   const id = undo.value
@@ -413,6 +414,8 @@ const pickVersion = (id: string) => navigateTo(`/documents/${id}`)
         <NuxtLink v-else-if="added.to === 'review'" to="/review">Open review</NuxtLink>
       </span>
     </p>
+
+    <PublishedQuotes v-if="latest" :key="doc.id" :doc="doc" :editor="editor" @changed="unquotedChanged" />
 
     <div class="layout">
       <UiPanel class="doc">

@@ -36,9 +36,10 @@ function focusRow(id?: string) {
 defineExpose({ keepInView, focusQueue, focusRow, root })
 
 const badge = (f: ReturnType<typeof useReview>['flat']['value'][number]['f']) => {
-  if (!q.verified(f)) return { tone: 'bad' as const, text: 'Blocked', dot: true, title: BLOCKED[q.blockedReason(f)].badge }
+  if (!q.verified(f)) return { tone: 'bad' as const, text: 'Blocked', dot: true, title: BLOCKED[q.blockedReason(f)].badge, test: undefined, quiet: false }
   const flag = criticFlag(f.critic)
-  if (flag) return { tone: CRITIC_TONE[flag], text: flag === 'reject' ? 'AI: reject' : 'AI: edit', dot: true, title: `AI note: ${flag === 'reject' ? 'Says reject' : 'Says needs edit'}` }
+  if (flag) return { tone: CRITIC_TONE[flag], text: flag === 'reject' ? 'AI: reject' : 'AI: edit', dot: true, title: `AI note: ${flag === 'reject' ? 'Says reject' : 'Says needs edit'}`, test: undefined, quiet: false }
+  if (!q.publishedClash(f) && q.hasDuplicate(f)) return { tone: 'pencil' as const, text: 'Duplicate?', dot: false, title: 'May say the same as another waiting candidate', test: 'queue-dup-badge', quiet: true }
   return null
 }
 const citeMeta = (f: { evidence: any[] }) => {
@@ -60,7 +61,7 @@ const citeMeta = (f: { evidence: any[] }) => {
             <span class="q-n">{{ i + 1 }}</span>
             <span class="q-text">
               <span class="q-statement rejected">{{ q.plainText(f as FactTextInput) }}</span>
-              <span class="q-src">{{ f.auto_rejected ? 'Rejected automatically' : f.rationale }}</span>
+              <span class="q-src">{{ f.merged_into ? `Merged into: ${f.merged_into.statement}` : f.auto_rejected ? 'Rejected automatically' : f.rationale }}</span>
             </span>
           </button>
         </li>
@@ -87,7 +88,7 @@ const citeMeta = (f: { evidence: any[] }) => {
               <span class="q-n">{{ r.n }}</span>
               <span class="q-text">
                 <span class="q-statement">{{ q.plainText(r.f as FactTextInput) }}</span>
-                <span v-if="r.decision" class="q-done">{{ r.decision === 'accepted' ? '✓ Accepted' : '✕ Rejected' }}</span>
+                <span v-if="r.decision" class="q-done">{{ r.decision === 'accepted' ? '✓ Accepted' : r.decision === 'merged' ? `Merged into #${r.mergedIntoN ?? '?'}` : '✕ Rejected' }}</span>
                 <span v-else-if="citeMeta(r.f)" class="q-src" :title="q.citeEv(r.f)?.document_title">{{ citeMeta(r.f) }}</span>
                 <span v-if="!r.decision && q.publishedClash(r.f)" class="q-pub">
                   <UiBadge tone="warn" dot data-test="queue-published-badge" :title="`${counted(r.f.published_contradictions!.length, 'clash', 'clashes')} with published canon`">Clashes with published</UiBadge>
@@ -95,7 +96,7 @@ const citeMeta = (f: { evidence: any[] }) => {
               </span>
               <span v-if="!r.decision" class="q-badges">
                 <template v-for="b in [badge(r.f)]" :key="b?.text ?? 'none'">
-                  <UiBadge v-if="b" :tone="b.tone" :dot="b.dot" :title="b.title">{{ b.text }}</UiBadge>
+                  <UiBadge v-if="b" :tone="b.tone" :dot="b.dot" :class="{ 'q-dup-chip': b.quiet }" :data-test="b.test" :title="b.title">{{ b.text }}</UiBadge>
                 </template>
               </span>
             </button>
@@ -146,6 +147,7 @@ const citeMeta = (f: { evidence: any[] }) => {
 .q-undo { position: absolute; right: var(--s-3); bottom: 8px; font-size: var(--text-xs); }
 .q-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: start; padding-top: 2px; }
 .q-badges :deep(.chip), .q-pub :deep(.chip) { font-size: var(--text-xs); white-space: nowrap; }
+.q-dup-chip { border-style: dashed; }
 .q-pub { display: flex; margin-top: 2px; }
 .rv-empty { margin: 0; padding: var(--s-5) var(--s-4); }
 .linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }

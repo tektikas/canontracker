@@ -196,28 +196,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // mode === 'misread': quote must appear word for word in the LATEST version of a published document locking this fact.
-    if (!quoteInput) {
-      throw createError({
-        statusCode: 422,
-        statusMessage: 'QUOTE_NOT_IN_PUBLISHED',
-        message: `Paste the exact quote from “${lock.title}” that shows the published wording, then try again.`,
-        data: { code: 'QUOTE_NOT_IN_PUBLISHED', published_source: { document_id: lock.sources[0]!.document_id, title: lock.title } },
-      })
-    }
-    let matched: { doc: PublishedSource, passage: PassageRow, quote: string } | null = null
-    for (const src of lock.sources) {
-      const passages = db.prepare('select * from passages where document_id = ? order by ordinal').all(src.document_id) as unknown as PassageRow[]
-      const hit = findQuotePassage(passages, quoteInput)
-      if (hit) { matched = { doc: src, passage: hit.passage, quote: hit.quote }; break }
-    }
-    if (!matched) {
-      throw createError({
-        statusCode: 422,
-        statusMessage: 'QUOTE_NOT_IN_PUBLISHED',
-        message: `Those words were not found word for word in the latest version of “${lock.title}”. Copy the exact words from one paragraph and try again.`,
-        data: { code: 'QUOTE_NOT_IN_PUBLISHED', published_source: { document_id: lock.sources[0]!.document_id, title: lock.title } },
-      })
-    }
+    const matched = requirePublishedQuote(lock.sources, quoteInput)
 
     const newFactId = newId('fact')
     const onTimeline = timelineView().of(old)

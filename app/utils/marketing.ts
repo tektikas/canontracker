@@ -279,7 +279,9 @@ export const ROADMAP: RoadmapStage[] = [
       { title: 'A timeline in reading order', text: 'A novel without clock times still gets a timeline: each fact sits in the chapter that tells it.', for: ['novelists'] },
       { title: 'Same detail, two answers', text: 'Flags one character with two answers for a detail that can only have one, like a wound in the shoulder and in the leg, with both quotes.' },
       { title: 'In-world calendars', text: 'Real dates, or your world’s own months, eras and years, instead of numbered days. AI suggests one from your text.', for: ['worldbuilders', 'games', 'novelists'] },
-      { title: 'Branching timelines', text: 'A timeline that splits at a moment in the story: branches share the past before it and never clash with each other.', for: ['novelists', 'games', 'screen'] },
+      { title: 'Branching timelines', text: 'A timeline that splits at a moment in the story: branches share the past before it and never clash with each other, so both outcomes of a player’s choice can be canon.', for: ['novelists', 'games', 'screen'] },
+      { title: 'A calendar per timeline', text: 'Each timeline can keep its own calendar: the present in real dates, a flashback or another world in its own.', for: ['novelists', 'worldbuilders', 'games'] },
+      { title: 'Reset a forgotten password', text: 'Ask for a link on the log-in page. It works once, for one hour, and signs out every other browser.' },
     ],
   },
   {
@@ -287,7 +289,6 @@ export const ROADMAP: RoadmapStage[] = [
     title: 'Next',
     lead: 'Planned after the current work. Not built yet.',
     items: [
-      { title: 'A calendar per timeline', text: 'Each timeline can keep its own calendar: the present in real dates, a flashback or another world in its own.', for: ['novelists', 'worldbuilders', 'games'] },
       { title: 'Project roles and secret canon', text: 'Give someone a role in one project only, and keep GM-only facts that share links never show.', for: ['games', 'worldbuilders'] },
       { title: 'One fact, many sources', text: 'A fact told in three chapters cites all three, so cutting one scene doesn’t leave it unsupported.' },
       { title: 'Change sets', text: 'One proposed change that touches many facts, like a renamed city or a moved date, with its impact shown as a whole.' },

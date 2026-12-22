@@ -25,6 +25,15 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.18',
+    date: '2026-12-22',
+    items: [
+      { title: 'Merge matching suggestions', text: 'Review points out two suggestions that look alike. Compare them, keep one wording, and both quotes stay with it.' },
+      { title: 'Not the same? Say so', text: 'One click keeps both suggestions and stops the hint. A merge can be undone, too.' },
+      { title: 'Facts changed before publishing', text: 'When you publish, you see which accepted facts have no quote from the text yet. Add the sentence, and they are protected.' },
+    ],
+  },
+  {
     version: '1.1.17',
     date: '2026-12-22',
     items: [

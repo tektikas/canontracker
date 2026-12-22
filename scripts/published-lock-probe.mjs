@@ -4,7 +4,9 @@
 // on accept, edit&accept, add-to-canon, review warning, Sherlock timing, conflict precedence), 4 (bulk accept skips
 // contradicts_published and refuses mode/acknowledge_published), 5 (translation display/notInLanguage + MCP refusal),
 // 6 (unpublish confirm, reason, audit, bulk, role alias, MCP refusal), race in 1 (published between propose and accept),
-// agent tokens refused on every new human-only action, and a project without published documents answering as before.
+// agent tokens refused on every new human-only action, a project without published documents answering as before, and
+// 7: facts changed before their text was published (counted, listed, quoted or answered "the text doesn't say this").
+// It invites a viewer, so plan.free.seats is raised first (check-all.mjs INVITING).
 // Live mode with meta-fake (<url> <db> <fake url>): additionally exercises POST /api/language/canon + confirm on locked vs
 // unlocked canon facts end-to-end.
 import assert from 'node:assert/strict'
@@ -178,6 +180,31 @@ if (fake) {
   ], [true, true])
   const danglingLive = getDb().prepare(`select count(*) n from fact_overrides o join facts pf on pf.id = o.published_fact_id join facts nf on nf.id = o.new_fact_id where o.project_id = ? and o.ended_at is null and (pf.status != 'canon' or nf.status != 'canon')`).get(pTr).n
   check('1 (live translation): no active link points at non-canon fact', danglingLive, 0)
+
+  // 7 (live translation): a fact changed before publishing and then translated is still listed, under its translated version; "the
+  // text doesn't say this" follows a translation (the same fact in other words); a quote in the published text locks it.
+  {
+    const imp = ok(await api('/api/documents', { method: 'POST', form: form([['03-gap.md', 'Nora has green eyes.\n\nNora wears a red scarf.']], { type: 'works', work_state: 'draft' }) }), '7: import draft')
+    const gapDoc = imp.results[0].document_id
+    const changed = []
+    for (const [quote, to] of [['Nora has green eyes.', 'Nora has grey eyes in winter.'], ['Nora wears a red scarf.', 'Nora wears a blue scarf in winter.']]) {
+      const f = ok(await api('/api/facts', { method: 'POST', body: { to: 'canon', document_id: gapDoc, quote, kind: 'character', subject: 'Nora', predicate: 'states', statement: quote } }), '7: author')
+      const c = ok(await api('/api/changes', { method: 'POST', body: { target_fact_id: f.id, proposed_statement: to, rationale: 'Edit.' } }), '7: propose')
+      changed.push(ok(await api(`/api/changes/${c.id}/decision`, { method: 'POST', body: { decision: 'accept', rationale: 'Apply.' } }), '7: apply').new_fact_id)
+    }
+    ok(await api('/api/library/type', { method: 'POST', body: { document_ids: [gapDoc], type: 'works', work_state: 'published' } }), '7: publish')
+    const listed = async () => ok(await api(`/api/documents/${gapDoc}`), '7: document').unquoted
+    check('7 (live translation): both changed facts listed', await listed(), changed)
+    ok(await api(`/api/documents/${gapDoc}/published-quote`, { method: 'POST', body: { fact_id: changed[1], absent: true } }), '7: not in the text')
+    await queue([reply({ statements: [{ id: changed[0], statement: 'Nora\'nın gözleri kışın gridir.' }, { id: changed[1], statement: 'Nora kışın mavi bir atkı takar.' }] })])
+    const p = ok(await api('/api/language/canon', { method: 'POST', body: { expect_project: pTr } }), '7: propose translation')
+    const conf = ok(await api('/api/language/canon/confirm', { method: 'POST', body: { expect_project: pTr, items: p.proposals.filter(x => changed.includes(x.id)) } }), '7: confirm translation')
+    const [eyes, scarf] = changed.map(id => conf.applied.find(x => x.id === id)?.new_fact_id)
+    check('7 (live translation): the translated version is listed, the answered one stays off', [!!scarf, await listed()], [true, [eyes]])
+    ok(await api(`/api/documents/${gapDoc}/published-quote`, { method: 'POST', body: { fact_id: eyes, quote: 'Nora has green eyes.' } }), '7: quote for the translated fact')
+    const f = ok(await api('/api/facts?status=canon'), '7: canon').find(x => x.id === eyes)
+    check('7 (live translation): locked, list empty', [f.locked, await listed()], [true, []])
+  }
 
   await mcpLive.close()
   _db?.close()
@@ -1276,6 +1303,146 @@ const addF = async o => ok(await api('/api/facts', { method: 'POST', body: { to:
   // Revert is NOT asked for acknowledge_published even though restored answer (30) clashes with published facts!
   const rev8c = ok(await api(`/api/changes/${cLiraOrd.id}/revert`, { method: 'POST', body: { rationale: 'Revert draft change.' } }), 'fix 8c: revert without ack')
   check('fix 8c: revert is not asked for acknowledge_published', rev8c.status, 'reverted')
+}
+
+// ============================================================================================================================
+// 7. CHANGED BEFORE PUBLISHING: an accepted fact whose citations of the text are all earlier wording isn't locked by publishing.
+//    It is counted before the click, listed on the document until a person gives the sentence that states it (then locked) or
+//    says the text doesn't (left out for that version, asked again by the next).
+// ============================================================================================================================
+{
+  const p3 = await createProject(api, `Changed Before Publishing ${run}`)
+  const tok3 = ok(await api('/api/agent-tokens', { method: 'POST', body: { name: `AgentGap ${run}`, level: 'full' } }), '7: full token')
+  const mcp3 = await mcpClient(tok3.secret)
+  const code = r => r.data?.statusMessage ?? r.data?.data?.code
+  const TEXT = [
+    '# Tide', '', 'Sora lives in the northern tower.', '', 'By winter Sora had moved to the southern tower.', '',
+    'Kael sails north in autumn.', '', 'Nira keeps the harbour ledger.', '', 'The gull bell rings twice at dawn.', '', 'Oren is the ferryman.',
+  ]
+  const save = async (name, lines, state) => {
+    const f = { ...(state && { type: 'works', work_state: state }) }
+    return ok(await api('/api/documents', { method: 'POST', form: form([[name, lines.join('\n')]], f) }), `7: import ${name}`).results[0].document_id
+  }
+  const setState = (ids, work_state, extra = {}) => api('/api/library/type', { method: 'POST', body: { document_ids: ids, type: 'works', work_state, ...extra } })
+  const unpublish = async id => ok(await setState([id], 'draft', { unpublish: true, reason: 'Second edition.' }), '7: unpublish')
+  const change = async (id, statement) => {
+    const c = ok(await api('/api/changes', { method: 'POST', body: { target_fact_id: id, proposed_statement: statement, rationale: 'Edit.' } }), `7: propose ${statement}`)
+    return { c, r: await api(`/api/changes/${c.id}/decision`, { method: 'POST', body: { decision: 'accept', rationale: 'Apply.' } }) }
+  }
+  const author = async (document_id, quote, subject, extra = {}) => ok(await api('/api/facts', { method: 'POST', body: {
+    to: 'canon', document_id, quote, kind: 'character', subject, predicate: 'states', statement: quote, ...extra } }), `7: author ${quote}`).id
+  const listed = async (id, as = api) => ok(await as(`/api/documents/${id}`), '7: document').unquoted
+  const send = (id, body, as = api) => as(`/api/documents/${id}/published-quote`, { method: 'POST', body })
+  const fact = async id => ok(await api('/api/facts?status=canon'), '7: canon').find(f => f.id === id)
+
+  const tide = await save('01-tide.md', TEXT, 'draft')
+  const sora0 = await author(tide, 'Sora lives in the northern tower.', 'Sora')
+  const kael0 = await author(tide, 'Kael sails north in autumn.', 'Kael')
+  const nira0 = await author(tide, 'Nira keeps the harbour ledger.', 'Nira')
+  const bell = await author(tide, 'The gull bell rings twice at dawn.', 'Gull bell')
+  const oren0 = await author(tide, 'Oren is the ferryman.', 'Oren')
+  const sora = (await change(sora0, 'Sora lives in the southern tower.')).r.data.new_fact_id
+  const kael = (await change(kael0, 'Kael sails south in autumn.')).r.data.new_fact_id
+  const nira = (await change(nira0, 'Nira keeps the harbour ledger and its key.')).r.data.new_fact_id
+  const oren = (await change(oren0, 'Oren the ferryman.')).r.data.new_fact_id
+
+  // Before the click: the preview counts them, a draft lists nothing, and publishing goes through.
+  const preview = ok(await setState([tide], 'published', { preview: true }), '7: preview')
+  check('7: publish preview counts the facts changed before publishing', preview.unquoted_facts, 4)
+  check('7: no other state counts them', ok(await setState([tide], 'finished', { preview: true }), '7: preview finished').unquoted_facts, 0)
+  check('7: a draft lists none', await listed(tide), [])
+  check('7: a quote for a draft is refused', [(await send(tide, { fact_id: sora, quote: 'By winter Sora had moved to the southern tower.' })).status], [409])
+  ok(await setState([tide], 'published'), '7: publishing is never blocked')
+  check('7: after publishing the document lists exactly those facts', await listed(tide), [sora, kael, nira, oren])
+  check('7: they are not locked, the unchanged one is', [(await fact(sora)).locked, (await fact(bell)).locked], [false, true])
+
+  // Refusals change nothing: a wrong quote, no quote, a fact not on the list, a viewer, an agent, another project.
+  const before = snap(p3)
+  const wrong = await send(tide, { fact_id: sora, quote: 'Sora lives in the southern tower.' })
+  check('7: words the text does not hold -> 422 QUOTE_NOT_IN_PUBLISHED', [wrong.status, code(wrong), /not found word for word in the latest version of “/.test(wrong.data?.message)], [422, 'QUOTE_NOT_IN_PUBLISHED', true])
+  const none = await send(tide, { fact_id: sora, quote: '  ' })
+  check('7: no quote -> 422 QUOTE_NOT_IN_PUBLISHED', [none.status, code(none)], [422, 'QUOTE_NOT_IN_PUBLISHED'])
+  check('7: a fact that needs no quote -> 409', (await send(tide, { fact_id: bell, quote: 'The gull bell rings twice at dawn.' })).status, 409)
+  const v = client()
+  ok(await v('/api/auth/signup', { method: 'POST', body: { name: 'Reader', email: `reader-${run}@published-lock-probe.test`, password: 'correct horse battery staple' } }), '7: viewer signs up')
+  const link = ok(await api('/api/team/invites', { method: 'POST', body: { role: 'viewer', days: 1 } }), '7: viewer invite')
+  ok(await v(`/api/invites/${link.token}/accept`, { method: 'POST' }), '7: viewer joins')
+  ok(await v(`/api/projects/${p3}/switch`, { method: 'POST' }), '7: viewer opens the project')
+  check('7: a viewer sees the list', await listed(tide, v), [sora, kael, nira, oren])
+  const byViewer = [await send(tide, { fact_id: sora, quote: 'By winter Sora had moved to the southern tower.' }, v), await send(tide, { fact_id: kael, absent: true }, v)]
+  check('7: a viewer is refused both answers', byViewer.map(r => r.status), [403, 403])
+  for (const action of ['published_quote', 'not_in_published']) {
+    const r = await mcp3.call('ct_document', { action, document: tide, fact_id: sora, quote: 'By winter Sora had moved to the southern tower.' })
+    check(`7: an agent asking for ${action} is FORBIDDEN`, [r.isError, r.data?.error?.code], [true, 'FORBIDDEN'])
+  }
+  const bearer = await fetch(`${base}/api/documents/${tide}/published-quote`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok3.secret}` }, body: JSON.stringify({ fact_id: kael, absent: true }) })
+  check('7: an agent token on the route itself is refused', bearer.status, 401)
+  const outsider = client()
+  ok(await outsider('/api/auth/signup', { method: 'POST', body: { name: 'Outsider', email: `outsider-${run}@published-lock-probe.test`, password: 'correct horse battery staple' } }), '7: outsider signs up')
+  const outStudio = ok(await outsider('/api/studios', { method: 'POST', body: { name: `Out ${run}` } }), '7: outsider studio').id
+  const outProject = ok(await outsider('/api/projects', { method: 'POST', body: { studio_id: outStudio, name: 'Out', medium: 'prose' } }), '7: outsider project').id
+  ok(await outsider(`/api/projects/${outProject}/switch`, { method: 'POST' }), '7: outsider opens theirs')
+  check('7: another project -> 404', (await send(tide, { fact_id: sora, quote: 'By winter Sora had moved to the southern tower.' }, outsider)).status, 404)
+  assertUnchanged('7: every refusal', before, p3)
+
+  // The sentence from the published text locks the fact: an ordinary change is refused from then on.
+  const saved = ok(await send(tide, { fact_id: sora, quote: '**By winter** Sora had moved to the southern tower' }), '7: save the quote')
+  check('7: the text\'s own characters are stored', saved.quote, 'By winter Sora had moved to the southern tower')
+  const soraNow = await fact(sora)
+  check('7: a verified citation that states it, the earlier wording kept beside it', soraNow.evidence.map(e => [e.verified, e.support === 'prior_source', e.document_id]), [[1, true, tide], [1, false, tide]])
+  check('7: the fact is locked and off the list', [soraNow.locked, await listed(tide)], [true, [kael, nira, oren]])
+  const refused = await change(sora, 'Sora lives by the sea.')
+  check('7: an ordinary change is now refused PUBLISHED_LOCKED', [refused.r.status, code(refused.r)], [409, 'PUBLISHED_LOCKED'])
+  const log = t => getDb().prepare('select actor, target_id, detail from audit_events where project_id = ? and event_type = ? order by rowid').all(p3, t).map(r => ({ ...r, detail: JSON.parse(r.detail) }))
+  const me = ok(await api('/api/me'), '7: me').user.id
+  check('7: audited with who and which quote', log('citation.published_added').map(a => [a.actor, a.target_id, a.detail.quote, a.detail.document_id]), [[me, sora, saved.quote, tide]])
+  // The words of the earlier quote can state the new wording too: that citation now supports the fact, never a second row.
+  ok(await send(tide, { fact_id: oren, quote: 'Oren is the ferryman.' }), '7: the earlier quote itself states it')
+  check('7: the same words: one citation, now supporting', [(await fact(oren)).evidence.map(e => [e.quote, e.support === 'prior_source']), (await fact(oren)).locked], [[['Oren is the ferryman.', false]], true])
+
+  // "The text doesn't say this": left as it is, off the list for this version, also after unpublishing and publishing again.
+  ok(await send(tide, { fact_id: kael, absent: true }), '7: the text does not say this')
+  check('7: off the list, still canon and not locked', [await listed(tide), (await fact(kael)).statement, (await fact(kael)).locked], [[nira], 'Kael sails south in autumn.', false])
+  check('7: that answer is audited', log('citation.published_absent').map(a => [a.actor, a.target_id, a.detail.version]), [[me, kael, 1]])
+  await unpublish(tide)
+  check('7: unpublished: nothing listed, the quoted fact unlocked', [await listed(tide), (await fact(sora)).locked], [[], false])
+  check('7: the preview of publishing it again counts what is left', ok(await setState([tide], 'published', { preview: true }), '7: preview again').unquoted_facts, 1)
+  ok(await setState([tide], 'published'), '7: publish again')
+  check('7: published again: the same list, the quoted fact locked again', [await listed(tide), (await fact(sora)).locked], [[nira], true])
+
+  // A new version asks again about what the text didn't say; quoted facts stay locked on it.
+  const tide2 = await save('01-tide.md', [...TEXT, '', 'Kael sails south in autumn.'])
+  check('7: a new version asks again', await listed(tide2), [kael, nira])
+  check('7: quoted facts are still locked on the new version', [(await fact(sora)).locked, (await fact(oren)).locked, (await fact(oren)).evidence.map(e => e.support === 'prior_source')], [true, true, [false]])
+  check('7: "does not say this" from a page on the older version -> 409', (await send(tide, { fact_id: kael, absent: true })).status, 409)
+  ok(await send(tide2, { fact_id: kael, quote: 'Kael sails south in autumn.' }), '7: the new version states it')
+  check('7: locked by the new version', [(await fact(kael)).locked, await listed(tide2)], [true, [nira]])
+
+  // A fact cited in two published books: listed on both while neither states it, on neither once one does.
+  const isle = await save('02-isle.md', ['# Isle', '', 'Nira keeps the ledger of the harbour and its key.'], 'draft')
+  {
+    const w = new DatabaseSync(dbPath, { timeout: 5000 }) // no route cites one accepted fact in two documents
+    const pas = w.prepare(`select id, text from passages where document_id = ? and text like 'Nira%'`).get(isle)
+    w.prepare(`insert into evidence (id, fact_id, document_id, passage_id, quote, verified, support, project_id) values (?, ?, ?, ?, ?, 1, 'prior_source', ?)`).run(`ev_${run.padStart(16, '0').slice(-16)}`, nira, isle, pas.id, pas.text, p3)
+    w.close()
+  }
+  check('7: the second book is not published yet: listed on the first only', [await listed(tide2), await listed(isle)], [[nira], []])
+  ok(await setState([isle], 'published'), '7: publish the second book')
+  check('7: two published books, no quote from either: listed on both', [await listed(tide2), await listed(isle)], [[nira], [nira]])
+  ok(await send(isle, { fact_id: nira, quote: 'Nira keeps the ledger of the harbour and its key.' }), '7: the second book states it')
+  check('7: locked by one book: off both lists', [(await fact(nira)).locked_source?.title, await listed(tide2), await listed(isle)], ['Isle', [], []])
+  await unpublish(isle)
+  check('7: that book unpublished: the first one asks', [(await fact(nira)).locked, await listed(tide2)], [false, [nira]])
+
+  // "From here on": the added fact is not what this text says, so it is never asked for; its published side is locked already.
+  const pair = ok(await api('/api/changes', { method: 'POST', body: { target_fact_id: bell, proposed_statement: 'The gull bell is cracked and silent.', rationale: 'Later.' } }), '7: propose from here')
+  const added = ok(await api(`/api/changes/${pair.id}/decision`, { method: 'POST', body: { decision: 'accept', rationale: 'Later.', mode: 'from_here', start_time: 'D9' } }), '7: apply from here').new_fact_id
+  check('7: a from-here pair is not listed', [await listed(tide2), (await fact(added)).locked], [[nira], false])
+  await unpublish(tide2)
+  const bell2 = (await change(bell, 'The gull bell rings three times at dawn.')).r.data.new_fact_id
+  ok(await setState([tide2], 'published'), '7: publish the first book again')
+  check('7: the published side changed while unpublished is listed, the added fact still is not', await listed(tide2), [nira, bell2])
+  await mcp3.close()
 }
 
 // Final global invariant: NO active fact_overrides row points at a non-canon fact

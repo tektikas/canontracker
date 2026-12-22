@@ -1,22 +1,7 @@
+import { stemWord } from '../../shared/utils/stem.ts'
+export const stem = stemWord
+
 const STOP = new Set('the a an and or of to in on at is are was were be by for with from what why who where when how does do did not no it its this that than as has have had about into her his their they them she he'.split(' '))
-// A conservative English stemmer, so a question's word forms meet canon's (wounded/wound, married/marry, lives/live,
-// uses/use, studies/study, stopped/stop). One plural ending off (-ies → y; -es only after s, sh, ch, x, z; -s, but not -ss,
-// -us, -is), then -ied → y, or -ed/-ing when a vowel stays (a doubled consonant undone, a final e put back on a short stem:
-// liv → live). Short words, numbers, a few words that only look inflected (news, series) and the capitalised words of the
-// project's names (Holmes, James) are never stemmed. Question and canon go through the same steps.
-const INVARIANT = new Set(['news', 'series', 'species', 'always', 'perhaps'])
-export function stem(t: string, names?: Set<string>) {
-  if (t.length < 4 || /\d/.test(t) || INVARIANT.has(t) || names?.has(t)) return t
-  let s = t
-  if (s.length > 4 && s.endsWith('ies')) s = `${s.slice(0, -3)}y`
-  else if (/(?:ss|sh|ch|x|z)es$/.test(s)) s = s.slice(0, -2)
-  else if (/[^sui]s$/.test(s)) s = s.slice(0, -1)
-  if (s.length > 4 && s.endsWith('ied')) return `${s.slice(0, -3)}y`
-  const verb = s.match(/^(.+?)(?:(?<!e)ed|ing)$/)
-  if (!verb || s.length < (s.endsWith('ing') ? 5 : 4) || !/[aeiouy]/.test(verb[1]!)) return s
-  const base = verb[1]!
-  return /([^aeioulsz])\1$/.test(base) ? base.slice(0, -1) : /^[^aeiou]*[aeiouy][^aeiouwxy]$/.test(base) ? `${base}e` : base
-}
 // The words of a text, lowercased and without stop words: as written (exactTerms), or stemmed (terms; `names` are kept as they are).
 const exactTerms = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(t => t.length > 1 && !STOP.has(t)) ?? []
 const terms = (s: string, names?: Set<string>) => exactTerms(s).map(t => stem(t, names))

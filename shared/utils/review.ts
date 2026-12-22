@@ -1,22 +1,33 @@
 import { isDetailPredicate } from './detail.ts'
 import { parseStoryRange } from './story-time.ts'
 
-// What the "Accept all verified" sheet showed for one candidate, as one comparable string: the wording and triple, each
-// quote with the passage and document version it cites (and how far behind the latest version that is), and the merge
-// mappings that rename it on accept. The page sends it with the id; the server rebuilds it from the database and refuses
-// the decision if anything differs, so a bulk acceptance only ever covers what the person read.
+// What a decision sheet showed for one candidate, as one comparable string: the wording and triple, the answer (value) and story
+// time, each quote with the passage and document version it cites (and how far behind the latest version that is), and the merge
+// mappings that rename it on accept. The page sends it with the id; the server rebuilds it from the database and refuses the
+// decision if anything differs, so a bulk acceptance or a merge only ever covers what the person read.
 export interface ShownCandidate {
   statement: string, subject: string, predicate: string, object: string | null
+  // The detail's answer and the story time as stored (time_label is what the row shows; the numbers and precision are what rules read).
+  value?: string | null, time_label?: string | null, t_from?: number | null, t_to?: number | null, precision?: string | null
   evidence: { id: string, passage_id: string | null, document_id: string, document_title: string, document_version: number, latest_version: number, start_line: number | null, quote: string, verified: number | boolean, support: string }[]
   identity: { role: string, from: string, to: string }[]
 }
 // Most candidates one accept-verified request takes; the bulk sheet sends a longer confirmed list in batches of this size.
 export const BULK_MAX = 500
-// The AI critic's opinion is not part of it (c171): keeps narrow nothing, and current flags are skipped server-side before the fingerprint check (c221).
-export const candidateFingerprint = (f: ShownCandidate) => JSON.stringify([
+// The wording, citations and merge mappings: what the AI critic's opinion is stored against (`critic_opinions.seen`). Time and value
+// are not in it on purpose: an opinion is about the wording, and every stored `seen` was made this way.
+const wordingParts = (f: ShownCandidate) => [
   f.statement, f.subject, f.predicate, f.object ?? null,
   f.evidence.map(e => [e.id, e.passage_id, e.document_id, e.document_title, e.document_version, e.latest_version, e.start_line, e.quote, !!e.verified, e.support]),
   f.identity.map(i => [i.role, i.from, i.to]),
+]
+export const criticFingerprint = (f: ShownCandidate) => JSON.stringify(wordingParts(f))
+// What a person decides on (accept-verified, merge): everything above plus the answer and the story time (a merge that only
+// sets a time changes this fingerprint so a stale request never accepts a time its sender never saw). The AI critic's opinion
+// is not part of it (c171): keeps narrow nothing, and current flags are skipped server-side before the fingerprint check (c221).
+export const candidateFingerprint = (f: ShownCandidate) => JSON.stringify([
+  ...wordingParts(f),
+  [f.value ?? null, f.time_label ?? null, f.t_from ?? null, f.t_to ?? null, f.precision ?? null],
 ])
 
 // The AI critic's opinion on a pending candidate (server/utils/critic.ts). Advice only: it never changes a fact.

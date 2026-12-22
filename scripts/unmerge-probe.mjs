@@ -9,6 +9,7 @@ import { candidateFingerprint } from '../shared/utils/review.ts'
 import { mergeSnapshot } from './merge-snapshot.mjs'
 import { unmergeInterleavings } from './unmerge-interleavings.mjs'
 import { unmergeEdges } from './unmerge-edges.mjs'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const [base, dbPath] = process.argv.slice(2)
 assert.ok(base && dbPath, 'Pass the URL and its isolated database path.')
@@ -29,6 +30,7 @@ const pending = good(await api('/api/facts?status=pending'))
 const gold = JSON.parse(readFileSync(new URL('../server/assets/ashbell-pass/gold.json', import.meta.url)))
 const sister = pending.find(f => f.statement === gold.figurative[0])
 good(await api(`/api/facts/${sister.id}/review`, 'POST', { decision: 'reject', rationale: 'Figurative.' }))
+await notTheSame(async (path, body) => good(await api(path, 'POST', body)), pending)
 good(await api('/api/facts/accept-verified', 'POST', { items: pending.filter(f => f.id !== sister.id).map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) }))
 good(await api('/api/conflicts/scan', 'POST'))
 const entities = good(await api('/api/entities'))
@@ -58,11 +60,22 @@ const citation = lamp.evidence.find(e => e.verified)
 const candidate = good(await api('/api/facts', 'POST', { to: 'review', document_id: citation.document_id, quote: citation.quote,
   kind: lamp.kind, subject: lamp.subject, predicate: lamp.predicate, object: lamp.object, value: lamp.value, statement: lamp.statement }))
 
-async function roundTrip(from, into, label) {
+// The snapshot as a release before these columns existed wrote it: no such keys on its rows.
+const ADDED_SINCE = { facts: ['merged_into', 'translated_statement', 'translated_language', 'translated_by', 'translated_at'], evidence: ['merged_from', 'absent_version'], fact_entities: ['merged_from'] }
+function ageSnapshot(auditId) {
+  const row = db.prepare("select id, detail from audit_events where project_id = ? and event_type = 'entity.merge_snapshot' and json_extract(detail, '$.merge_audit_id') = ?").get(project.id, auditId)
+  const detail = JSON.parse(row.detail)
+  let dropped = 0
+  for (const side of [detail.restore.before, detail.restore.after]) for (const [table, keys] of Object.entries(ADDED_SINCE)) for (const r of side[table] ?? []) for (const k of keys) if (k in r) { assert.equal(r[k], null); delete r[k]; dropped++ }
+  assert.ok(dropped > 0, 'the snapshot held the newer columns')
+  db.prepare('update audit_events set detail = ? where id = ?').run(JSON.stringify(detail), row.id)
+}
+async function roundTrip(from, into, label, old = false) {
   const before = snapshot()
   const preview = good(await api(`/api/entities/${from}/merge`, 'POST', { into, preview: true }))
   assert.deepEqual(snapshot(), before, 'preview leaves every row untouched')
   const result = await merge(from, into)
+  if (old) ageSnapshot(result.audit_id)
   good(await unmerge(into, result.audit_id))
   assert.deepEqual(snapshot(), before, label)
   for (const c of preview.conflicts_resolved) {
@@ -75,6 +88,7 @@ async function roundTrip(from, into, label) {
 }
 await roundTrip(ent('Salt Gate').id, ent('Saltgate').id, 'Salt Gate → Saltgate')
 await roundTrip(ent('Lamplighter').id, ent('Odo').id, 'Lamplighter → Odo')
+await roundTrip(ent('Salt Gate').id, ent('Saltgate').id, 'Salt Gate → Saltgate, merged before the newer columns existed', true)
 const sourcePage = good(await api('/api/entities', 'POST', { name: 'Restoration source', kind: 'character', summary: 'Original source summary.' }))
 const targetPage = good(await api('/api/entities', 'POST', { name: 'Restoration target', kind: 'character', summary: 'Original target summary.' }))
 good(await api(`/api/entities/${sourcePage.id}`, 'PATCH', { aliases: ['Source alias'], notes: 'Original source notes.', fields: { schedule: 'Source schedule.' } }))

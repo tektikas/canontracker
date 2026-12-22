@@ -125,6 +125,7 @@ function project(s, owner, name) {
   ev(X, s3v1.d, s3v1.pas[0], 'Mara crosses the pass')
   ins(`insert into review_reruns (id, project_id, status, started_by, started_by_name, via, started_at, ended_at, closed) values (?, ?, 'done', ?, 'Owner', 'web', ?, ?, 1)`, rr, p, owner, at(), at())
   ins(`insert into review_rerun_docs (run_id, document_key, project_id, status, document_id, version, created, merged, conflicts, conflict_fact_ids, stored, created_ids) values (?, 'S03.md', ?, 'done', ?, 2, 1, 1, 0, ?, 1, ?)`, rr, p, s3v2.d, J([P1]), J([P1]))
+  ins(`insert into duplicate_dismissals (project_id, key, a_identity, b_identity, created_by, created_at) values (?, '["s:a","s:b"]', 's:a', 's:b', ?, ?)`, p, owner, at())
   // Entity pages, a stub, a merge then unmerge.
   const ent = (name, kind, origin = 'canon', extra = {}) => {
     const e = id('ent')
@@ -350,7 +351,7 @@ ins('update notes set body = ? where id = ?', note.body, note.id)
 }
 
 // --- Apply ------------------------------------------------------------------------------------------------------------------
-const RESET_TABLES = ['facts', 'evidence', 'critic_opinions', 'conflicts', 'changes', 'fact_overrides', 'tasks', 'entities', 'entity_merges', 'fact_entities', 'images', 'entity_runs', 'entity_proposals', 'review_reruns', 'review_rerun_docs']
+const RESET_TABLES = ['facts', 'evidence', 'critic_opinions', 'conflicts', 'changes', 'fact_overrides', 'tasks', 'entities', 'entity_merges', 'fact_entities', 'images', 'entity_runs', 'entity_proposals', 'review_reruns', 'review_rerun_docs', 'duplicate_dismissals']
 const pre = snapshot()
 // The rows expected to go: the target's rows of the reset tables (images: target_type entity only).
 const goneRows = peek(d => Object.fromEntries(RESET_TABLES.map(t => [t, new Set(d.prepare(`select rowid as "rowid:", * from "${t}" where project_id = ? ${t === 'images' ? `and target_type = 'entity'` : ''} order by rowid`).all(T.p)

@@ -10,6 +10,7 @@
 // the tool calls the model made, and its grounded findings with canon facts named by statement.
 import { writeFileSync } from 'node:fs'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const [mode, base = 'http://localhost:3000', fixturePath] = process.argv.slice(2)
 const account = { name: 'Casey', email: 'continuity-live@probe.test', password: 'correct horse' }
@@ -42,6 +43,7 @@ if (mode === 'prepare') {
   await call('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass (continuity)', studio_id: studio.id } })
   if ((await call('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status !== 200) throw new Error('load failed')
   const pending = (await call('/api/facts?status=pending')).data
+  await notTheSame((path, body) => call(path, { method: 'POST', body }), pending)
   const bulk = (await call('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
   console.log(`prepared: ${bulk.accepted?.length ?? bulk.accepted} canon facts accepted, ${bulk.skipped.length} skipped`)
   console.log(`user id for NUXT_SITE_ADMINS on the live server: ${(await call('/api/me')).data.user.id}`)

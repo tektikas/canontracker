@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { candidateFingerprint, criticFlag } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
@@ -98,6 +99,7 @@ pending = (await a('/api/facts?status=pending')).data
 const unverified = pending.filter(f => !f.evidence.some(e => e.verified))
 check('the S09 hallucination is the only unverified candidate', unverified.map(f => f.statement), gold.hallucinated)
 const flagged = pending.filter(f => f.evidence.some(e => e.verified) && criticFlag(f.critic))
+await notTheSame((path, body) => a(path, { method: 'POST', body }), pending)
 const bulk = (await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
 const expectedSkipped = [[fake.id, 'unverified'], ...flagged.map(f => [f.id, 'ai_flagged'])].sort((x, y) => x[0].localeCompare(y[0]))
 check('bulk accept: verified unflagged accepted, unverified and AI-flagged skipped', [bulk.accepted?.length ?? bulk.accepted, bulk.skipped.map(s => [s.id, s.reason]).sort((x, y) => x[0].localeCompare(y[0]))], [pending.length - expectedSkipped.length, expectedSkipped])

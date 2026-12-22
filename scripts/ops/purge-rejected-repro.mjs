@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { candidateFingerprint } from '../../shared/utils/review.ts'
+import { notTheSame } from '../lib/not-the-same.mjs'
 
 const [mode, base, out, set = 'ashbell-pass'] = process.argv.slice(2)
 if (!['prepare', 'verify'].includes(mode) || !base || !out) {
@@ -55,6 +56,7 @@ if (mode === 'prepare') {
   const pending0 = (await c('/api/facts?status=pending')).data
   const verified = pending0.filter(f => f.evidence.some(e => e.verified))
   const toAccept = verified.slice(0, Math.min(12, Math.floor(verified.length / 3)))
+  await notTheSame((path, body) => c(path, { method: 'POST', body }), toAccept)
   const accepted = (await c('/api/facts/accept-verified', { method: 'POST', body: { items: toAccept.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).data
   ok(`${toAccept.length} verified candidates accepted`, (accepted.accepted?.length ?? 0) === toAccept.length, accepted)
   ok('conflict scan', (await c('/api/conflicts/scan', { method: 'POST', body: {} })).status === 200)

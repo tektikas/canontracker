@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { candidateFingerprint, criticFlag } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -181,6 +182,7 @@ for (const [set, name] of [['oz', 'The Oz books (sample)'], ['alice', 'Alice (sa
   const flagged = pending.filter(f => f.evidence.some(e => e.verified) && criticFlag(f.critic))
   console.log(`--  ${set}: ${drafts} recorded candidates, ${pending.length} pending, ${unverified.length} with a quote not found verbatim, ${flagged.length} AI-flagged`)
   check(`${set}: recorded candidates wait for review`, [pending.length, unverified.length], [OUTCOME[set].pending, OUTCOME[set].unverified])
+  await notTheSame((path, body) => a(path, { method: 'POST', body }), pending)
   for (let i = 0; i < pending.length; i += 500)
     await a('/api/facts/accept-verified', { method: 'POST', body: { items: pending.slice(i, i + 500).map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })
   check(`${set}: canon = pending − unverified − AI-flagged`, (await a('/api/stats')).data.canon, pending.length - unverified.length - flagged.length)

@@ -8,7 +8,8 @@ interface MergeRestore { version: 1, scope: MergeScope, before: MergeRows, after
 
 const hasLinks = () => !!useDb().prepare("select 1 from sqlite_master where type = 'table' and name = 'fact_entities'").get()
 const hasOverrides = () => !!useDb().prepare("select 1 from sqlite_master where type = 'table' and name = 'fact_overrides'").get()
-const ordered = (rows: Row[]) => rows.map(r => JSON.stringify(Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b))))).sort()
+// A null value counts as a missing one: a snapshot taken before a column was added has no such key.
+const ordered = (rows: Row[]) => rows.map(r => JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null).sort(([a], [b]) => a.localeCompare(b))))).sort()
 const same = (a: Row[], b: Row[]) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b))
 function refuse(message: string): never { throw createError({ statusCode: 409, statusMessage: 'UNMERGE_BLOCKED', message }) }
 const portraitHash = (id: string) => { const b = readPortrait(id); return b ? createHash('sha256').update(b).digest('hex') : null }
@@ -124,7 +125,7 @@ export function unmergeEntity(target: string, auditId: string, stagePortraits: (
   const factEvents = d.prepare("select event_type, target_id, detail from audit_events where project_id = ? and rowid > ? and target_type = 'fact'").all(pid(), merge.rowid) as { event_type: string, target_id: string, detail: string }[]
   const decided = factEvents.find(e => {
     const detail = JSON.parse(e.detail)
-    return (scope.facts.includes(e.target_id) && /accepted|rejected|edited|superseded|reopened|corrected/.test(e.event_type))
+    return (scope.facts.includes(e.target_id) && /accepted|rejected|edited|superseded|reopened|corrected|merged/.test(e.event_type))
       || detail.identity?.some((i: { merge_audit_id?: string }) => i.merge_audit_id === auditId)
   })
   if (decided) refuse(`Fact ${decided.target_id} was decided or edited after the merge.`)

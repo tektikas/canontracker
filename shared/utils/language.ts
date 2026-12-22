@@ -28,7 +28,7 @@ export function cleanLanguage(v: unknown): string | null {
 // Deterministic and cheap: common short words of each language, plus letters only one of them uses. A document is the
 // language with the most hits; a mixed document goes to the one most of its words are in. Not a classifier: it only has to
 // tell the languages above apart in a page of prose, and say "don't know" for a few words or a list of names.
-const STOP: Record<LanguageCode, Set<string>> = {
+export const STOP: Record<LanguageCode, Set<string>> = {
   en: new Set('the and of to in is are was were has have had he she it its his her they their them with for on at by from that this not be as who which after before into will would there what when been but or'.split(' ')),
   tr: new Set('ve bir her bu da ile için olarak gibi çok daha ama şu ki mı mu mü var yok sonra önce kadar onun olan diye değil ise veya şey ben sen biz onlar kendi iki artık hiç bile çünkü şimdi göre üzerine içinde değildi oldu olur'.split(' ')),
   de: new Set('der die das und ist nicht ein eine zu mit sich auf für von dem den auch im sie er wird aus bei nach wie noch sind hat einen oder aber'.split(' ')),

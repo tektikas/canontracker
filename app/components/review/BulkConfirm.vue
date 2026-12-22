@@ -27,6 +27,9 @@ const leftOut = computed(() => {
   if (b.value.published) {
     parts.push(`${counted(b.value.published, 'candidate')} that ${b.value.published === 1 ? 'contradicts' : 'contradict'} published canon; decide one by one`)
   }
+  if (b.value.duplicates) {
+    parts.push(`${counted(b.value.duplicates, 'possible duplicate')} (compare or mark Not the same first)`)
+  }
   if (b.value.blocked) parts.push(`${b.value.blocked} blocked (can’t be accepted)`)
   return parts.join(' · ')
 })

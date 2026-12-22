@@ -96,6 +96,10 @@ const lines = computed(() => {
   } else {
     out.push(`Waiting candidates ${one.value ? 'from it ' : ''}stay in Review and canon doesn’t change.`)
   }
+  if (p.unquoted_facts) {
+    const n = p.unquoted_facts
+    out.push(`${counted(n, 'fact')} changed before publishing ${n === 1 ? 'has' : 'have'} no quote from ${p.changing === 1 ? 'this text' : 'these texts'} yet, so ${n === 1 ? 'it is' : 'they are'} not protected. You can add ${n === 1 ? 'the quote' : 'the quotes'} on ${p.changing === 1 ? 'the document’s page' : 'each document’s page'} after publishing.`)
+  }
   if ((p.unpublishing ?? 0) > 0) {
     const n = p.unprotecting_facts ?? 0
     out.push(n > 0

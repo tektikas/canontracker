@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
   const batch = newId('bulk')
   const ready: Fact[] = []
   const changed: string[] = []
-  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' | 'ai_flagged' | 'contradicts_published' }[] = []
+  const skipped: { id: string, reason: 'not_found' | 'already_decided' | 'unverified' | 'ai_flagged' | 'contradicts_published' | 'possible_duplicate' }[] = []
   return tx(() => {
     const check: { fact: Fact, shown: ReturnType<typeof listFacts>[number] & { identity: ReturnType<typeof identityOf> }, fingerprint: string }[] = []
     for (const { id, fingerprint } of new Map(items.map(x => [x.id, x])).values()) {
@@ -45,6 +45,7 @@ export default defineEventHandler(async (event) => {
     }
     const withOpinions = check.length ? withCritic(check.map(c => c.shown)) : []
     const pubCtx = check.length ? lockedCanonContext() : null
+    const dups = check.length ? duplicateSuggestions() : new Map<string, string[]>()
     for (let i = 0; i < check.length; i++) {
       const { fact, fingerprint } = check[i]!
       const shown = withOpinions[i]!
@@ -54,6 +55,7 @@ export default defineEventHandler(async (event) => {
       const pubHits = pubCtx ? publishedContradictionsFor(pubCtx, kept, { quote: ev?.quote ?? null, sourceTitle: ev?.source.title ?? ev?.document_title ?? null }) : []
       if (criticFlag(shown.critic)) skipped.push({ id: fact.id, reason: 'ai_flagged' })
       else if (pubHits.length) skipped.push({ id: fact.id, reason: 'contradicts_published' })
+      else if ((dups.get(fact.id)?.length ?? 0) > 0) skipped.push({ id: fact.id, reason: 'possible_duplicate' })
       else if (candidateFingerprint(shown) !== fingerprint) changed.push(fact.id)
       else ready.push(fact)
     }

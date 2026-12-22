@@ -84,8 +84,9 @@ try {
   // decided_token is added in place (c68), always null here; everything else must be unchanged.
   check('no conflict lost, no other column changed', after.map(({ severity, decided_token, ...r }) => ({ ...r })), before)
   check('every conflict has the severity of its rule (travel near the limit is soft)', after.map(r => [r.id, r.severity]), rows.map(r => [r[0], r[5]]))
-  check('project has severity_defaults, empty', peek(d => d.prepare('select severity_defaults from projects').all().map(r => ({ ...r }))), [{ severity_defaults: '{}' }])
-  check('user and project rows kept', peek(d => [d.prepare('select count(*) n from users').get().n, d.prepare('select count(*) n from projects').get().n]), [1, 1])
+  // Its own rows only: the server builds the guest demo's template 0.5 s after boot, which adds a user and projects of its own.
+  check('project has severity_defaults, empty', peek(d => d.prepare("select severity_defaults from projects where id = 'prj_m'").all().map(r => ({ ...r }))), [{ severity_defaults: '{}' }])
+  check('user and project rows kept', peek(d => [d.prepare("select count(*) n from users where id = 'usr_m'").get().n, d.prepare("select count(*) n from projects where id = 'prj_m'").get().n]), [1, 1])
   await fetch(`${base}/api/health`)
   check('later boots leave it at 17', version(), 17)
 } finally {

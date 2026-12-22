@@ -23,6 +23,19 @@ const whereShort = computed(() => {
 })
 const verdict = computed(() => (f.value ? q.verdictOf(f.value) : null))
 const r = computed(() => q.currentRejected.value)
+const dupPartners = computed(() => (f.value && !row.value?.decision ? q.dupPartners(f.value) : []))
+const firstDup = computed(() => dupPartners.value[0])
+const dismissBusy = ref(false)
+async function dismissFirstDup() {
+  if (!f.value || !firstDup.value || dismissBusy.value) return
+  dismissBusy.value = true
+  try {
+    const err = await q.dismissDuplicate(f.value.id, firstDup.value.id)
+    if (err) q.error.value = err
+  } finally {
+    dismissBusy.value = false
+  }
+}
 
 // Plain-word copy for FactSummary (c191/c192): plain-word kind badge + plain-word statement, predicate blanked so FactSummary
 // never re-formats it or prints an arrow.
@@ -59,9 +72,15 @@ const suggestion = computed(() => {
         </template>
       </h2>
       <p class="rv-statement faded">{{ q.plainText(r as FactTextInput) }}</p>
-      <p v-if="r.auto_rejected" class="small muted">Rejected automatically: {{ r.auto_rejected.reason === 'changed' ? 'changed in' : 'not in' }}
+      <p v-if="r.merged_into" class="small muted" data-test="rejected-merged-into">
+        Merged into: <NuxtLink v-if="r.merged_into.status === 'canon'" :to="`/canon#fact-${r.merged_into.id}`">{{ r.merged_into.statement }}</NuxtLink><template v-else>{{ r.merged_into.statement }}</template>
+        <template v-if="r.decided_by_name"> · by {{ r.decided_by_name }}</template>
+        <template v-if="r.merged_into.status === 'canon'"> · The kept fact is already canon, so its quotes stay there if you reopen this.</template>
+      </p>
+      <p v-else-if="r.auto_rejected" class="small muted">Rejected automatically: {{ r.auto_rejected.reason === 'changed' ? 'changed in' : 'not in' }}
         <NuxtLink :to="`/documents/${r.auto_rejected.document_id}`">the newer version ({{ r.auto_rejected.title }} · v{{ r.auto_rejected.version }})</NuxtLink></p>
       <p v-else class="small muted"><template v-if="r.decided_by_name">Rejected by {{ r.decided_by_name }}<template v-if="r.decided_via"> via agent “{{ r.decided_via }}”</template> · </template>Reason: {{ r.rationale }}</p>
+      <p v-if="q.reopenNotice.value" class="small muted" role="status">{{ q.reopenNotice.value }}</p>
     </template>
 
     <template v-else-if="f">
@@ -86,7 +105,12 @@ const suggestion = computed(() => {
         </div>
       </header>
 
-      <ReviewEditForm v-if="q.mode.value === 'edit'" @submit="emit('submit')" @cancel="emit('cancel')" />
+      <template v-if="q.mode.value === 'edit'">
+        <p v-if="q.pendingMerge.value" class="small muted rv-merge-edit-note" data-test="edit-merge-note">
+          Merging #{{ q.pendingMerge.value.absorbN ?? '?' }} into this wording. Both quotes stay with it; #{{ q.pendingMerge.value.absorbN ?? '?' }} goes to Rejected and can be reopened.
+        </p>
+        <ReviewEditForm @submit="emit('submit')" @cancel="emit('cancel')" />
+      </template>
       <template v-else>
         <FactSummary v-if="shownFact" :fact="shownFact" hide-kind :class="{ faded: row?.decision }" />
       </template>
@@ -104,10 +128,21 @@ const suggestion = computed(() => {
 
       <p v-if="row?.decision" class="rv-decided" role="status">
         <template v-if="row.decision === 'accepted'">✓ Accepted · <NuxtLink :to="`/canon#fact-${f.id}`">In canon</NuxtLink></template>
+        <template v-else-if="row.decision === 'merged'">Merged into #{{ row.mergedIntoN ?? '?' }}</template>
         <template v-else>✕ Rejected</template>
         <template v-if="q.last.value?.id === f.id && q.last.value.undo"> · <button type="button" class="linklike" :disabled="!!q.reopening.value" @click="q.undo()">Undo</button></template>
       </p>
       <template v-else-if="q.mode.value !== 'edit'">
+        <div v-if="firstDup" class="rv-dup small" data-test="dup-line">
+          <span class="rv-dup-text" :title="q.plainText(firstDup as FactTextInput)">
+            May say the same as <b>#{{ q.numberOf(firstDup.id) }}</b>: {{ q.plainText(firstDup as FactTextInput) }}
+          </span>
+          <span v-if="dupPartners.length > 1" class="rv-dup-more faint">and {{ dupPartners.length - 1 }} more</span>
+          <span v-if="q.editor.value" class="rv-dup-actions">
+            <button type="button" class="rv-dup-btn" data-test="dup-compare" @click="q.openCompare(f.id, firstDup.id)">Compare <kbd>{{ keyLabel('review.merge') }}</kbd></button>
+            <button type="button" class="linklike rv-dup-dismiss" :disabled="dismissBusy" data-test="dup-dismiss" @click="dismissFirstDup">Not the same</button>
+          </span>
+        </div>
         <div v-if="!q.verified(f)" class="rv-blocked" data-tour="blocked">
           <p class="notice bad" :class="{ refused: q.isBlockedError.value }">
             <UiIcon name="conflicts" :size="16" />
@@ -200,6 +235,27 @@ const suggestion = computed(() => {
 .rv-critic-why { color: var(--ink); }
 .rv-tl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .rv-tl-move { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); font-weight: 400; }
+.rv-dup {
+  display: flex; align-items: center; gap: var(--s-2); min-width: 0;
+  padding: 4px var(--s-2); border: 1px dashed var(--pencil); border-radius: var(--r-sm); background: var(--surface); color: var(--muted);
+}
+.rv-dup-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.rv-dup-more { flex: none; white-space: nowrap; }
+.rv-dup-actions { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; }
+.rv-dup-btn {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised);
+  color: var(--ink); font: 600 var(--text-xs) var(--font-ui); cursor: pointer; white-space: nowrap;
+}
+.rv-dup-btn:hover { border-color: var(--ink); }
+.rv-dup-dismiss { flex: none; white-space: nowrap; font-size: var(--text-xs); }
+.rv-merge-edit-note { padding: 4px var(--s-2); border-left: 2px solid var(--action-edge); background: var(--surface); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+@media (hover: none), (max-width: 900px) { .rv-dup-btn kbd { display: none; } }
+@media (max-width: 639px) {
+  .rv-dup { flex-wrap: wrap; row-gap: 4px; }
+  .rv-dup-text { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .rv-dup-btn { min-height: 36px; padding: 0 12px; }
+}
 .linklike { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--action-edge); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .linklike:disabled { color: var(--faint); cursor: default; }
 @media (max-width: 639px) {

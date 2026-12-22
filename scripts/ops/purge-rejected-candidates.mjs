@@ -674,7 +674,7 @@ const KNOWN_TABLES = ['users', 'email_tokens', 'password_resets', 'studios', 'me
   'document_tags', 'drafts', 'notes', 'tasks', 'passages', 'recordings', 'facts', 'evidence', 'conflicts', 'changes', 'entities', 'entity_types', 'images',
   'entity_merges', 'audit_events', 'model_calls', 'critic_opinions', 'research_notes', 'eval_runs', 'conversations', 'messages', 'continuity_runs',
   'extractions', 'site_settings', 'site_settings_log', 'subscriptions', 'stripe_events', 'wallet_entries', 'trial_claims', 'waitlist', 'user_invites',
-  'admin_audit', 'review_reruns', 'review_rerun_docs', 'timelines']
+  'admin_audit', 'review_reruns', 'review_rerun_docs', 'timelines', 'duplicate_dismissals']
 
 // A refusal outside the transaction (no project, a running re-run…): nothing was written.
 let code

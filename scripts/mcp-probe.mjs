@@ -11,6 +11,7 @@ import { crc32 } from 'node:zlib'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const run = Date.now().toString(36)
@@ -72,6 +73,7 @@ const studio = (await ada('/api/studios', { method: 'POST', body: { name: 'Ashbe
 await ada('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'The Ashbell Pass', studio_id: studio.id } })
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 const pendingAll = (await ada('/api/facts?status=pending')).data
+await notTheSame((path, body) => ada(path, { method: 'POST', body }), pendingAll)
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: pendingAll.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
 assert.equal((await ada('/api/conflicts/scan', { method: 'POST' })).status, 200)
 let canon = (await ada('/api/facts?status=canon')).data
@@ -824,6 +826,7 @@ const e2eProject = (await ada('/api/projects', { method: 'POST', body: { auto_ex
 assert.equal((await ada('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass' } })).status, 200)
 // The demo's recorded candidates: a person accepts them in the app, one confirmation with the fingerprints Review showed.
 const e2ePending = (await ada('/api/facts?status=pending')).data
+await notTheSame((path, body) => ada(path, { method: 'POST', body }), e2ePending)
 assert.equal((await ada('/api/facts/accept-verified', { method: 'POST', body: { items: e2ePending.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
 const e2eFull = (await ada('/api/agent-tokens', { method: 'POST', body: { name: 'E2E agent', level: 'full' } })).data
 const e2eProp = (await ada('/api/agent-tokens', { method: 'POST', body: { name: 'E2E proposer' } })).data

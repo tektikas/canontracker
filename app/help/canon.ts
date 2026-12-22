@@ -10,8 +10,8 @@ export default [
     shot: { name: 'review', alt: 'The Review workbench in The Ashbell Pass sample: the entity-grouped queue on the left, and a blocked candidate above its source passage on the right.' },
     see: [
       { label: 'Toolbar', text: 'Progress (how many candidates have a decision and how many are left), **Group** (**Entity** by default so one entity’s suggestions stay together, or **Document** or **None**), **Filters**, **Bulk accept…** (editors), **Select** (editors) and the menu (**Show AI flags first**, **Ask for AI notes**, **Hide done** and **Rejected**). Active Create entity filters show as a clearable chip here. On phones it becomes a compact chip bar at the top of the list.' },
-      { label: 'Queue', text: 'Every waiting candidate, grouped by **Entity** (default) or **Document**, with sticky headers showing how many wait and **Accept verified** for that group. Candidates that contradict published canon carry a **Clashes with published** badge. Decided rows stay in place, dimmed, so nothing jumps; only the latest reject shows **Undo**.' },
-      { label: 'Candidate', text: 'The proposed fact fixed above the text: its statement in plain words (no predicate arrows), its kind in plain words (“Who they are”, “Statement”, “Claim”), **Waiting for review**, its source’s type and state, and **Ask for an AI note** when it has no note yet. A candidate from **Create entity** says which entity and document it came from (“Made by Create entity for …”), with a link to **This run’s candidates**; a fact stored once across several pages says **Also on:**.' },
+      { label: 'Queue', text: 'Every waiting candidate, grouped by **Entity** (default) or **Document**, with sticky headers showing how many wait and **Accept verified** for that group. Candidates that contradict published canon carry a **Clashes with published** badge; waiting candidates that may say the same thing carry a quiet **Duplicate?** badge (when no stronger badge applies). Decided rows stay in place, dimmed, so nothing jumps; only the latest reject or merge shows **Undo**.' },
+      { label: 'Candidate', text: 'The proposed fact fixed above the text: its statement in plain words (no predicate arrows), its kind in plain words (“Who they are”, “Statement”, “Claim”), **Waiting for review**, its source’s type and state, and **Ask for an AI note** when it has no note yet. When another waiting candidate may say the same thing, a line shows it with **Compare** and **Not the same** (viewers see the line without buttons). A candidate from **Create entity** says which entity and document it came from (“Made by Create entity for …”), with a link to **This run’s candidates**; a fact stored once across several pages says **Also on:**.' },
       { label: 'AI note', text: 'A second AI reading of the candidate against its passage: **No issue found**, **Says reject** or **Says needs edit**, with one line on why. It is advice, not a check: “No issue found” doesn’t mean the fact is right, so read the quote yourself.' },
       { label: 'Source', text: 'The cited document in its own scrolling pane beside the queue (on wide screens, the whole document; on narrow screens and phones, the passage window with **Show more context** and **Show less**). Opening any candidate places its highlighted quote about a third from the top of the pane. **Back to quote** brings it back when you scroll away, and **Open document** opens the full reader.' },
       { label: 'Decide bar', text: 'Fixed below the text (and at the bottom on phones): **Accept** (`A`), **Edit & accept** (`E`), **Reject…** (`R`), and the line “Accept = the text says this” naming the source’s type on wider screens. When a candidate contradicts published canon, a warning above the buttons shows what is published and asks you to tick a confirmation before **Accept** or **Save & accept** turns on; **Edit & accept** stays open so you can edit the clash away. Confirmations appear inline in the bar (never over the text or the next row) with **In canon** or **Undo** for a reject. Viewers see the warning without the tick and “View only”.' },
@@ -46,10 +46,19 @@ export default [
         ],
       },
       {
+        title: 'Merge two duplicate candidates',
+        steps: [
+          'When a candidate says it may match another waiting one, select **Compare** (or press `M`) to see both statements, their quotes and anything that differs (time, answer or object) side by side.',
+          'Select **Keep this wording** on the side you want to keep (nothing is preselected), or select **Edit the wording** to adjust it in the edit form.',
+          'Select **Merge** to keep both quotes on the chosen candidate while it stays waiting, or **Merge and accept** to merge and accept it into canon. The other candidate moves to **Rejected** marked with what it was merged into and can be reopened with **Undo** or **Reopen**, which also gives the kept one its old wording back (if the kept fact is already canon, nothing on it changes).',
+          'If the two candidates state different facts, select **Not the same**; the suggestion clears and both candidates become eligible for bulk accept again.',
+        ],
+      },
+      {
         title: 'Accept many at once',
         steps: [
           'Select **Accept verified** on a group header (or press `B` for the current group), **Bulk accept…** in the toolbar for the current filter, or **Select** to tick specific rows.',
-          'Every bulk action opens a confirmation dialog first with focus on **Cancel**. Candidates with a **Blocked** quote, candidates the AI note marks **Says reject** or **Says needs edit**, and candidates that contradict published canon are left out and stay waiting to decide one by one.',
+          'Every bulk action opens a confirmation dialog first with focus on **Cancel**. Candidates with a **Blocked** quote, candidates the AI note marks **Says reject** or **Says needs edit**, candidates that contradict published canon, and candidates with an open **Duplicate?** suggestion are left out and stay waiting to decide one by one.',
           'Read the list in the dialog and untick any candidate you want to leave waiting.',
           'Select **Cancel** to leave everything waiting, or the accept button to confirm. Candidates that changed since you opened the list are taken out and nothing is accepted until you read the list again.',
         ],
@@ -446,6 +455,7 @@ export default [
           'A fact citing a **Published** chapter or scene cannot be overwritten directly. On Changes, choose **It changes from here on** (keeps the published fact untouched and adds the new fact beside it from a story time, a timeline or a document on, with an optional explanation) or **We read the text wrong** (replaces the old reading using a quote that appears word for word in the published document).',
           'A published fact and its “from here on” update are linked on both facts, shown together in Ask and exports, and never reported as a conflict of each other.',
           'Reverting **It changes from here on** takes back only the added fact, leaving the published fact untouched. A normal change applied before a document was published cannot be reverted directly once published.',
+          'A fact changed before its text was published is protected once you add the sentence that says it, on the document’s page. See [Library](/help/library).',
           'Accepting a candidate, adding a fact or accepting a change that contradicts published canon warns you first and asks you to confirm; confirmed clashes open a conflict right away. Bulk accept skips candidates that contradict published canon.',
           'Every conflict shows which side is published and which source stands by precedence (between two published works, the earlier in reading order). Precedence is for reference only: you still decide.',
         ],

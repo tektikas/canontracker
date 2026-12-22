@@ -15,6 +15,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { readFileSync } from 'node:fs'
 import { copyIdMapper, insertProjectSnapshot, snapshotProject } from '../server/utils/project-copy.ts'
 import { candidateFingerprint } from '../shared/utils/review.ts'
+import { notTheSame } from './lib/not-the-same.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:3000'
 const dbPath = process.argv[3]
@@ -308,6 +309,7 @@ if (dbPath) {
   const ash = (await a('/api/projects', { method: 'POST', body: { auto_extract: true, name: 'Ashbell (timelines probe)', studio_id: studio.id } })).data
   eq('the Ashbell Pass loads', (await a('/api/demo/load', { method: 'POST', body: { set: 'ashbell-pass', expect_project: ash.id } })).status, 200)
   const pend = (await a('/api/facts?status=pending')).data
+  await notTheSame((path, body) => a(path, { method: 'POST', body }), pend)
   eq('its verified candidates are accepted', (await a('/api/facts/accept-verified', { method: 'POST', body: { items: pend.map(f => ({ id: f.id, fingerprint: candidateFingerprint(f) })) } })).status, 200)
   const watch = (await a('/api/facts?status=canon')).data.find(f => f.statement === WATCH)
   ok('the Bell Gate watch is canon', watch, WATCH)

@@ -26,12 +26,15 @@ This mirrors the app's public `/roadmap` page. Shipped items are in CanonTracker
 - **Six samples to explore:** three original stories, one of them a game, and three public-domain classics: Sherlock Holmes, the Oz books and Alice.
 - **A timeline in reading order:** a novel without clock times still gets a timeline: each fact sits in the chapter that tells it.
 - **Same detail, two answers:** flags one character with two answers for a detail that can only have one, like a wound in the shoulder and in the leg, with both quotes.
+- **In-world calendars:** real dates, or your world's own months, eras and years, instead of numbered days. AI suggests one from your text.
+- **Branching timelines:** a timeline that splits at a moment in the story: branches share the past before it and never clash with each other, so both outcomes of a player's choice can be canon.
+- **A calendar per timeline:** each timeline can keep its own calendar: the present in real dates, a flashback or another world in its own.
+- **Reset a forgotten password:** ask for a link on the log-in page. It works once, for one hour, and signs out every other browser.
 
 ## Next
 
 Planned after the current work. Not built yet.
 
-- **In-world calendars:** your world's own months, eras and years, instead of numbered days.
 - **Project roles and secret canon:** give someone a role in one project only, and keep GM-only facts that share links never show.
 - **One fact, many sources:** a fact told in three chapters cites all three, so cutting one scene doesn't leave it unsupported.
 - **Change sets:** one proposed change that touches many facts, like a renamed city or a moved date, with its impact shown as a whole.

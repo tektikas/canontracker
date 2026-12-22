@@ -148,8 +148,22 @@ async function accept() {
   return after(await q.decide('accept'))
 }
 async function saveEdit() {
+  if (q.pendingMerge.value) return submitEditMerge(true)
   if (q.needsPublishedAck.value) { promptPublishedAck(); return }
   return after(await q.decide('correct_and_accept'))
+}
+async function submitEditMerge(accept: boolean) {
+  if (accept && q.needsPublishedAck.value) { promptPublishedAck(); return }
+  await q.submitEditMerge(accept)
+  await nextTick()
+  if (phone.value && candView.value) headPane.value?.focusHeading()
+  else work.value?.focus({ preventScroll: true })
+}
+function editFromMerge(keepId: string, absorbId: string) {
+  if (phone.value && (!candView.value || route.query.c !== keepId)) {
+    router.replace({ query: { ...route.query, c: keepId, fact: undefined } })
+  }
+  q.startEditMerge(keepId, absorbId)
 }
 async function confirmReject(reason?: string) {
   if (reason) q.form.rationale = reason
@@ -181,7 +195,7 @@ watch(() => q.view.value, () => { q.confirmShown.value = false })
 // ---- Keyboard (desktop) -----------------------------------------------------------------------------------------------------
 const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229
 function onKey(e: KeyboardEvent) {
-  if (composing(e) || q.bulk.value || document.querySelector('dialog[open]')) return
+  if (composing(e) || q.bulk.value || q.comparing.value || document.querySelector('dialog[open]')) return
   // Ctrl+Enter / Cmd+Enter submits Edit & accept from the form, the source and the decide bar (its published-clash tick included), never from
   // a control that has nothing to do with this candidate. The form handles its shortcuts first (EditForm).
   if (e.defaultPrevented) return
@@ -228,6 +242,7 @@ function onKey(e: KeyboardEvent) {
   else if (pressed(e, 'review.edit')) openEdit()
   else if (pressed(e, 'review.reject')) openReject()
   else if (pressed(e, 'review.undo')) q.undo()
+  else if (pressed(e, 'review.merge') && q.current.value && q.dupPartners(q.current.value).length) q.openCompare(q.current.value.id)
   else if (pressed(e, 'review.bulk')) q.bulkGroup()
   else return
   e.preventDefault()
@@ -349,7 +364,7 @@ const canNext = computed(() => (q.view.value === 'rejected'
         <template v-else-if="q.current.value || q.currentRejected.value">
           <ReviewCandidateHead ref="headPane" @submit="saveEdit" @cancel="cancel" />
           <ReviewSource ref="sourcePane" :clamp="clamp" :phone="phone" />
-          <ReviewDecideBar @accept="accept" @edit="openEdit" @reject="openReject" @confirm-reject="confirmReject" @cancel="cancel" @skip="skip" @reopen="reopenRejected">
+          <ReviewDecideBar @accept="accept" @edit="openEdit" @reject="openReject" @confirm-reject="confirmReject" @cancel="cancel" @skip="skip" @reopen="reopenRejected" @merge="submitEditMerge(false)" @merge-accept="submitEditMerge(true)">
             <template #before-actions>
               <ReviewPublishedWarning ref="pubWarn" />
             </template>
@@ -372,6 +387,7 @@ const canNext = computed(() => (q.view.value === 'rejected'
     </div>
 
     <ReviewBulkConfirm />
+    <ReviewMergeCompare @edit-wording="editFromMerge" />
   </div>
 </template>
 

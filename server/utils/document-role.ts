@@ -186,11 +186,12 @@ const same = (a: TypeTarget, b: TypeTarget) =>
   && visibleWorldLabel(a) === visibleWorldLabel(b)
 const labelOnly = (a: TypeTarget, b: TypeTarget) => a.type === 'world' && b.type === 'world' && visibleWorldLabel(a) !== visibleWorldLabel(b)
 
+const isPublishing = (cur: TypeTarget, to: TypeTarget) => !isPublishedSource(cur) && isPublishedSource(to)
 const isUnpublishing = (cur: TypeTarget, to: TypeTarget) =>
   cur.type === 'works' && cur.work_state === 'published' && (to.type !== 'works' || to.work_state !== 'published')
 
 /** What a switch would do, for the confirm step: nothing changes. Counts as c168's role preview, plus the type changes and
- * unpublishing protection counts. */
+ * the facts publishing doesn't protect yet and unpublishing protection counts. */
 export function typePreview(docs: DocumentRow[], target: Target) {
   const plan = docs.map(d => ({ d, cur: typeOfRow(d), to: target(d) }))
   const changing = plan.filter(p => !same(p.cur, p.to))
@@ -214,6 +215,8 @@ export function typePreview(docs: DocumentRow[], target: Target) {
     reading: reads ? toCanon.length + resuming : 0, not_read: reads ? 0 : toCanon.length,
     // unpublishing: published Works moving to any other state or type, and canon facts losing their published protection
     unpublishing: unpubKeys.length, unprotecting_facts: unpubKeys.length ? unprotectingFactCount(unpubKeys) : 0,
+    // publishing: canon facts changed before it, with no quote from these texts yet, so publishing doesn't lock them (never blocks it)
+    unquoted_facts: unquotedFacts(changing.filter(p => isPublishing(p.cur, p.to)).map(p => p.d.filename)).length,
   }
 }
 

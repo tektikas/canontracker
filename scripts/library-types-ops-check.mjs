@@ -47,7 +47,7 @@ const btcDocs = () => [doc('k1-b1-sahne-1.md'), doc('bo-lu-m-2'), doc('sahne-2.m
 // does (the latest lists `versions`; an older id answers its own row) and counted by checkFileNames, the folder counts, organise
 // (every version row moves) and the folder delete.
 const rowsOf = d => [{ folder_id: d.folder_id, name: d.name, filename: d.filename }, ...(d.older ?? []).map(o => ({ folder_id: o.folder_id, name: o.name, filename: d.filename }))]
-function standIn(docs, { cut = null, changeStatus = 200, answer = null, refuse = null, folders = [], folderRefuse = null, organiseStatus = 200, organiseRefuseAt = null, deleteStatus = 200, onDelete = null, ignoreIfEmpty = false } = {}) {
+function standIn(docs, { cut = null, changeStatus = 200, answer = null, refuse = null, folders = [], folderRefuse = null, organiseStatus = 200, organiseRefuseAt = null, deleteStatus = 200, onDelete = null, ignoreIfEmpty = false, unquoted = 0 } = {}) {
   const calls = []
   let changes = 0
   let moves = 0
@@ -78,7 +78,7 @@ function standIn(docs, { cut = null, changeStatus = 200, answer = null, refuse =
     }
     if (req.method === 'POST' && path === '/api/library/type') {
       const ids = body.document_ids
-      if (body.preview) return send(200, { documents: ids.length, changing: ids.length, unchanged: 0, resuming: 0, role_changing: 0, closing: 0, keeping: 0, canon_citing: 0, reading: 0 })
+      if (body.preview) return send(200, { documents: ids.length, changing: ids.length, unchanged: 0, resuming: 0, role_changing: 0, closing: 0, keeping: 0, canon_citing: 0, reading: 0, unquoted_facts: body.work_state === 'published' ? unquoted : 0 })
       changes++
       if (refuse) return send(refuse, { statusCode: refuse, statusMessage: 'Conflict', data: { code: 'PROJECT_CHANGED' } })
       const changed = ids.map((id) => {
@@ -717,7 +717,17 @@ const olderDocs = () => {
   const s2 = await standIn(docs)
   const r2 = await run(['--base', `http://127.0.0.1:${s2.port}`, '--project', PROJECT, '--as', USER, '--works', 'k1-b1-sahne-1.md:published,bo-lu-m-2:finished,sahne-2.md:draft'])
   s2.server.close()
-  check('keeping published document published: exit 0', r2.code, 0)
+  check('keeping published document published: exit 0, no line about facts to publish', [r2.code, r2.out.includes('changed before publishing')], [0, false])
+}
+
+// Publishing: the facts changed before it that have no quote from the text yet are counted, dry run and applied; it never blocks.
+for (const [unquoted, line] of [[3, '3 facts changed before publishing have no quote'], [1, '1 fact changed before publishing has no quote'], [0, '0 facts changed before publishing have no quote']]) {
+  for (const extra of [[], ['--apply']]) {
+    const s = await standIn(btcDocs(), { unquoted })
+    const r = await run(['--base', `http://127.0.0.1:${s.port}`, '--project', PROJECT, '--as', USER, '--works', 'k1-b1-sahne-1.md:published,bo-lu-m-2:finished', ...extra])
+    s.server.close()
+    check(`publishing with ${unquoted} unquoted, ${extra[0] ?? 'dry run'}: exit 0 and the count`, [r.code, r.out.includes(line)], [0, true])
+  }
 }
 
 console.log(failures ? `\n${failures} failed` : '\nall passed')
