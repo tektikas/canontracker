@@ -25,6 +25,18 @@ export type Release = {
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '1.1.13',
+    date: '2026-12-22',
+    items: [
+      { title: 'Why a quote is blocked', text: 'Review now says whether a blocked quote is missing from its source, appears more than once, or is only a fragment.' },
+      { title: 'Quotes keep whole words', text: 'A new quote can no longer start or end in the middle of a word.' },
+      { title: 'Large recordings don’t slow others down', text: 'Uploading a long recording no longer makes CanonTracker pause for everyone else.' },
+      { title: 'Labels you can clear', text: '“No label” now removes a World document’s label, and documents with different labels keep theirs unless you pick a new one.' },
+      { title: 'A steadier type window', text: 'The Change type window no longer leaves an empty strip on phones or shifts the page behind it on a computer.' },
+      { title: 'Scene count on Home', text: 'Home now counts only your story text as scenes or chapters, not world documents or recordings.' },
+    ],
+  },
+  {
     version: '1.1.11',
     date: '2026-12-13',
     items: [

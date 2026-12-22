@@ -1,7 +1,8 @@
 {
-  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations (scripts/brand/generate-art.mjs with ART_PROMPTS=scripts/brand/marketing-art-prompts.json)",
+  "tool": "aiproxy images, POST https://gateway.example/v1/images/generations (scripts/brand/generate-art.mjs)",
   "page": "public/art/*.webp shown by the public site's marketing pages (c104): the use-case hero for novelists",
-  "model": "codex/gpt-image-2",
+  "model": "codex/gpt-5.6-terra",
+  "model_history": "Past art used codex/gpt-image-2 via OmniRoute. New art defaults to codex/gpt-5.6-terra via aiproxy.",
   "background": "transparent",
   "note": "Painted in the landing's warm gouache style, transparent so it sits on paper and on the dark theme; same file name and 400px size as the graphite spot it replaces. Optimised with ffmpeg: ffmpeg -i <src>.png -vf \"pad='max(iw,ih)':'max(iw,ih)':(ow-iw)/2:(oh-ih)/2:color=0x00000000,scale=400:400:flags=lanczos,format=yuva420p\" -c:v libwebp -quality 82 -compression_level 6 public/art/<name>.webp. Keep prompts short: the gateway times out on long ones. The output may be 1536x1024; pad it square before scaling (the filter above does).",
   "assets": {

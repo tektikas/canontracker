@@ -195,6 +195,19 @@ check('a broken WAV header: 415', (await a('/api/recordings', { method: 'POST', 
 const stereo = await a('/api/recordings', { method: 'POST', form: audioForm('stereo.wav', toneWav(1, 44100, 2)) })
 check('a stereo 44.1 kHz WAV is converted (ffmpeg), then recorded mode has no transcript for it', [stereo.status, stereo.data.statusMessage], [503, 'MODEL_OFFLINE'])
 check('over 64 MB: 413 while streaming (chunked, no length)', await chunkedUpload(a, 70), 413)
+{
+  // One byte past the advertised limit is refused with 413 even though the multipart body cap leaves headroom for headers;
+  // a file at the exact limit still clears the size check (reaches the extension check -> 415 with no disk/ffmpeg work).
+  const recOver1 = await a('/api/recordings', { method: 'POST', form: audioForm('over.txt', Buffer.alloc(64 * 1024 * 1024 + 1)) })
+  check('recording 1 byte over 64 MB: 413', [recOver1.status, recOver1.data.message], [413, 'Recordings can be up to 64 MB. Shorten the file or export it at a lower bitrate.'])
+  const recExact = await a('/api/recordings', { method: 'POST', form: audioForm('exact.txt', Buffer.alloc(64 * 1024 * 1024)) })
+  check('recording at exact 64 MB clears the size check', recExact.status, 415)
+  const dictForm = (n) => { const f = new FormData(); f.append('audio', new Blob([Buffer.alloc(n)]), 'clip.txt'); return f }
+  const dictOver1 = await a('/api/voice/transcribe', { method: 'POST', form: dictForm(16 * 1024 * 1024 + 1) })
+  check('dictation 1 byte over 16 MB: 413', [dictOver1.status, dictOver1.data.message], [413, 'Voice clips can be up to 16 MB.'])
+  const dictExact = await a('/api/voice/transcribe', { method: 'POST', form: dictForm(16 * 1024 * 1024) })
+  check('dictation at exact 16 MB clears the size check', dictExact.status, 415)
+}
 const long = await a('/api/recordings', { method: 'POST', form: audioForm('long.wav', toneWav(31 * 60, 16000)) })
 check('over 30 minutes: 413 with the limit', [long.status, /30 minutes/.test(long.data.message)], [413, true])
 let t0 = Date.now()

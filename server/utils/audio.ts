@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync } from 'node:fs'
+import { mkdir, mkdtemp, open, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -40,11 +41,9 @@ export function acceptedWav(buf: Buffer): Wav | null {
   return null
 }
 
-/** A plain WAV file (44-byte header) around 16-bit mono PCM. */
-export function wavFile(rate: number, data: Buffer) {
-  const h = Buffer.alloc(44)
+function writeWavHeader(h: Buffer, rate: number, dataLen: number) {
   h.write('RIFF', 0, 'ascii')
-  h.writeUInt32LE(36 + data.length, 4)
+  h.writeUInt32LE(36 + dataLen, 4)
   h.write('WAVEfmt ', 8, 'ascii')
   h.writeUInt32LE(16, 16)
   h.writeUInt16LE(1, 20)
@@ -54,8 +53,73 @@ export function wavFile(rate: number, data: Buffer) {
   h.writeUInt16LE(2, 32)
   h.writeUInt16LE(16, 34)
   h.write('data', 36, 'ascii')
-  h.writeUInt32LE(data.length, 40)
-  return Buffer.concat([h, data])
+  h.writeUInt32LE(dataLen, 40)
+}
+
+/** A plain WAV file (44-byte header) around 16-bit mono PCM. */
+export function wavFile(rate: number, data: Buffer) {
+  const out = Buffer.allocUnsafe(44 + data.length)
+  writeWavHeader(out, rate, data.length)
+  data.copy(out, 44)
+  return out
+}
+
+const IO_CHUNK = 2 * 1024 * 1024
+
+// Hash in pieces so a 64 MB recording never blocks other requests on the main thread.
+async function sha256Async(buf: Buffer) {
+  const h = createHash('sha256')
+  for (let at = 0; at < buf.length; at += IO_CHUNK) {
+    if (at > 0) await new Promise<void>(r => setImmediate(r))
+    h.update(buf.subarray(at, at + IO_CHUNK))
+  }
+  return h.digest('hex')
+}
+
+// Inspect only the RIFF/WAVE chunk headers on disk so unreadable or over-long files are caught without loading 64 MB.
+async function probeAcceptedWav(handle: FileHandle, fileSize: number): Promise<{ rate: number, offset: number, length: number, duration_ms: number } | null> {
+  if (fileSize < 44) return null
+  const head = Buffer.alloc(12)
+  if ((await handle.read(head, 0, 12, 0)).bytesRead < 12) return null
+  if (head.toString('ascii', 0, 4) !== 'RIFF' || head.toString('ascii', 8, 12) !== 'WAVE') return null
+  let fmt: { format: number, channels: number, rate: number, bits: number } | null = null
+  const hdr = Buffer.alloc(8)
+  const fmtBuf = Buffer.alloc(16)
+  for (let at = 12, hops = 0; at + 8 <= fileSize && hops < 1024; hops++) {
+    if ((await handle.read(hdr, 0, 8, at)).bytesRead < 8) return null
+    const id = hdr.toString('ascii', 0, 4)
+    const size = hdr.readUInt32LE(4)
+    const body = at + 8
+    if (id === 'fmt ' && size >= 16 && body + 16 <= fileSize) {
+      if ((await handle.read(fmtBuf, 0, 16, body)).bytesRead < 16) return null
+      fmt = { format: fmtBuf.readUInt16LE(0), channels: fmtBuf.readUInt16LE(2), rate: fmtBuf.readUInt32LE(4), bits: fmtBuf.readUInt16LE(14) }
+    }
+    if (id === 'data') {
+      if (!fmt || fmt.format !== 1 || fmt.channels !== 1 || fmt.bits !== 16 || ![16000, 24000].includes(fmt.rate)) return null
+      const end = size && body + size <= fileSize ? body + size : fileSize
+      const length = end - body - ((end - body) % 2)
+      return { rate: fmt.rate, offset: body, length, duration_ms: Math.round(length / 2 / fmt.rate * 1000) }
+    }
+    at = body + size + (size % 2)
+  }
+  return null
+}
+
+// Read the PCM straight into one canonical WAV buffer in async pieces while hashing, so only one copy ever sits in memory.
+async function loadWavFromFile(handle: FileHandle, info: { rate: number, offset: number, length: number, duration_ms: number }): Promise<Wav & { file: Buffer, sha256: string }> {
+  const file = Buffer.allocUnsafe(44 + info.length)
+  writeWavHeader(file, info.rate, info.length)
+  const h = createHash('sha256')
+  h.update(file.subarray(0, 44))
+  let read = 0
+  while (read < info.length) {
+    const want = Math.min(IO_CHUNK, info.length - read)
+    const { bytesRead } = await handle.read(file, 44 + read, want, info.offset + read)
+    if (!bytesRead) throw bad(415, 'UNSUPPORTED', `${UNSUPPORTED} This file could not be read as audio.`)
+    h.update(file.subarray(44 + read, 44 + read + bytesRead))
+    read += bytesRead
+  }
+  return { rate: info.rate, data: file.subarray(44), duration_ms: info.duration_ms, file, sha256: h.digest('hex') }
 }
 
 // Demuxers ffmpeg may use: plain audio containers only, so a "file" that is really a playlist (HLS, concat) is refused
@@ -72,42 +136,72 @@ const unreadable = (e: NodeJS.ErrnoException) => {
   throw bad(415, 'UNSUPPORTED', `${UNSUPPORTED} This file could not be read as audio.`)
 }
 
-/** Any supported upload as the WAV Muse takes. A WAV already in that shape skips ffmpeg. Long audio is refused before any
- * heavy work: the length the container states (ffprobe) is checked first, and the conversion itself stops just past
- * `maxMs` (and at that much WAV), for files that state no length or a wrong one. */
-export async function toMuseWav(input: Buffer, filename: string, { maxMs = MAX_AUDIO_MS, tooLong }: { maxMs?: number, tooLong?: string } = {}): Promise<Wav & { file: Buffer, sha256: string }> {
+/** Any supported upload (file path or Buffer) as the WAV Muse takes. A WAV already in that shape skips ffmpeg. Long audio
+ * is refused before any heavy work: the length the container states (ffprobe) is checked first, and the conversion itself
+ * stops just past `maxMs` (and at that much WAV), for files that state no length or a wrong one. */
+export async function toMuseWav(input: Buffer | string, filename: string, { maxMs = MAX_AUDIO_MS, tooLong }: { maxMs?: number, tooLong?: string } = {}): Promise<Wav & { file: Buffer, sha256: string }> {
   const ext = filename.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? ''
   if (!(AUDIO_EXTENSIONS as readonly string[]).includes(ext)) throw bad(415, 'UNSUPPORTED', UNSUPPORTED)
   const long = (ms: number) => bad(413, 'TOO_LONG', tooLong ?? `Recordings can be up to ${maxMs / 60_000} minutes; this one is ${Math.ceil(ms / 60_000)}.`)
-  let wav = acceptedWav(input)
-  if (!wav) {
-    const dir = mkdtempSync(join(tmpdir(), 'sb-audio-'))
+  const readWavPath = async (path: string, requireValid: boolean) => {
+    const h = await open(path, 'r')
     try {
-      writeFileSync(join(dir, 'in'), input)
-      const stated = Number.parseFloat(await run('ffprobe', ['-show_entries', 'format=duration', '-of', 'csv=p=0', join(dir, 'in')]).catch(unreadable)) * 1000
-      if (stated > maxMs) throw long(stated)
-      const capS = maxMs / 1000 + 1 // one second over, so a longer file still comes out longer than the limit
-      await run('ffmpeg', ['-nostdin', '-i', join(dir, 'in'), '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', '-map_metadata', '-1',
-        '-fflags', '+bitexact', '-flags:a', '+bitexact', '-t', String(capS), '-fs', String(44 + capS * 48_000), '-y', join(dir, 'out.wav')]).catch(unreadable)
-      wav = acceptedWav(readFileSync(join(dir, 'out.wav')))
+      const { size } = await h.stat()
+      const info = await probeAcceptedWav(h, size)
+      if (!info) {
+        if (requireValid) throw bad(415, 'UNSUPPORTED', UNSUPPORTED)
+        return null
+      }
+      if (!info.length) throw bad(422, 'NO_AUDIO', 'The file has no audio.')
+      if (info.duration_ms > maxMs) throw long(info.duration_ms)
+      return await loadWavFromFile(h, info)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      await h.close()
     }
-    if (!wav) throw bad(415, 'UNSUPPORTED', UNSUPPORTED)
   }
-  if (!wav.data.length) throw bad(422, 'NO_AUDIO', 'The file has no audio.')
-  if (wav.duration_ms > maxMs) throw long(wav.duration_ms)
-  const file = wavFile(wav.rate, wav.data)
-  return { ...wav, file, sha256: createHash('sha256').update(file).digest('hex') }
+  if (typeof input === 'string') {
+    const direct = await readWavPath(input, false)
+    if (direct) return direct
+  } else {
+    const wav = acceptedWav(input)
+    if (wav) {
+      if (!wav.data.length) throw bad(422, 'NO_AUDIO', 'The file has no audio.')
+      if (wav.duration_ms > maxMs) throw long(wav.duration_ms)
+      const hdr = Buffer.allocUnsafe(44)
+      writeWavHeader(hdr, wav.rate, wav.data.length)
+      const canonical = input.length === 44 + wav.data.length && wav.data.byteOffset === input.byteOffset + 44 && input.subarray(0, 44).equals(hdr)
+      const file = canonical ? input : wavFile(wav.rate, wav.data)
+      return { rate: wav.rate, data: file.subarray(44), duration_ms: wav.duration_ms, file, sha256: await sha256Async(file) }
+    }
+  }
+  let dir: string | null = null
+  try {
+    let inPath: string
+    if (typeof input === 'string') {
+      inPath = input
+    } else {
+      dir = await mkdtemp(join(tmpdir(), 'sb-audio-'))
+      inPath = join(dir, 'in')
+      await writeFile(inPath, input)
+    }
+    const stated = Number.parseFloat(await run('ffprobe', ['-show_entries', 'format=duration', '-of', 'csv=p=0', inPath]).catch(unreadable)) * 1000
+    if (stated > maxMs) throw long(stated)
+    dir ??= await mkdtemp(join(tmpdir(), 'sb-audio-'))
+    const capS = maxMs / 1000 + 1 // one second over, so a longer file still comes out longer than the limit
+    const outPath = join(dir, 'out.wav')
+    await run('ffmpeg', ['-nostdin', '-i', inPath, '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', '-map_metadata', '-1',
+      '-fflags', '+bitexact', '-flags:a', '+bitexact', '-t', String(capS), '-fs', String(44 + capS * 48_000), '-y', outPath]).catch(unreadable)
+    return (await readWavPath(outPath, true))!
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
+  }
 }
 
 /** Pieces of at most CHUNK_MS, each a WAV of its own, with where it starts in the whole recording. */
-export function wavChunks(w: Wav) {
+export function* wavChunks(w: Wav) {
   const step = Math.floor(w.rate * CHUNK_MS / 1000) * 2
-  const out: { offset_ms: number, file: Buffer }[] = []
   for (let at = 0; at < w.data.length; at += step)
-    out.push({ offset_ms: Math.round(at / 2 / w.rate * 1000), file: wavFile(w.rate, w.data.subarray(at, at + step)) })
-  return out
+    yield { offset_ms: Math.round(at / 2 / w.rate * 1000), file: wavFile(w.rate, w.data.subarray(at, at + step)) }
 }
 
 // One turn per passage: whitespace folded to single spaces, a leading # dropped (it would turn the passage into a heading).
@@ -144,9 +238,26 @@ export function spendAudio(kind: 'dictation' | 'recording', ms: number) {
 
 export const recordingDir = (projectId = pid()) => join('.data', 'recordings', projectId)
 export const audioPath = (sha256: string, projectId = pid()) => join(recordingDir(projectId), `${sha256}.wav`)
-export function storeAudio(sha256: string, file: Buffer) {
-  mkdirSync(recordingDir(), { recursive: true })
-  if (!existsSync(audioPath(sha256))) writeFileSync(audioPath(sha256), file)
+export async function storeAudio(sha256: string, file: Buffer) {
+  const dir = recordingDir()
+  const dest = join(dir, `${sha256}.wav`)
+  // Write to a unique temp file in the same folder and rename into place (same pattern as Word originals), so a cut-short
+  // write never leaves a truncated file at `dest` or exposes a half-written file to a concurrent upload.
+  try {
+    await stat(dest)
+    return
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  await mkdir(dir, { recursive: true })
+  const tmp = `${dest}.${newId('tmp')}`
+  try {
+    await writeFile(tmp, file)
+    await rename(tmp, dest)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw e
+  }
 }
 export const removeAudioIfUnused = (sha256: string) => {
   if (!useDb().prepare('select 1 from recordings where project_id = ? and audio_sha256 = ?').get(pid(), sha256)) rmSync(audioPath(sha256), { force: true })
@@ -175,7 +286,7 @@ export const getRecording = (documentId: string) =>
 export async function importRecording(name: string, wav: Wav & { file: Buffer, sha256: string }, opts: { folderId: string | null, scriptKey: string | null, target: { type: string, id: string }, background?: boolean }) {
   const t = await transcribeAudio(wav, opts.target)
   const { content, turns } = transcriptOf(t.turns)
-  storeAudio(wav.sha256, wav.file)
+  await storeAudio(wav.sha256, wav.file)
   try {
     const r = await importDocument(name, content, undefined, opts.folderId, {
       turns, audio_sha256: wav.sha256, bytes: wav.file.length, duration_ms: wav.duration_ms, original_name: name,

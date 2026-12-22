@@ -148,13 +148,15 @@ const DESTRUCTIVE_TOOLS = ['ct_conversation', 'ct_draft', 'ct_entity', 'ct_image
 assert.deepEqual(tools.filter(t => t.annotations.destructiveHint).map(t => t.name).sort(), DESTRUCTIVE_TOOLS)
 assert.ok(tools.filter(t => t.annotations.readOnlyHint).every(t => !t.annotations.destructiveHint))
 assert.deepEqual(tools.filter(t => t.annotations.readOnlyHint && !TOOL_NAMES.includes(t.name)).map(t => t.name).sort(), ['ct_audit', 'ct_export', 'ct_metrics', 'ct_search', 'ct_team'])
-// The old sb_* names still call the same tools (hidden aliases until 18 Dec 2026), refusals included.
+// The old sb_* names ended on 18 Dec 2026: refused, and the refusal names the ct_* tool.
 const viaLegacy = await call(c, 'sb_list_projects', {})
-assert.ok(!viaLegacy.isError && viaLegacy.data.projects?.length, JSON.stringify(viaLegacy))
-assert.deepEqual(viaLegacy.data, (await call(c, 'ct_list_projects', {})).data)
-assert.ok(!(await call(c, 'sb_search_facts', { query: 'bell' })).isError)
-ok('tools/list shows only ct_* with titles and hints; sb_* names still call them', `${tools.filter(t => t.annotations.destructiveHint).length} destructive`)
+refused(viaLegacy, 'BAD_INPUT', 'an old tool name')
+assert.equal(viaLegacy.data.error.renamed_to, 'ct_list_projects')
+ok('tools/list shows only ct_* with titles and hints; sb_* names are refused with the new name', `${tools.filter(t => t.annotations.destructiveHint).length} destructive`)
 assert.equal(tools.find(t => t.name === 'ct_list_documents').inputSchema.properties.kind.enum.includes('scene'), true)
+assert.match(tools.find(t => t.name === 'ct_document').inputSchema.properties.kind.description, /ct_library set_type/)
+assert.match(tools.find(t => t.name === 'ct_draft').inputSchema.properties.kind.description, /ct_library set_type/)
+assert.equal(tools.find(t => t.name === 'ct_library').inputSchema.properties.label.enum.includes('none'), true)
 assert.equal(tools.find(t => t.name === 'ct_check_facts').inputSchema.properties.facts.maxItems, 20)
 ok('lists tools with examples, schemas, enums and limits', tools.length)
 const prompts = (await c.listPrompts()).prompts.map(p => p.name).sort()
@@ -378,7 +380,7 @@ ok('bad arguments / unknown tool', 'BAD_INPUT')
 const lore = docs.find(d => d.kind === 'lore')
 const full = (await ada(`/api/documents/${lore.id}`)).data
 const text = full.passages.find(p => p.text.length > 40 && !p.text.startsWith('#')).text
-const quote = text.split('\n')[0].slice(0, 60)
+const quote = text.split('\n')[0].slice(0, 60).replace(/\s+\S*$/, '') // whole words: a quote cut inside a word is refused (#732)
 const pendingBefore = (await ada('/api/facts?status=pending')).data.length
 const good = await call(c, 'ct_propose_candidate', { document: lore.name, quote, statement: `Probe fact ${run}`, kind: 'claim', subject: 'Probe', predicate: 'is_probed' })
 assert.equal(good.isError, false, JSON.stringify(good.data))
@@ -390,10 +392,11 @@ assert.deepEqual([made.status, made.origin, made.agent_name, made.proposed_by_na
 assert.equal((await ada('/api/facts?status=canon')).data.some(f => f.id === made.id), false)
 ok('verified proposal is pending with agent + owner', made.id)
 // An old version's id: the candidate cites the latest version (facts only cite the latest).
-const v2Quote = (await call(c, 'ct_read_document', { document: s03.id })).data.passages.find(p => p.text.length > 30 && !p.text.startsWith('#')).text.slice(0, 40)
+const v2Quote = (await call(c, 'ct_read_document', { document: s03.id })).data.passages.find(p => p.text.length > 30 && !p.text.startsWith('#')).text.slice(0, 40).replace(/\s+\S*$/, '')
 const viaOld = await call(c, 'ct_propose_candidate', { document: s03v1.id, quote: v2Quote, statement: `Old id ${run}`, kind: 'claim', subject: 'Probe', predicate: 'x' })
 assert.equal(viaOld.data.cites.document_id, s03v2.document_id, JSON.stringify(viaOld.data))
 ok('an older version id still cites the latest version')
+refused(await call(c, 'ct_propose_candidate', { document: lore.name, quote: quote.slice(1), statement: `Cut ${run}`, kind: 'claim', subject: 'Cut', predicate: 'x' }), 'QUOTE_NOT_VERBATIM', 'a quote that starts inside a word')
 const fake = await call(c, 'ct_propose_candidate', { document: lore.name, quote: 'This sentence was never written anywhere.', statement: `Fake ${run}`, kind: 'claim', subject: 'Fake', predicate: 'x' })
 refused(fake, 'QUOTE_NOT_VERBATIM', 'fabricated quote')
 for (const q of [' \n\t ', 'a', quote.slice(0, 5)])
@@ -456,7 +459,7 @@ const okCall = async (client, name, args, label = `${name} ${args.action}`) => {
 const tested = new Map() // tool -> { ok, refused }
 const mark = (tool, kind) => tested.set(tool, { ...tested.get(tool), [kind]: true })
 const yes = async (client, name, args, label) => { const d = await okCall(client, name, args, label); mark(name, 'ok'); return d }
-const no = async (client, name, args, code, label = `${name} ${args.action}`) => { refused(await callR(client, name, args), code, label); mark(name, 'refused') }
+const no = async (client, name, args, code, label = `${name} ${args.action}`) => { const r = await callR(client, name, args); refused(r, code, label); mark(name, 'refused'); return r.data }
 const levelRefusal = async (name, args) => {
   const r = await callR(P, name, args)
   refused(r, 'FORBIDDEN', `${name} ${args.action} with a propose token`)
@@ -486,7 +489,7 @@ const humanOnly = async (client, name, args) => {
 const lorePs = full.passages.filter(p => p.text.length > 60 && !p.text.startsWith('#'))
 const added = []
 for (let i = 0; i < 5; i++) {
-  added.push(await yes(P, 'ct_review', { action: 'add', to: 'review', document: lore.id, quote: lorePs[i % lorePs.length].text.split('\n')[0].slice(i * 3, i * 3 + 45).trim(),
+  added.push(await yes(P, 'ct_review', { action: 'add', to: 'review', document: lore.id, quote: lorePs[i % lorePs.length].text.split('\n')[0].split(' ').slice(i, i + 8).join(' '),
     statement: `Panel probe ${i} ${run}.`, kind: 'claim', subject: `Probe${i}`, predicate: 'is_probed' }))
 }
 assert.ok(added.every(a => a.status === 'pending'))
@@ -640,17 +643,36 @@ const ex = await yes(P, 'ct_document', { action: 'extract', document: imported.d
 assert.equal(ex.document_id, imported.document_id)
 const written = await yes(F, 'ct_document', { action: 'write', document: imported.document_id, content: `# The ferry\n\nOdo waits at the Salt Gate for the night ferry.\n\nThe ferry never sails when the Ashbell is silent.\n` })
 assert.deepEqual([written.version, written.type], [2, 'works'], JSON.stringify(written))
+// kind on an existing document is refused BAD_INPUT pointing to ct_library set_type; still accepted for a new document.
+for (const [args, why] of [
+  [{ action: 'import', document: imported.document_id, filename: `rev-${run}.md`, text: 'Updated ferry text.', kind: 'lore' }, 'import existing by document with kind'],
+  [{ action: 'import', filename: `S29-the-ferry-${run}.md`, text: 'Updated ferry text two.', kind: 'lore' }, 'import existing by filename with kind'],
+  [{ action: 'write', document: imported.document_id, content: 'Updated ferry text three.', kind: 'lore' }, 'write existing with kind'],
+]) {
+  const err = await no(F, 'ct_document', args, 'BAD_INPUT', why)
+  assert.match(err.error.message, /ct_library set_type/)
+}
+const newKindImport = await yes(F, 'ct_document', { action: 'import', filename: `kind-new-${run}.md`, text: 'A brand new import with kind.', kind: 'lore' })
+assert.equal(newKindImport.status, 'imported')
+const newKindWrite = await yes(F, 'ct_document', { action: 'write', title: `Kind new write ${run}`, content: 'A brand new written doc with kind.', kind: 'lore' })
+assert.equal(newKindWrite.status, 'imported')
 await no(X, 'ct_document', { action: 'history', document: imported.document_id }, 'NOT_FOUND', 'other project document')
 ok('ct_document: import text + .docx, history, diff, extract (propose), write a new version (full)', `${imported.filename} v2`)
 
 // --- ct_draft
 await levelRefusal('ct_draft', { action: 'create', title: 'x' })
-const dr = await yes(F, 'ct_draft', { action: 'create', title: `Night market ${run}`, content: 'Vendors close their stalls when the bell rings.' })
-await yes(F, 'ct_draft', { action: 'update', draft_id: dr.id, content: 'Vendors close their stalls when the Ashbell rings at dusk.' })
+const dr = await yes(F, 'ct_draft', { action: 'create', title: `Night market ${run}`, kind: 'lore', content: 'Vendors close their stalls when the bell rings.' })
+await yes(F, 'ct_draft', { action: 'update', draft_id: dr.id, kind: 'lore', content: 'Vendors close their stalls when the Ashbell rings at dusk.' })
 assert.ok((await yes(P, 'ct_draft', { action: 'list' })).some(d => d.id === dr.id))
 assert.equal((await yes(P, 'ct_draft', { action: 'get', draft_id: dr.id })).content.includes('dusk'), true)
-const savedDraft = await yes(F, 'ct_draft', { action: 'save', draft_id: dr.id })
+const savedDraft = await yes(F, 'ct_draft', { action: 'save', draft_id: dr.id, kind: 'lore' })
 assert.equal(savedDraft.status, 'imported')
+// A draft editing an existing document refuses kind on create, update and save.
+assert.match((await no(F, 'ct_draft', { action: 'create', document: imported.document_id, kind: 'lore' }, 'BAD_INPUT', 'draft create on existing with kind')).error.message, /ct_library set_type/)
+const editDr = await yes(F, 'ct_draft', { action: 'create', document: imported.document_id })
+assert.match((await no(F, 'ct_draft', { action: 'update', draft_id: editDr.id, kind: 'lore', content: 'Edited ferry text.' }, 'BAD_INPUT', 'draft update on existing with kind')).error.message, /ct_library set_type/)
+assert.match((await no(F, 'ct_draft', { action: 'save', draft_id: editDr.id, kind: 'lore' }, 'BAD_INPUT', 'draft save on existing with kind')).error.message, /ct_library set_type/)
+await yes(F, 'ct_draft', { action: 'delete', draft_id: editDr.id })
 const dr2 = await yes(F, 'ct_draft', { action: 'create', title: 'Throwaway' })
 await yes(F, 'ct_draft', { action: 'delete', draft_id: dr2.id })
 await no(X, 'ct_draft', { action: 'get', draft_id: dr2.id }, 'NOT_FOUND', 'someone else\'s draft')
@@ -718,7 +740,7 @@ const rnote = rr.notes[0]
 assert.ok(rnote?.id, JSON.stringify(rr).slice(0, 300))
 assert.ok((await yes(P, 'ct_research', { action: 'list' })).notes.some(n => n.id === rnote.id))
 await yes(P, 'ct_research', { action: 'get', note_id: rnote.id })
-const promoted = await yes(P, 'ct_research', { action: 'promote', note_id: rnote.id, as: 'fact', kind: 'claim', statement: `Europa orbits far from Jupiter (${run}).`, subject: 'Europa', predicate: 'orbits', object: 'Jupiter', quote: rnote.question.slice(0, 40) })
+const promoted = await yes(P, 'ct_research', { action: 'promote', note_id: rnote.id, as: 'fact', kind: 'claim', statement: `Europa orbits far from Jupiter (${run}).`, subject: 'Europa', predicate: 'orbits', object: 'Jupiter', quote: rnote.question.slice(0, 40).replace(/\s+\S*$/, '') })
 assert.equal(promoted.status, 'pending')
 await levelRefusal('ct_research', { action: 'pin', note_id: rnote.id, document: imported.document_id, quote: 'the night ferry' })
 await yes(F, 'ct_research', { action: 'pin', note_id: rnote.id, document: imported.document_id, quote: 'Odo waits at the Salt Gate' })
@@ -790,10 +812,7 @@ const bigDoc = await yes(F, 'ct_document', { action: 'import', filename: `long-s
 assert.equal(bigDoc.status, 'imported')
 const bigOther = await rawMcp({ authorization: `Bearer ${adaFullTok.secret}` }, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ct_search', arguments: { action: 'search', query: 'x', pad: 'x'.repeat(400_000) } } }))
 assert.equal(bigOther.status, 413)
-// The old name gets the same allowance while the alias lives (a client with a stored sb_document call keeps importing big files).
-const bigLegacy = await yes(F, 'sb_document', { action: 'import', filename: `long-scene-legacy-${run}.md`, text: bigText.replace('Long scene', 'Long scene again') })
-assert.equal(bigLegacy.status, 'imported')
-ok('body cap: 400 KB through ct_document (and its old sb_document name), 413 for other tools')
+ok('body cap: 400 KB through ct_document, 413 for other tools')
 
 for (const t of PANEL_TOOLS) assert.ok(tested.get(t)?.ok && tested.get(t)?.refused, `${t}: a success and a refusal`)
 ok('every panel tool has at least one success and one refusal', PANEL_TOOLS.length)

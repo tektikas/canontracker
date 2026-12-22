@@ -64,10 +64,12 @@ async function mcp(a, name, level = 'full') {
   const token = ok(await a('/api/agent-tokens', { method: 'POST', body: { name, level } }), 'agent token')
   const c = new Client({ name: 'library-types-probe', version: '1.0.0' })
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token.secret}` } } }))
-  return async (tool, args) => {
+  const call = async (tool, args) => {
     const r = await c.callTool({ name: tool, arguments: args }, undefined, { timeout: 60_000 })
     return { isError: !!r.isError, data: JSON.parse(r.content[0].text) }
   }
+  call.listTools = async () => (await c.listTools()).tools
+  return call
 }
 async function settled(a, ids, ms = 60_000) {
   for (const t = Date.now(); Date.now() - t < ms; await sleep(250)) {
@@ -168,6 +170,8 @@ const project = async (name, auto_extract = true, medium = 'game') => {
   const draft = await use('ct_draft', { action: 'create', title: 'Liman', content: 'Liman eskidir.' })
   const saved = await use('ct_draft', { action: 'save', draft_id: draft.id, folder_id: people.id })
   check('draft save inherits World without copying the label', [person.type_text, saved.type_text, saved.type_from, saved.folder], ['World · Character', 'World', 'folder', 'Kişiler'])
+  // Home's scene count: counts latest Works non-recordings (5 uploaded + Bölüm 7 + Bölüm 8 = 7), not plain World (Liman) or Notes (Mekânlar, archived Bölüm 6).
+  check('stats.scenes counts Works non-recordings only, not plain World or Notes', ok(await a('/api/stats'), 'stats scenes').scenes, 7)
 }
 
 // ---------------------------------------------------------------- 1. Every path that creates or versions a document
@@ -324,6 +328,39 @@ const agentV4 = await call('ct_document', { action: 'import', filename: 'S02-bel
 check('an agent\'s new version of a Works document keeps Works finished (and is extracted)', [agentV4.isError, agentV4.data.version, agentV4.data.type, agentV4.data.work_state, agentV4.data.extraction?.status, typeOf(fin.document_id)], [false, 4, 'works', 'finished', 'queued', ['works', 'finished']])
 const agentW = await call('ct_document', { action: 'write', document: w2.document_id, content: 'No ship leaves the harbour while the tide bell rings, not even the ferry.' })
 check('an agent\'s written version of a World document keeps World', [agentW.isError, agentW.data.version, agentW.data.type], [false, 2, 'world'])
+// Item 4: kind on existing documents is refused BAD_INPUT pointing to ct_library set_type; new documents keep accepting it.
+const tools = await call.listTools()
+check('MCP schemas describe kind refusal on existing docs and label "none" on ct_library', [
+  /ct_library set_type/.test(tools.find(t => t.name === 'ct_document').inputSchema.properties.kind.description),
+  /ct_library set_type/.test(tools.find(t => t.name === 'ct_draft').inputSchema.properties.kind.description),
+  tools.find(t => t.name === 'ct_library').inputSchema.properties.label.enum.includes('none'),
+], [true, true, true])
+for (const [tool, args, label] of [
+  ['ct_document', { action: 'import', document: fin.document_id, filename: `rev-${run}.md`, text: 'Updated text.', kind: 'lore' }, 'import existing by document with kind'],
+  ['ct_document', { action: 'import', filename: 'S02-bell.md', text: 'Updated bell text.', kind: 'lore' }, 'import existing by filename with kind'],
+  ['ct_document', { action: 'write', document: w2.document_id, content: 'Updated world text.', kind: 'lore' }, 'write existing with kind'],
+  ['ct_draft', { action: 'create', document: w2.document_id, kind: 'lore' }, 'draft create on existing with kind'],
+]) {
+  const r = await call(tool, args)
+  check(`MCP ${label} refused BAD_INPUT`, [r.isError, r.data.error?.code, /ct_library set_type/.test(r.data.error?.message ?? '')], [true, 'BAD_INPUT', true])
+}
+const editDr = await call('ct_draft', { action: 'create', document: w2.document_id })
+for (const [args, label] of [
+  [{ action: 'update', draft_id: editDr.data.id, kind: 'lore', content: 'Edited draft text.' }, 'draft update on existing with kind'],
+  [{ action: 'save', draft_id: editDr.data.id, kind: 'lore' }, 'draft save on existing with kind'],
+]) {
+  const r = await call('ct_draft', args)
+  check(`MCP ${label} refused BAD_INPUT`, [r.isError, r.data.error?.code, /ct_library set_type/.test(r.data.error?.message ?? '')], [true, 'BAD_INPUT', true])
+}
+await call('ct_draft', { action: 'delete', draft_id: editDr.data.id })
+check('MCP new import with kind still accepted', (await call('ct_document', { action: 'import', filename: `kind-new-${run}.md`, text: 'Brand new with kind.', kind: 'lore' })).isError, false)
+check('MCP new write with kind still accepted', (await call('ct_document', { action: 'write', title: `Kind new write ${run}`, content: 'Brand new written with kind.', kind: 'lore' })).isError, false)
+const kindDr = await call('ct_draft', { action: 'create', title: `Kind new draft ${run}`, kind: 'lore', content: 'Brand new draft with kind.' })
+check('MCP new draft create/update/save with kind still accepted', [
+  kindDr.isError,
+  (await call('ct_draft', { action: 'update', draft_id: kindDr.data.id, kind: 'lore', content: 'Updated brand new draft.' })).isError,
+  (await call('ct_draft', { action: 'save', draft_id: kindDr.data.id, kind: 'lore' })).isError,
+], [false, false, false])
 const agentSplit = await call('ct_document', { action: 'import', filename: 'The Tide Book.txt', text: book('THE TIDE BOOK', 'Wave'), split: true })
 check('an agent\'s split book: every new part is Notes', [agentSplit.isError, agentSplit.data.parts?.every(p => p.type === 'notes')], [false, true])
 await settled(a, [agentV4.data.document_id])
@@ -395,6 +432,12 @@ check('bad type on the route is 400', (await a('/api/library/type', { method: 'P
 check('a state with World is 400', (await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'world', work_state: 'draft' } })).status, 400)
 
 // ---------------------------------------------------------------- 4. The person's route
+// Hidden old kind: S04 is Works finished with kind "lore" (organised above); Works finished is unchanged, a real state change tidies kind.
+const s04NoopPreview = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'works', work_state: 'finished', preview: true } }), 's04 hidden-kind noop preview')
+check('Works(kind=lore) -> Works finished previews as unchanged', [s04NoopPreview.changing, s04NoopPreview.unchanged], [0, 1])
+check('Works(kind=lore) -> Works finished changes nothing', ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'works', work_state: 'finished' } }), 's04 hidden-kind noop').documents, 0)
+const s04Tidy = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s04.id], type: 'works', work_state: 'published' } }), 's04 state change tidies kind')
+check('real state change on Works(kind=lore) tidies kind to scene', [s04Tidy.documents, typeOf(s04.id), rowsOf(s04.id)[0].kind], [1, ['works', 'published'], 'scene'])
 const pendingOf = async id => ok(await a(`/api/facts?status=pending&doc=${id}`), 'pending')
 // Works state only: no role change, nothing closed, nothing read again.
 const s05 = byName('S05.md')
@@ -427,7 +470,7 @@ await settled(a, [s06.id])
 check('its candidates come back', (await pendingOf(s06.id)).length, s06Pending)
 // A World label alone is visible, previewed, audited and leaves the role and pending candidates untouched.
 const setLabel = (fields, preview = false) => a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id], preview, ...fields } })
-for (const fields of [{ kind: 'quest' }, { type: 'world', kind: 'recording' }, { type: 'world', kind: 'scene' }, { type: 'notes', kind: 'quest' }, { type: 'works', kind: 'other' }]) {
+for (const fields of [{ kind: 'quest' }, { kind: null }, { type: 'world', kind: 'recording' }, { type: 'world', kind: 'scene' }, { type: 'notes', kind: 'quest' }, { type: 'notes', kind: null }, { type: 'works', kind: 'other' }, { type: 'works', kind: null }]) {
   for (const preview of [true, false]) {
     const r = await setLabel(fields, preview)
     check(`invalid label ${fields.type}/${fields.kind} preview=${preview}`, [r.status, r.data.statusMessage], [400, 'BAD_KIND'])
@@ -443,6 +486,20 @@ check('World keeps a label when none is specified', ok(await setLabel({ type: 'w
 check('label stored and candidates kept', [labelsOf(s06.id), (await pendingOf(s06.id)).length], [[['quest', 'person']], s06Pending])
 const labelAudit = ok(await a('/api/audit'), 'label audit').filter(e => e.detail.switch_id === relabel.switch_id)
 check('one type audit without a role audit', labelAudit.map(e => [e.event_type, e.detail.kind_from, e.detail.kind_to]), [['document.type_set', 'scene', 'quest']])
+// Clearing a World label: kind: null stores neutral scene as a person's choice, without closing or re-reading.
+const clearPreview = ok(await setLabel({ type: 'world', kind: null }, true), 'clear label preview')
+check('clear-label preview changes one, closes and reads nothing', [clearPreview.changing, clearPreview.role_changing, clearPreview.closing, clearPreview.reading], [1, 0, 0, 0])
+const cleared = ok(await setLabel({ type: 'world', kind: null }), 'clear label')
+check('clear-label switches to plain World without extraction', cleared.changed.map(c => [c.outcome, c.read, c.closed, c.kind_from, c.kind_to]), [['switched', false, 0, 'quest', 'scene']])
+check('cleared label stored as scene by person and candidates kept', [labelsOf(s06.id), (await pendingOf(s06.id)).length], [[['scene', 'person']], s06Pending])
+check('clearing an already plain World document changes nothing', ok(await setLabel({ type: 'world', kind: null }), 'clear noop').documents, 0)
+// MCP ct_library set_type: label "none" clears a World label, omitted keeps it, non-World refuses "none".
+ok(await setLabel(worldLabel), 're-apply quest for MCP clear')
+const mcpKeep = await btCall('ct_library', { action: 'set_type', documents: [s06.id], type: 'world' })
+check('MCP set_type world without label keeps existing label', [mcpKeep.isError, mcpKeep.data.documents, rowsOf(s06.id)[0].kind], [false, 0, 'quest'])
+const mcpClear = await btCall('ct_library', { action: 'set_type', documents: [s06.id], type: 'world', label: 'none' })
+check('MCP set_type world label=none clears the World label', [mcpClear.isError, mcpClear.data.changed[0].type_text, labelsOf(s06.id)], [false, 'World', [['scene', 'person']]])
+check('MCP set_type notes label=none is refused', (await btCall('ct_library', { action: 'set_type', documents: [s06.id], type: 'notes', label: 'none' })).data.error?.code, 'BAD_INPUT')
 // World → Works without a state starts as a draft.
 const toWorks = ok(await a('/api/library/type', { method: 'POST', body: { document_ids: [s06.id], type: 'works' } }), 'to works')
 check('World → Works starts as a draft, no role change', toWorks.changed.map(c => [c.type_to, c.state_to, c.outcome]), [['works', 'draft', 'switched']])

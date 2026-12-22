@@ -3,8 +3,8 @@
 // `name` keeps two pickers on one page apart (radio group names).
 const type = defineModel<LibraryType>('type', { required: true })
 const state = defineModel<WorkState>('state', { required: true })
-const kind = defineModel<WorldKind | null>('kind', { required: true })
-defineProps<{ name: string, legend: string, recording?: boolean, compact?: boolean }>()
+const kind = defineModel<WorldKindChoice>('kind', { required: true })
+defineProps<{ name: string, legend: string, recording?: boolean, compact?: boolean, keepLabels?: boolean }>()
 const { label } = useDocumentTypes()
 
 const HINTS: Record<LibraryType, string> = {
@@ -39,7 +39,10 @@ const STATE_HINTS: Record<WorkState, string> = {
       </template>
       <div v-if="t === type && t === 'world'" class="state-pick" role="radiogroup" aria-label="World label" data-test="world-pick">
         <span class="small muted label-heading">Label (optional)</span>
-        <label class="state-opt" :class="{ on: !kind }">
+        <label v-if="keepLabels" class="state-opt" :class="{ on: kind === 'keep' }">
+          <input v-model="kind" type="radio" :name="`${name}-label`" value="keep" data-test="world-keep">Keep labels
+        </label>
+        <label class="state-opt" :class="{ on: kind === null }">
           <input v-model="kind" type="radio" :name="`${name}-label`" :value="null" data-test="world-none">No label
         </label>
         <label v-for="k in WORLD_KINDS" :key="k" class="state-opt" :class="{ on: kind === k }">

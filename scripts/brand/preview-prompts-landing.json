@@ -1,7 +1,8 @@
 {
-  "tool": "OmniRoute images, POST $OMNIROUTE_BASE_URL/images/generations",
+  "tool": "aiproxy images, POST https://gateway.example/v1/images/generations (scripts/brand/generate-art.mjs)",
   "page": "/preview/landing (writer-focused landing, between directions 1 and 4)",
-  "model": "codex/gpt-image-2",
+  "model": "codex/gpt-5.6-terra",
+  "model_history": "Past art used codex/gpt-image-2 via OmniRoute. New art defaults to codex/gpt-5.6-terra via aiproxy.",
   "note": "Covers carry no lettering: titles are HTML text over the art. Optimised with ffmpeg libwebp (ImageMagick isn't installed on the build machine).",
   "assets": {
     "story-world": {

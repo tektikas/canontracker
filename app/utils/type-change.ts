@@ -1,8 +1,11 @@
 // What POST /api/library/type answers (server/utils/document-role.ts typePreview / setDocumentTypes), as the Library and the
 // document page read it (LibraryTypeDialog).
-export interface TypeChoice { type: LibraryType, state?: WorkState, kind?: WorldKind | null }
+export type WorldKindChoice = WorldKind | null | 'keep'
+export interface TypeChoice { type: LibraryType, state?: WorkState, kind?: WorldKindChoice }
 export function typeFields({ type, state, kind }: TypeChoice) {
-  return { type, ...(type === 'works' ? { work_state: state } : type === 'world' && kind ? { kind } : {}) }
+  if (type === 'works') return { type, work_state: state }
+  if (type === 'world' && kind !== undefined && kind !== 'keep') return { type, kind }
+  return { type }
 }
 
 export interface TypePreview { documents: number, changing: number, unchanged: number, resuming: number, closing: number, keeping: number, canon_citing: number, reading: number, not_read: number, role_changing: number }

@@ -48,10 +48,11 @@ const { cleanCandidates } = await import('../server/utils/model.ts')
 const c = over => ({ kind: 'event', subject: 'Mara', predicate: 'located_at', object: 'Harbor', statement: 'Mara is at the harbor.', quote: 'Mara waits at the harbor', ...over })
 const out = cleanCandidates([
   c({ time: { from: 'D3 25:00' } }), c({ time: 'D3' }), c({ time: { from: 'D2', to: 'later' } }),
-  c({ time: { from: 'D3 09:00', to: 'D3 09:00' } }), c({ time: { from: 'D-3650' } }), c({ time: null }), c({ time: {} }), c({ time: { precision: 'exact' } }), c({}),
+  c({ time: ['D3 25:00'] }), c({ time: [] }), c({ time: 42 }), c({ time: true }), c({ time: new Date('2026-01-01T00:00:00Z') }),
+  c({ time: { from: 'D3 09:00', to: 'D3 09:00' } }), c({ time: { from: 'D-3650' } }), c({ time: null }), c({ time: '' }), c({ time: {} }), c({ time: { precision: 'exact' } }), c({}),
   c({ subject: '' }),
 ])
-assert.deepEqual(out.badTimes, ['"D3 25:00"', '"D3"', '"D2 – later"'])
+assert.deepEqual(out.badTimes, ['"D3 25:00"', '"D3"', '"D2 – later"', '["D3 25:00"]', '[]', '42', 'true', '"2026-01-01T00:00:00.000Z"'])
 assert.equal(out.malformed, 1)
-assert.deepEqual(out.kept.map(k => k.time ?? null), [{ from: 'D3 09:00', precision: 'exact' }, { from: 'D-3650', to: undefined, precision: 'exact' }, null, null, null, null])
+assert.deepEqual(out.kept.map(k => k.time ?? null), [{ from: 'D3 09:00', precision: 'exact' }, { from: 'D-3650', to: undefined, precision: 'exact' }, null, null, null, null, null])
 console.log('live-candidate time ok: an unreadable model time drops the candidate and is reported')

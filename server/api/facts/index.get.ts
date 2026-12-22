@@ -46,6 +46,28 @@ export default defineEventHandler((event) => {
   const view = timeline ? timelineView() : undefined
   const facts = listFacts(where.join(' and '), ...params).filter(f => !view || view.visibleFrom(timeline!, f)).filter(f => !inOther || inOther.has(f.id))
     .map(f => ({ ...f, identity: status === 'pending' ? identityOf(f) : [] }))
+  // Derive why an unverified pending quote is blocked on read (no column); read each cited version's passages once per request.
+  if (status === 'pending' && facts.some(f => f.evidence.some(e => !e.verified))) {
+    const passagesStmt = useDb().prepare('select text from passages where document_id = ? order by ordinal')
+    const docs = new Map<string, { passages: { text: string }[], fold: (p: { text: string }) => ReturnType<typeof foldQuoteText> }>()
+    const docFor = (id: string) => {
+      let cached = docs.get(id)
+      if (!cached) {
+        const passages = passagesStmt.all(id) as unknown as { text: string }[]
+        const folds = new Map<{ text: string }, ReturnType<typeof foldQuoteText>>()
+        cached = { passages, fold: (p) => { let x = folds.get(p); if (!x) folds.set(p, x = foldQuoteText(p.text)); return x } }
+        docs.set(id, cached)
+      }
+      return cached
+    }
+    for (const f of facts) {
+      for (const e of f.evidence) {
+        if (e.verified) continue
+        const { passages, fold } = docFor(e.document_id)
+        e.blocked_reason = blockedQuoteReason(passages, e.quote, fold)
+      }
+    }
+  }
   // A candidate Create entity made (origin "entity:<proposal id>", c169): the proposal's name and document, for Review's line and grouping.
   const proposals = proposalsOf(facts)
   // A candidate entity generation made (origin "entity-run:<run id>", c182): the run, its instruction, document and entity.

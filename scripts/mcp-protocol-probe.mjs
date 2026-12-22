@@ -8,7 +8,7 @@
 //  - 2026-07-28 through the SDK's own client (versionNegotiation auto and pinned), which must land in the modern era;
 //  - 2025-era clients through the v1 SDK client at 2025-11-25, 2025-06-18 and 2024-11-05 (initialize, list, call), and a raw initialize
 //    that offers 2026-07-28: the answer is the server's own latest 2025 version, never 2026-07-28 (initialize is 2025 semantics).
-// Also on /mcp: the human gate holds on the 2026 path (a canon decision is FORBIDDEN, an old sb_* tool name still answers).
+// Also on /mcp: the human gate holds on the 2026 path (a canon decision is FORBIDDEN, an old sb_* tool name is refused with its new name).
 import assert from 'node:assert/strict'
 import { Client as LegacyClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport as LegacyTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -187,7 +187,7 @@ await step('/mcp human gate on 2026-07-28', async () => {
   const res = gate.data?.result
   check('/mcp 2026-07-28: accepting a candidate is FORBIDDEN before any tool runs (human gate)', gate.status === 200 && res?.isError === true && toolJson(res).error?.code === 'FORBIDDEN' && toolJson(res).error?.human_only === true && res?.resultType === 'complete', `${gate.status} ${gate.text.slice(0, 300)}`)
   const old = await modern(project, 'tools/call', { name: 'sb_list_projects', arguments: {} })
-  check('/mcp 2026-07-28: an old sb_* tool name still answers (until 18 Dec 2026)', old.status === 200 && !old.data?.result?.isError && toolJson(old.data.result).projects?.[0]?.id !== undefined, `${old.status} ${old.text.slice(0, 200)}`)
+  check('/mcp 2026-07-28: an old sb_* tool name is refused and names the new one (ended 18 Dec 2026)', old.status === 200 && old.data?.result?.isError === true && toolJson(old.data.result).error?.code === 'BAD_INPUT' && toolJson(old.data.result).error?.renamed_to === 'ct_list_projects', `${old.status} ${old.text.slice(0, 200)}`)
   const bad = await modern(project, 'tools/call', { name: 'ct_get_fact', arguments: { id: 5 } })
   check('/mcp 2026-07-28: arguments that fail the schema come back as the JSON error shape (BAD_INPUT)', bad.status === 200 && bad.data?.result?.isError === true && toolJson(bad.data.result).error?.code === 'BAD_INPUT', `${bad.status} ${bad.text.slice(0, 300)}`)
 })

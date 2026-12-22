@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 
 const base = (process.argv[2] ?? '').replace(/\/$/, '')
 if (!base) throw new Error('Usage: node scripts/brand/render-og.mjs <baseUrl>')
-const html = readFileSync(new URL('./og.html', import.meta.url), 'utf8')
+const html = readFileSync(new URL('./og.html', import.meta.url), 'utf8').replaceAll('../../public/fonts/', `${base}/fonts/`)
 const out = new URL('../../public/', import.meta.url).pathname
 const cli = (...args) => {
   const output = execFileSync(process.env.PLAYWRIGHT_CLI ?? 'playwright-cli', [`-s=${process.env.BRAND_SESSION ?? 'og'}`, ...args], { encoding: 'utf8' })

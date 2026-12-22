@@ -6,7 +6,7 @@ useHead({ title: 'Write · CanonTracker' })
 const route = useRoute()
 const router = useRouter()
 const editor = computed(() => canEdit(useMe().value))
-const choice = reactive<{ type: LibraryType, state: WorkState, kind: WorldKind | null }>({ type: 'works', state: 'draft', kind: null })
+const choice = reactive<{ type: LibraryType, state: WorkState, kind: WorldKindChoice }>({ type: 'works', state: 'draft', kind: null })
 const me = useMe()
 
 const f = reactive({ title: '', kind: 'scene', content: '' })
@@ -56,7 +56,7 @@ onMounted(async () => {
 
 watch([choice, draftId], () => {
   if (loading.value || editing.value) return
-  f.kind = choice.type === 'world' && choice.kind ? choice.kind : 'scene'
+  f.kind = choice.type === 'world' && isWorldKind(choice.kind) ? choice.kind : 'scene'
   if (draftId.value) sessionStorage.setItem(`draft-type:${draftId.value}`, `${choice.type}:${choice.state}`)
 }, { flush: 'sync' })
 

@@ -6,6 +6,8 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { killOnExit, tempDir } from './lib/temp-dir.mjs'
 
 const port = Number(process.argv[2])
@@ -75,10 +77,15 @@ try {
   const pending = await api('facts?status=pending')
   const ev = pending.find(f => f.id === yes.id).evidence[0]
   assert.equal(ev.verified, 1, 'restart must verify the pending "Evet."')
+  assert.equal(ev.blocked_reason, undefined, 'verified evidence has no blocked_reason')
   assert.equal(ev.passage_id, reply.id)
   assert.equal(ev.quote, 'Evet.')
-  assert.equal(pending.find(f => f.id === no.id).evidence[0].verified, 0)
-  assert.equal((await api('facts?status=rejected')).find(f => f.id === rejected.id).evidence[0].verified, 0)
+  const noEv = pending.find(f => f.id === no.id).evidence[0]
+  assert.equal(noEv.verified, 0)
+  assert.equal(noEv.blocked_reason, 'missing')
+  const rejEv = (await api('facts?status=rejected')).find(f => f.id === rejected.id).evidence[0]
+  assert.equal(rejEv.verified, 0)
+  assert.equal(rejEv.blocked_reason, undefined, 'rejected facts do not compute blocked_reason')
   const events = await audits()
   assert.equal(events.length, 1)
   assert.equal(events[0].target_id, yes.id)
@@ -116,6 +123,50 @@ try {
   assert.equal(repinned.evidence[0].quote, 'Evet.')
   assert.equal(repinned.evidence_history[0].quote, '“Evet.”')
   console.log('ok  re-pin finds one whole reply after a change of dialogue marks and keeps the original citation')
+
+  // Blocked reasons on pending unverified evidence: repeated, fragment (sentence scrap + cut inside word), missing;
+  // verified rows omit it, accept stays blocked (422) for every reason, and MCP ct_review list passes it through.
+  const bDraft = await api('drafts', { title: 'Bölüm 5 — Tekrar', kind: 'scene', content: content + '\n\n— Emin misiniz?\n\n— Evet.\n\nKapı kapandı.' }) // its own text: a word-for-word copy is refused (409)
+  const bSaved = await api(`drafts/${bDraft.id}/save`, {})
+  const bDoc = await api('documents/' + bSaved.document_id)
+  const seedB = statement => api('facts', { ...fact, statement, document_id: bDoc.id, quote: bDoc.passages[0].text, to: 'review' })
+  const repFact = await seedB('Thomas iki kez onaylar.')
+  const scrapFact = await seedB('Thomas mikrofonu alır.')
+  const cutFact = await seedB('Thomas eline bir şey alır.')
+  const missFact = await seedB('Thomas soruyu reddeder.') // `no` is gone: its chapter's newer versions rejected it
+  const okPending = await seedB('Thomas mikrofonu eline alır.')
+  await stop()
+  const db2 = new DatabaseSync(join(cwd, '.data/storybible.db'), { timeout: 5000 })
+  const block2 = db2.prepare('update evidence set quote = ?, passage_id = null, verified = 0 where fact_id = ?')
+  for (const [id, q] of [[repFact.id, 'Evet.'], [scrapFact.id, 'aldı'], [cutFact.id, 'ikrofonu eline aldı'], [missFact.id, 'Hayır.']])
+    assert.equal(block2.run(q, id).changes, 1)
+  db2.close()
+  await start()
+  const pending2 = await api('facts?status=pending')
+  const reasonOf = (list, id) => list.find(f => f.id === id)?.evidence[0]?.blocked_reason
+  assert.equal(reasonOf(pending2, repFact.id), 'repeated')
+  assert.equal(reasonOf(pending2, scrapFact.id), 'fragment')
+  assert.equal(reasonOf(pending2, cutFact.id), 'fragment')
+  assert.equal(reasonOf(pending2, missFact.id), 'missing')
+  assert.equal(reasonOf(pending2, okPending.id), undefined)
+  for (const id of [repFact.id, scrapFact.id, cutFact.id, missFact.id])
+    assert.equal((await accept(id, 422)).statusMessage, 'UNVERIFIED_EVIDENCE')
+  const tok = await api('agent-tokens', { name: 'Short quote MCP' })
+  const mcp = new Client({ name: 'short-quote-probe', version: '1.0.0' })
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${tok.secret}` } } }))
+  try {
+    const res = await mcp.callTool({ name: 'ct_review', arguments: { action: 'list', status: 'pending' } })
+    assert.equal(!!res.isError, false, res.content[0].text)
+    const listed = JSON.parse(res.content[0].text).facts
+    assert.equal(reasonOf(listed, repFact.id), 'repeated')
+    assert.equal(reasonOf(listed, scrapFact.id), 'fragment')
+    assert.equal(reasonOf(listed, cutFact.id), 'fragment')
+    assert.equal(reasonOf(listed, missFact.id), 'missing')
+    assert.equal(reasonOf(listed, okPending.id), undefined)
+  } finally {
+    await mcp.close()
+  }
+  console.log('ok  blocked_reason (repeated, fragment, missing) on GET /api/facts and MCP ct_review list; accept stays 422')
 } finally {
   await stop()
 }

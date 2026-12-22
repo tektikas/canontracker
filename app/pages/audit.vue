@@ -173,11 +173,11 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
     case 'image.cover_removed': return [`${who} removed ${d.name ? `${d.name}’s` : 'a document’s'} cover`, 'The image stays in its history']
     case 'manuscript.split': return [`${who} uploaded ${d.filename}: ${d.book} split into ${d.chapters} chapter${d.chapters === 1 ? '' : 's'} in ${d.folder}`, [d.added && `${d.added} added`, d.versions && `${d.versions} new version${d.versions === 1 ? '' : 's'}`, d.unchanged && `${d.unchanged} unchanged`, d.failed && `${d.failed} not imported`].filter(Boolean).join(' · ') || 'nothing new']
     case 'document.kind_detected': return [`The AI read ${d.title} as ${d.to === 'scene' ? 'story text' : 'reference'}`, `File label changed from ${d.from} to ${d.to}`]
-    case 'folder.created': return [`${who} created the folder ${d.parent ? `${d.parent} / ` : ''}${d.name}`, 'Library label · sources unchanged']
-    case 'folder.renamed': return [`${who} renamed the folder ${d.from} to ${d.to}`, 'Library label · sources unchanged']
+    case 'folder.created': return [`${who} created the folder ${d.parent ? `${d.parent} / ` : ''}${d.name}`, 'Library organisation · document text unchanged']
+    case 'folder.renamed': return [`${who} renamed the folder ${d.from} to ${d.to}`, 'Library organisation · document text unchanged']
     case 'folder.deleted': return [`${who} deleted the folder ${d.name}`, `${d.documents ? `${d.documents} document${d.documents === 1 ? '' : 's'} moved to ${d.to ?? 'Unfiled'}` : 'It was empty'}${d.subfolders ? ` · ${d.subfolders} subfolder${d.subfolders === 1 ? '' : 's'} moved up` : ''} · nothing deleted`]
-    case 'tag.created': return [`${who} created the tag “${d.name}”`, 'Library label · sources unchanged']
-    case 'tag.updated': return [d.from?.name !== d.to?.name ? `${who} renamed the tag “${d.from?.name}” to “${d.to?.name}”` : `${who} recoloured the tag “${d.to?.name}”`, 'Library label · sources unchanged']
+    case 'tag.created': return [`${who} created the tag “${d.name}”`, 'Library organisation · document text unchanged']
+    case 'tag.updated': return [d.from?.name !== d.to?.name ? `${who} renamed the tag “${d.from?.name}” to “${d.to?.name}”` : `${who} recoloured the tag “${d.to?.name}”`, 'Library organisation · document text unchanged']
     case 'tag.deleted': return [`${who} deleted the tag “${d.name}”`, d.documents ? `Removed from ${d.documents} document${d.documents === 1 ? '' : 's'} · nothing deleted` : 'It was on no documents']
     case 'document.organised': {
       const docs: { title: string }[] = d.documents ?? []
@@ -189,7 +189,7 @@ function sentence(e: { event_type: string, actor_name: string, target_id: string
         d.tags_added?.length ? `tagged ${what} ${d.tags_added.map((t: string) => `“${t}”`).join(', ')}` : '',
         d.tags_removed?.length ? `removed ${d.tags_removed.map((t: string) => `“${t}”`).join(', ')} from ${what}` : '',
       ].filter(Boolean).join('; ')
-      return [`${who} ${did}`, `${docs.length > 1 ? `${clip(docs.map(x => x.title).join(', '), 120)} · ` : ''}Labels only: text and hash unchanged`]
+      return [`${who} ${did}`, `${docs.length > 1 ? `${clip(docs.map(x => x.title).join(', '), 120)} · ` : ''}Library organisation · document text unchanged`]
     }
     case 'document.reextracted': return [`${who} re-extracted ${d.title ?? d.filename} v${d.version}`, [
       `${d.created} new candidate${d.created === 1 ? '' : 's'} sent to review`,

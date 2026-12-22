@@ -1,6 +1,8 @@
 {
+  "tool": "aiproxy images, POST https://gateway.example/v1/images/generations (scripts/brand/generate-art.mjs)",
   "_note": "Landing direction 1 (editorial). Generated 2026-11-24 through OmniRoute images; sources kept outside public/, shipped as greyscale WebP under public/preview/landing-1/. `size` is what was requested; `returned` is what the gateway gave back (it ignored the portrait size for the frontispiece). Shipped: greyscale, WebP q72 (sharp), at `shipped_widths`. The map prompt was shortened after three gateway timeouts.",
-  "model": "codex/gpt-image-2",
+  "model": "codex/gpt-5.6-terra",
+  "model_history": "Past art used codex/gpt-image-2 via OmniRoute. New art defaults to codex/gpt-5.6-terra via aiproxy.",
   "assets": {
     "frontispiece": {
       "size": "1024x1536",

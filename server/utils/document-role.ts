@@ -127,9 +127,9 @@ function unfinishedSwitch(d: DocumentRow) {
 
 export interface TypeTarget { type: LibraryType, work_state: WorkState | null, kind: string, person?: boolean }
 
-export function cleanWorldKind(v: unknown, type: LibraryType | undefined): WorldKind | undefined {
+export function cleanWorldKind(v: unknown, type: LibraryType | undefined): WorldKind | null | undefined {
   if (v === undefined) return undefined
-  if (type !== 'world' || !isWorldKind(v)) throw fail(400, 'BAD_KIND', 'Only World documents can have a label. Choose Lore, Character, Location, Quest, Dialogue or Other.')
+  if (type !== 'world' || (v !== null && !isWorldKind(v))) throw fail(400, 'BAD_KIND', 'Only World documents can have a label. Choose Lore, Character, Location, Quest, Dialogue or Other.')
   return v
 }
 
@@ -157,11 +157,17 @@ export function typeOfRow(d: Pick<DocumentRow, 'role' | 'kind' | 'name'> & { typ
 // A switch target per document: the type route names one for every document; the role alias (POST /api/library/role) keeps a
 // document's type when its role already matches, else canon = works for a scene-like kind (else world), reference = notes.
 type Target = (d: DocumentRow) => TypeTarget
-export const typeTarget = (type: LibraryType, state?: WorkState, worldKind?: WorldKind): Target => (d) => {
+export const typeTarget = (type: LibraryType, state?: WorkState, worldKind?: WorldKind | null): Target => (d) => {
   const cur = typeOfRow(d)
+  const recording = d.kind === 'recording' || d.origin === 'recording'
   // Works without a named state keeps a Works document's own state (moving World → Works starts it as a draft).
-  const kind = type === 'works' ? (d.kind === 'recording' || d.origin === 'recording' ? 'recording' : 'scene') : worldKind ?? d.kind
-  return { type, kind, work_state: workStateFor(type, state ?? cur.work_state), person: type === 'works' || !!worldKind }
+  // World with kind omitted keeps each document's label; kind: null clears it to neutral scene (a recording keeps recording).
+  const kind = type === 'works'
+    ? (recording ? 'recording' : 'scene')
+    : type === 'world' && worldKind !== undefined
+      ? (worldKind ?? (recording ? 'recording' : 'scene'))
+      : d.kind
+  return { type, kind, work_state: workStateFor(type, state ?? cur.work_state), person: type === 'works' || worldKind !== undefined }
 }
 export const roleTarget = (role: DocumentRole): Target => (d) => {
   const cur = typeOfRow(d)
@@ -169,8 +175,16 @@ export const roleTarget = (role: DocumentRole): Target => (d) => {
   const type = defaultDocumentType(role, d.kind, d.name)
   return { type, kind: d.kind, work_state: workStateFor(type) }
 }
-const same = (a: TypeTarget, b: TypeTarget) => a.type === b.type && a.work_state === b.work_state && a.kind === b.kind
-const labelOnly = (a: TypeTarget, b: TypeTarget) => a.type === 'world' && b.type === 'world' && a.kind !== b.kind
+const visibleWorldLabel = (t: TypeTarget) => (t.type === 'world' && isWorldKind(t.kind) ? t.kind : null)
+// Compare what a person can see: type, state, recording or not, and World label (any non-label kind = no label).
+// A hidden old kind (e.g. a Works document stored with kind lore) counts as unchanged for a no-op switch, while a real state
+// change still tidies the kind.
+const same = (a: TypeTarget, b: TypeTarget) =>
+  a.type === b.type
+  && a.work_state === b.work_state
+  && (a.kind === 'recording') === (b.kind === 'recording')
+  && visibleWorldLabel(a) === visibleWorldLabel(b)
+const labelOnly = (a: TypeTarget, b: TypeTarget) => a.type === 'world' && b.type === 'world' && visibleWorldLabel(a) !== visibleWorldLabel(b)
 
 /** What a switch would do, for the confirm step: nothing changes. Counts as c168's role preview, plus the type changes. */
 export function typePreview(docs: DocumentRow[], target: Target) {
@@ -205,11 +219,15 @@ interface TypeResult {
   read?: boolean // the AI reads (or is reading) the latest version because of this switch; false with auto_extract off (c203)
 }
 
+export const closesCandidatesReason = (docs: number, type: LibraryType, closing: number) =>
+  `Changing ${docs === 1 ? 'it' : 'them'} to ${typeLabel({ type })} would close ${closing} candidate${closing === 1 ? '' : 's'} waiting for review; a person does that in CanonTracker.`
+
 /** The switch. Per document key one transaction holds the type, state and role change, the candidates a move to reference closes,
  * the audit (document.type_set; document.role_set when the role changes) and (a move back to a canon source) the queued
  * extraction row, so they succeed or fail together; the job starts once it has committed. A document that fails is reported
- * (`outcome: 'failed'`, a plain `reason`) and the others still switch: the call never fails half-way. */
-export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { via?: 'role' } = {}) {
+ * (`outcome: 'failed'`, a plain `reason`) and the others still switch: the call never fails half-way. With `refuseClose` (agents),
+ * a document whose switch would close a waiting candidate is refused inside its transaction before anything is written. */
+export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { via?: 'role', refuseClose?: boolean } = {}) {
   const db = useDb()
   const switchId = newId(opts.via === 'role' ? 'rsw' : 'tsw')
   const { user } = access()
@@ -234,6 +252,9 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         const reads = autoExtractOn(pid())
         const resume = reads && !labelOnly(now0, to) && !roleChanges && role === 'canon' && unfinishedSwitch(latest)
         if (!typeChanges && !resume) return null
+        const toClose = typeChanges && roleChanges && role === 'reference' ? closable([d.filename]) : []
+        if (opts.refuseClose && toClose.length)
+          throw fail(403, 'TYPE_CHANGE_CLOSES_CANDIDATES', closesCandidatesReason(1, to.type, toClose.length))
         let closed = 0
         let kept = 0
         let plan: 'queue' | 'after' | 'running' | null = null
@@ -247,7 +268,7 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
             const pendingBefore = citing([d.filename], 'pending')
             const close = db.prepare(`update facts set status = 'rejected', decided_at = ?, rationale = ?, decided_by = ?, decided_token = null, role_closed = ?
               where id = ? and status = 'pending'`)
-            for (const f of closable([d.filename])) {
+            for (const f of toClose) {
               if (!close.run(at, rationale, user.id, switchId, f.id).changes) continue
               audit('candidate.role_closed', 'fact', f.id, { switch_id: switchId, document_id: latest.id, filename: latest.name, title: latest.title, statement: f.statement, rationale })
               closed++
@@ -289,7 +310,7 @@ export function setDocumentTypes(docs: DocumentRow[], target: Target, opts: { vi
         outcome: !r.plan ? 'switched' : r.resume ? 'resumed' : r.plan === 'after' ? 'queued_after_current' : r.plan === 'running' ? 'already_running' : 'queued',
       })
     } catch (e) {
-      console.error('[document-type] switch failed', d.id, e)
+      if ((e as { statusMessage?: string })?.statusMessage !== 'TYPE_CHANGE_CLOSES_CANDIDATES') console.error('[document-type] switch failed', d.id, e)
       const t = target(d)
       out.push({ id: d.id, title: d.title, from: roleOfType(cur.type), to: roleOfType(t.type), type_from: cur.type, type_to: t.type, state_from: cur.work_state, state_to: t.work_state, kind_from: cur.kind, kind_to: t.kind, closed: 0, outcome: 'failed', reason: plainOf(e) })
     }

@@ -161,7 +161,29 @@ const timeError = (v: string) => (v.trim() && !calendar.toStory(v) ? calendar.hi
 const error = ref('')
 const busy = ref(false)
 const evIndex = ref(0)
-const BLOCKED = 'Accept is blocked: this quote isn’t in the source word for word.'
+type BlockedReason = 'repeated' | 'fragment' | 'missing'
+const blockedReason = (f: Record<string, any>): BlockedReason =>
+  f.evidence.find((e: any) => !e.verified && e.blocked_reason === 'repeated')?.blocked_reason
+  ?? f.evidence.find((e: any) => !e.verified && e.blocked_reason === 'fragment')?.blocked_reason
+  ?? 'missing'
+const BLOCKED: Record<BlockedReason, { refused: string, notice: string, badge: string }> = {
+  repeated: {
+    refused: 'Accept is blocked: these words appear more than once in the source.',
+    notice: 'These words appear more than once in the source, so the quote can’t be tied to one place and this can’t become canon. Reject it, or select the right place in the source and use Add fact.',
+    badge: 'Quote appears more than once in source',
+  },
+  fragment: {
+    refused: 'Accept is blocked: these words appear only as a fragment and can’t be placed as a quote.',
+    notice: 'These words appear in the source only as part of a sentence or word, so the quote can’t be placed and this can’t become canon. Reject it, or select the full sentence in the source and use Add fact.',
+    badge: 'Quote is only a fragment in source',
+  },
+  missing: {
+    refused: 'Accept is blocked: this quote isn’t in the source word for word.',
+    notice: 'The AI quoted a sentence that isn’t in the source, so this can’t become canon. Reject it. If the fact is true, select the real sentence in the source and use Add fact.',
+    badge: 'Quote not found in source',
+  },
+}
+const isBlockedError = computed(() => Object.values(BLOCKED).some(b => b.refused === error.value))
 // An Enter that confirms an IME composition (Japanese, Chinese, Korean…) is not a decision.
 const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229
 // Same breakpoint as the CSS that hides the key hints: touch or narrow screens get buttons only.
@@ -204,7 +226,7 @@ async function open(m: Mode, prefill?: CriticSuggestion | null) {
   const f = current.value
   if (!f || busy.value) return
   if (m === 'edit' && !verified(f)) {
-    error.value = BLOCKED
+    error.value = BLOCKED[blockedReason(f)].refused
     return
   }
   error.value = ''
@@ -340,7 +362,7 @@ async function decide(decision: 'accept' | 'correct_and_accept' | 'reject') {
   const f = current.value
   if (!f || busy.value) return
   if (decision !== 'reject' && !verified(f)) {
-    error.value = BLOCKED
+    error.value = BLOCKED[blockedReason(f)].refused
     return
   }
   if (decision === 'reject' && !form.rationale.trim()) {
@@ -790,13 +812,13 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
         </p>
       </section>
 
-      <p v-if="!verified(current)" class="notice bad" data-tour="blocked" :class="{ refused: error === BLOCKED }">
+      <p v-if="!verified(current)" class="notice bad" data-tour="blocked" :class="{ refused: isBlockedError }">
         <UiIcon name="conflicts" :size="16" />
-        <span><b v-if="error === BLOCKED" role="alert">Accept refused. </b>The AI quoted a sentence that isn’t in the source, so this can’t become canon. Reject it. If the fact is true, select the real sentence in the source and use Add fact.</span>
+        <span><b v-if="isBlockedError" role="alert">Accept refused. </b>{{ BLOCKED[blockedReason(current)].notice }}</span>
       </p>
 
       <!-- Above the buttons: the sticky bar would cover a message under it. -->
-      <p v-if="error && error !== BLOCKED" class="notice bad" role="alert">{{ error }}</p>
+      <p v-if="error && !isBlockedError" class="notice bad" role="alert">{{ error }}</p>
 
       <p v-if="editor && mode === 'idle'" class="keys small faint">
         <kbd>{{ keyLabel('review.next') }}</kbd> <kbd>{{ keyLabel('review.prev') }}</kbd> next / previous · <kbd>{{ keyLabel('review.accept') }}</kbd> accept · <kbd>{{ keyLabel('review.edit') }}</kbd> edit · <kbd>{{ keyLabel('review.reject') }}</kbd> reject · <kbd>{{ keyLabel('review.cancel') }}</kbd> cancel
@@ -963,7 +985,7 @@ const docReady = computed(() => doc.value && doc.value.id === docId.value ? doc.
                 <span class="q-text"><span class="q-statement">{{ f.statement }}</span><span v-if="srcOf(f) && !same" class="q-src faint">{{ srcOf(f) }}</span></span>
                 <span class="q-badges">
                   <UiBadge v-if="criticFlag(f.critic)" :tone="CRITIC_TONE[criticFlag(f.critic)!]" class="q-critic" :title="`AI note: ${CRITIC_LABEL[criticFlag(f.critic)!]} (${CRITIC_REASONS[f.critic!.reason]}). ${f.critic!.explanation}`">{{ criticFlag(f.critic) === 'needs_edit' ? 'Edit' : CRITIC_VERDICTS[criticFlag(f.critic)!] }}</UiBadge>
-                  <UiBadge v-if="!verified(f)" tone="bad" dot title="Quote not found in source">Blocked</UiBadge>
+                  <UiBadge v-if="!verified(f)" tone="bad" dot :title="BLOCKED[blockedReason(f)].badge">Blocked</UiBadge>
                   <span v-else-if="f.origin === 'human'" class="q-conf" title="Added by a person">by hand</span>
                   <span v-else-if="f.agent_name" class="q-conf" :title="`Proposed by agent ${f.agent_name}`">agent</span>
                   <span v-else class="q-conf" :class="{ low: lowConfidence(f) }">{{ percent(f.confidence) }}</span>

@@ -76,7 +76,7 @@ if (imgA) {
   const genFor = (id, prompt, n = 1) => a('/api/images', { method: 'POST', body: { target_type: 'entity', target_id: id, prompt, style: 'none', n } })
   const many = await genFor(entA.id, 'stub:many')
   check('n=1 with 6 returned keeps 1', `${many.status} ${many.data.length}`, '200 1')
-  check('model call says the extra images were not kept', /^1 image \(Muse Image returned 5 more/.test((await a('/api/model-calls')).data[0].output_summary), true)
+  check('model call says the extra images were not kept', /^1 image \(The image model returned 5 more/.test((await a('/api/model-calls')).data[0].output_summary), true)
   for (const [marker, label, pattern] of [['stub:loopback', 'loopback image URL refused', /private network/], ['stub:redirect', 'redirect to loopback refused', /private network/],
     ['stub:big', 'oversize API body refused', /larger than/], ['stub:junk', 'non-image payload refused', /not a PNG/]]) {
     const r = await genFor(entA.id, marker)

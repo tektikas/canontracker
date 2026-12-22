@@ -2,7 +2,7 @@
 // Every hit must be the source's exact raw substring; absent quotes must find nothing.
 import assert from 'node:assert/strict'
 import { foldQuoteText, quoteMatches } from '../server/utils/quote.ts'
-import { findQuotePassage, isVerbatimQuote } from '../server/utils/db.ts'
+import { blockedQuoteReason, findQuotePassage, isVerbatimQuote, passageQuoteHits } from '../server/utils/db.ts'
 import { emphasisRuns } from '../shared/utils/emphasis.ts'
 
 const one = (text: string, quote: string, want: string) => {
@@ -114,10 +114,18 @@ assert.deepEqual(quoteMatches('the compass near the edge', 'pass near the edge',
 assert.deepEqual(quoteMatches('let goats roam', 'let go', undefined, { end: true }), [])
 assert.deepEqual(quoteMatches('😀pass near 𝔸', 'pass near', undefined, { start: true, end: true }), ['pass near'])
 assert.deepEqual(quoteMatches('𝔸pass near', 'pass near', undefined, { start: true }), [], 'a letter outside the BMP is a word char')
-const harbor = [{ text: 'They dropped the compass near the edge of the harbor and let goats roam.' }]
+const harbor = [{ id: 'harbor', text: 'They dropped the compass near the edge of the harbor and let goats roam.' }]
 assert.equal(findQuotePassage(harbor, 'Pass near the edge.'), undefined, 'a lowered first letter must not land inside "compass"')
 assert.equal(findQuotePassage(harbor, 'Pass near the edge'), undefined)
 assert.equal(findQuotePassage(harbor, 'The harbor and let go.'), undefined, 'a dropped full stop must not end inside "goats"')
+assert.equal(findQuotePassage(harbor, 'ass near the edge'), undefined, 'a new long quote must not start inside "compass"')
+assert.equal(findQuotePassage(harbor, 'the harbor and let go'), undefined, 'a new long quote must not end inside "goats"')
+assert.equal(findQuotePassage([{ text: 'On 12 March 2031 the Halcyon left orbit.' }], '2 March 2031 the Halcyon left'), undefined, 'a new long quote must not start inside a number')
+assert.equal(findQuotePassage([{ text: 'All the Cafés stayed dark until dawn.' }], 'All the Café'), undefined, 'a trailing accented letter still checks the word boundary')
+assert.equal(findQuotePassage([{ text: 'the Fifth is mostly water—the Sixth belongs to Humpty Dumpty—But you make no remark?' }], 'the Sixth belongs to Humpty Dumpty—')?.quote, 'the Sixth belongs to Humpty Dumpty—', 'a punctuation edge next to a word keeps matching')
+assert.equal(findQuotePassage([{ text: 'the Fifth is mostly water—the Sixth belongs to Humpty Dumpty—But you make no remark?' }], '—the Sixth belongs to Humpty Dumpty')?.quote, '—the Sixth belongs to Humpty Dumpty')
+assert.equal(findQuotePassage(harbor, 'ass near the edge', 'harbor')?.quote, 'ass near the edge', 'a person’s own selection keeps today’s behaviour')
+assert.equal(passageQuoteHits(harbor, 'ass near the edge', { recheck: true }).next().value?.quote, 'ass near the edge', 're-checks keep existing canon citations unchanged')
 assert.equal(findQuotePassage(harbor, 'Compass near the edge.')?.quote, 'compass near the edge')
 assert.equal(findQuotePassage([{ text: 'He said nobody would let go, and left.' }], 'Nobody would let go.')?.quote, 'nobody would let go')
 assert.equal(findQuotePassage([{ text: 'He said *nobody* would let go.' }], 'Nobody would let go.')?.quote, '*nobody* would let go.')
@@ -156,7 +164,27 @@ assert.equal(findQuotePassage([{ text: 'insanla insanla' }], 'İnsanla'), undefi
 assert.equal(findQuotePassage([{ text: '… ışık söndü …' }], 'Işık söndü')?.quote, 'ışık söndü')
 assert.equal(findQuotePassage([{ text: '… insanlar …' }], 'Insanlar')?.quote, 'insanlar')
 assert.equal(findQuotePassage([{ text: 'ılık ilık' }], 'Ilık'), undefined, 'both lower-case readings count')
-console.log('ok  short quotes: unique whole words, preferred passage, matching wrappers and Turkish initials')
+// Blocked quote reasons: repeated (at word edges > 1x), fragment (scrap of a sentence or cut inside a word), else missing.
+assert.equal(blockedQuoteReason(twice, 'Evet.'), 'repeated')
+assert.equal(blockedQuoteReason(twice, '"Evet."'), 'repeated')
+assert.equal(blockedQuoteReason([{ text: 'Evet. Evet. evet.' }], 'Evet.'), 'repeated')
+assert.equal(blockedQuoteReason([{ text: 'ılık ilık' }], 'Ilık'), 'repeated')
+assert.equal(blockedQuoteReason([{ text: 'It is old.' }, { text: 'It is red.' }], 'It is'), 'repeated')
+assert.equal(blockedQuoteReason([{ text: 'It is the oldest faction.' }], 'It is'), 'fragment')
+assert.equal(blockedQuoteReason([{ text: 'The bell rang twice.' }], 'rang'), 'fragment')
+assert.equal(blockedQuoteReason(harbor, 'ass near the edge'), 'fragment')
+assert.equal(blockedQuoteReason(harbor, 'Pass near the edge.'), 'fragment')
+assert.equal(blockedQuoteReason(harbor, 'The harbor and let go.'), 'fragment')
+assert.equal(blockedQuoteReason([{ text: 'Hevet.' }], 'Evet.'), 'fragment')
+assert.equal(blockedQuoteReason([{ text: 'Hevet. Hevet.' }], 'Evet.'), 'fragment', 'cut inside a word twice is a fragment, not repeated')
+assert.equal(blockedQuoteReason([{ text: 'Evet.5' }], 'Evet.'), 'fragment')
+assert.equal(blockedQuoteReason([{ text: 'All the Cafés stayed dark until dawn.' }], 'All the Café'), 'fragment')
+assert.equal(blockedQuoteReason([reply], 'Hayır.'), 'missing')
+assert.equal(blockedQuoteReason([reply], 'Kimse gelmedi.'), 'missing')
+assert.equal(blockedQuoteReason(harbor, ''), 'missing')
+assert.equal(blockedQuoteReason([], 'Evet.'), 'missing')
+assert.equal(blockedQuoteReason([{ text: 'Mara said the tide is ours.' }, { text: 'Then she left.' }], 'the tide is ours. Then she left.'), 'missing')
+console.log('ok  short quotes: unique whole words, preferred passage, matching wrappers, Turkish initials and blocked reasons')
 // A quote that cuts an emphasis pair (selected from inside the italics on past them) cites the whole emphasised words, so the
 // stored quote never holds a lone delimiter and re-folds to the source on every later check.
 const memoir = '_Being a reprint from the Reminiscences of_ JOHN H. WATSON, M.D.'

@@ -80,15 +80,19 @@ export function quoteForms(quote: string) {
 
 // Try a model's capitalised first letter and added full stop only after the given words have no hit.
 // The two lower-case readings of I have equal priority. Re-checking an existing citation only allows typography changes.
-export function* quoteAttempts(quote: string, recheck = false) {
+// New placements (neither recheck nor a person's own selection) require word boundaries where the quote starts or ends on a
+// letter or digit, so a long quote cannot land inside a word ("ass near the edge" in "compass…") while punctuation edges
+// ("…Humpty Dumpty—" followed directly by a word) keep matching.
+export function* quoteAttempts(quote: string, recheck = false, selection = false) {
   for (const original of quoteForms(quote)) {
     const forms = [original]
     if (!recheck && original.length > 1 && original.endsWith('.') && !original.endsWith('..')) forms.push(original.slice(0, -1))
     for (const q of forms) {
       const short = isShortQuote(q)
       const droppedStop = q !== original
-      const edges = { short, droppedStop, end: short || droppedStop }
-      yield { ...edges, words: [q], start: short }
+      const fq = !recheck && !selection ? folded(q).str : ''
+      const edges = { short, droppedStop, end: short || droppedStop || WORD_END.test(fq) }
+      yield { ...edges, words: [q], start: short || WORD_START.test(fq) }
       if (recheck) continue
       const first = q.match(/^\p{Lu}/u)?.[0]
       if (first) {
@@ -102,6 +106,8 @@ export function* quoteAttempts(quote: string, recheck = false) {
 // A letter, digit, mark or _ just before / after a hit (two UTF-16 units read, so a neighbour outside the BMP is one code point).
 const WORD_BEFORE = /[\p{L}\p{N}\p{M}_]$/u
 const WORD_AFTER = /^[\p{L}\p{N}\p{M}_]/u
+const WORD_START = /^[\p{L}\p{N}]/u
+const WORD_END = /[\p{L}\p{N}]\p{M}*$/u
 interface QuoteEdges { start?: boolean, end?: boolean, droppedStop?: boolean, short?: boolean, selection?: boolean }
 
 // On folded text (quote marks are " or ', dashes -, whitespace one space). Opens: the passage start, or after sentence

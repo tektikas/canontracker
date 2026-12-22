@@ -36,7 +36,7 @@ const standing = computed(() => source.value ? sourceLabel(source.value) : '')
       <NuxtLink v-if="!ev.passage_id" :to="`/documents/${ev.document_id}`" class="source-link"><UiIcon :name="source ? typeIcon(source) : 'file'" :size="14" /><span class="doc">{{ ev.document_title }}</span></NuxtLink>
       <!-- The source's library type and Works state, from its latest version (c180): how binding the fact is comes from here, not from the click. -->
       <UiBadge v-if="ev.source?.type" class="standing" :title="`${ev.source.title}: ${standing} in the Library. How binding a fact is comes from its source’s type and state.`">{{ standing }}</UiBadge>
-      <UiBadge v-if="!ev.verified" tone="bad" dot>Quote not found in source</UiBadge>
+      <UiBadge v-if="!ev.verified" tone="bad" dot>{{ ev.blocked_reason === 'repeated' ? 'Quote appears more than once' : ev.blocked_reason === 'fragment' ? 'Quote is only a fragment' : 'Quote not found in source' }}</UiBadge>
       <UiBadge v-else-if="ev.support === 'prior_source'" tone="pencil">Prior source, wording changed</UiBadge>
       <UiBadge v-else-if="waiting" title="The quote is in the source word for word. Nobody has accepted the fact yet.">Quote found in the text</UiBadge>
       <UiBadge v-else tone="good" dot>Verbatim match</UiBadge>

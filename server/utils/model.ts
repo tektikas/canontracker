@@ -244,6 +244,8 @@ const KINDS = ['character', 'location', 'relationship', 'event', 'rule', 'claim'
 export const NAME_TYPES = ['character', 'location', 'item', 'faction', 'event', 'other', 'none'] as const
 const nameType = (v: unknown) => (NAME_TYPES as readonly unknown[]).includes(v) ? v as string : null
 const field = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
 export function cleanCandidates(raw: unknown, cal: StoryCalendar = DAYS) {
   const list = Array.isArray(raw) ? raw : []
   const badTimes: string[] = []
@@ -251,7 +253,7 @@ export function cleanCandidates(raw: unknown, cal: StoryCalendar = DAYS) {
     const subject = field(c?.subject), predicate = field(c?.predicate), statement = field(c?.statement), quote = typeof c?.quote === 'string' ? c.quote : ''
     if (!subject || !predicate || !statement || !quote.trim()) return []
     const kind = KINDS.includes(c.kind) ? c.kind : predicate === 'located_at' ? 'event' : 'claim'
-    const said = c.time && typeof c.time === 'object' ? { from: field(c.time.from), to: field(c.time.to) } : null
+    const said = isPlainObject(c.time) ? { from: field(c.time.from), to: field(c.time.to) } : null
     // A date in the project's calendar becomes its "D<day>" form here, the one form stored.
     const t = said ? { from: toDayLabel(said.from, cal) || undefined, to: toDayLabel(said.to, cal) || undefined } : null
     // null / "" / {} (or only a precision) mean no time; anything else must parse.
@@ -677,9 +679,9 @@ export function generateImages(prompt: string, n: number, target: { type: string
       } catch { /* judged below */ }
       if (res.status < 200 || res.status >= 300)
         throw apiFailure({ statusCode: res.status, data: json ?? undefined, message: `HTTP ${res.status}` }, 'Image generation failed', 'No image was saved.')
-      if (!json) throw bad('Muse Image did not return JSON')
+      if (!json) throw bad('The image model did not return JSON')
       meterModel(json.model)
-      if (!Array.isArray(json.data) || !json.data.length) throw bad('Muse Image returned no images')
+      if (!Array.isArray(json.data) || !json.data.length) throw bad('The image model returned no images')
       // Billed per image the provider returned (extras included); its token counts, when it gives them, are recorded too.
       meterRequest({ units: json.data.length, unit_kind: 'images', ...providerTokens(json.usage) })
       const images = await Promise.all(json.data.slice(0, n).map(async (d) => {
@@ -701,7 +703,7 @@ export function generateImages(prompt: string, n: number, target: { type: string
       clearTimeout(timer)
       deadline.abort() // stops any download still running after a sibling failed
     }
-  }, r => `${plural(r.images.length, 'image')}${r.extra > 0 ? ` (Muse Image returned ${r.extra} more than asked; not kept)` : ''}`, imageModelId, null, { images: n })
+  }, r => `${plural(r.images.length, 'image')}${r.extra > 0 ? ` (The image model returned ${r.extra} more than asked; not kept)` : ''}`, imageModelId, null, { images: n })
 }
 
 // Muse Voice Transcribe (dev.meta.ai/docs/speech-to-text): POST {base}/asr/transcribe, multipart with a `request` JSON part

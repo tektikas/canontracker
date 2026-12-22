@@ -57,7 +57,7 @@ export default [
     sections: [
       {
         title: 'One rule: the words must be in the source',
-        text: 'Each fact cites at least one passage of a document with a quote. CanonTracker checks that the quote appears in that passage word for word before the fact can become canon. A verified citation shows **Verbatim match**; one that fails shows **Quote not found in source**.',
+        text: 'Each fact cites at least one passage of a document with a quote. CanonTracker checks that the quote appears in that passage word for word before the fact can become canon. A verified citation shows **Verbatim match**; one that fails shows why it was blocked (**Quote not found in source**, **Quote appears more than once** or **Quote is only a fragment**).',
         points: [
           'The check is the same everywhere: AI extraction, **Add fact**, agents over MCP, research and continuity.',
           'A fact without verified evidence can\'t become canon, and Ask answers "unknown" when no canon fact covers a question. CanonTracker never invents a source or a quote.',
@@ -86,7 +86,7 @@ export default [
       },
       {
         title: 'Blocked candidates',
-        text: 'Sometimes the AI quotes a sentence that isn\'t in the source. In Review that candidate shows **Blocked**, and **Accept** and **Edit & accept** are turned off. Reject it. If the fact is true, select the real sentence in the source and use **Add fact**. The AI critic is never asked about blocked candidates, and **Bulk accept…** never includes them.',
+        text: 'Sometimes a quote can’t be verified: the AI quoted a sentence that isn’t in the source, a short quote appears more than once so it can’t be tied to one place, or the words appear only as a fragment (part of a sentence or cut inside a word). In Review that candidate shows **Blocked** with the reason, and **Accept** and **Edit & accept** are turned off. Reject it, or select the right sentence in the source and use **Add fact**. The AI critic is never asked about blocked candidates, and **Bulk accept…** never includes them.',
       },
     ],
     related: ['candidates-and-canon', 'review', 'reader', 'versions-and-recheck', 'glossary'],
@@ -363,7 +363,7 @@ export default [
           'Agent token: a key (`sb_…`) that lets an AI agent work in one project over MCP, made under **Agents & API**. **Propose only** proposes; **Full access** also edits as you, marked "via agent". Neither decides canon.',
           'Alias: another name for an entity page. Mentions of an alias link to the page.',
           'Auto-rejected: a waiting candidate that a new version of its source rejected because its quote changed or is gone. Shown as **Rejected automatically**; **Reopen** sends it back. See [Versions and re-check](/help/versions-and-recheck).',
-          'Blocked: a candidate whose quote isn\'t in the source word for word. It can\'t be accepted. See [Evidence](/help/evidence).',
+          'Blocked: a candidate whose quote can’t be verified in its source (missing, repeated or a fragment). It can’t be accepted. See [Evidence](/help/evidence).',
           'Branch: a timeline that splits off the main timeline (or another branch) at a branch point. See [Timelines](/help/timelines).',
           'Candidate: a proposed fact waiting for a person\'s decision in Review. Drawn in pencil.',
           'Canon: the facts your team accepted, each with a verified quote. Drawn in ink.',

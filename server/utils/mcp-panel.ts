@@ -70,11 +70,14 @@ function documentTypeFields(a: Args, keepState = false) {
   const type = cleanType(a.type === 'chapter' || a.type === 'scene' ? 'works' : a.type)
   if (a.state && !type) throw new McpToolError('BAD_INPUT', 'A state needs type chapter or scene.')
   const state = cleanWorkState(a.state, type)
-  const kind = cleanWorldKind(a.label, type)
+  const kind = cleanWorldKind(keepState && a.label === 'none' ? null : a.label, type)
   return { type, work_state: type === 'works' ? (keepState && !a.state ? undefined : workStateFor(type, state)) : undefined, kind }
 }
 // Stored field names an older agent might send: refused by name (a schema that drops unknown fields would store the wrong state); role is refused before any tool runs.
 const STORED_TYPE_KEYS = ['work_state']
+const existingKindRefusal = () => new McpToolError('BAD_INPUT', 'An existing document keeps its kind. Use ct_library set_type (type, label) to change its type or World label.')
+const existingImport = (filename: string, folderId?: string | null) =>
+  !!useDb().prepare('select 1 from documents where project_id = ? and name = ? and folder_id is ? limit 1').get(pid(), filename, folderId ?? null)
 
 /** Calls one of the web app's own API routes in-process as the token's owner. The route sees the same Access the MCP request
  * has (event.context.mcpAccess, read by resolveAccess/requireUser), so it runs exactly as for that person in the panel. */
@@ -124,6 +127,7 @@ const b64 = (s: string, what: string) => {
 }
 const evidence = (e: Record<string, any>) => ({ evidence_id: e.id, quote: e.quote, verified: !!e.verified, document_id: e.document_id, file: e.document_filename,
   version: e.document_version, latest_version: e.latest_version, passage_id: e.passage_id, lines: e.start_line == null ? null : `${e.start_line}-${e.end_line}`, source: e.source,
+  ...(e.blocked_reason && { blocked_reason: e.blocked_reason }),
   ...(e.support_lost && { support_lost: true }) }) // c181: canon only, the quote is gone from the latest version
 
 export function registerPanelTools(server: McpServer, token: { id: string, name: string, level?: TokenLevel }) {
@@ -355,7 +359,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
       filename: z.string().max(200).optional().describe('import: file name with .md, .txt, .fountain, .yarn, .ink, .csv, .tsv, .json or .docx'), text: z.string().max(4_000_000).optional(),
       ...typeFields,
       docx_base64: z.string().max(B64_MAX).optional(), folder_id: id.optional().describe('import or write: Library folder for a new document'),
-      title: z.string().max(120).optional(), kind: z.enum(DOCUMENT_KINDS).optional(), content: z.string().max(4_000_000).optional().describe('write: the full new text'),
+      title: z.string().max(120).optional(), kind: z.enum(DOCUMENT_KINDS).optional().describe('New document only. Refused for an existing document; use ct_library set_type (type, label).'), content: z.string().max(4_000_000).optional().describe('write: the full new text'),
       from_version: z.number().int().min(1).optional().describe('diff: the older version (default: the one before the latest)'), version: z.number().int().min(1).optional().describe('diff: the newer version (default latest)'),
       include_unchanged: z.boolean().optional().describe('diff: also list passages that read the same'),
       split: z.boolean().optional().describe('import: split a whole book into one document per chapter (default: one document)'),
@@ -364,10 +368,12 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
       import: { level: 'full', run: async (a) => {
         need(a, 'filename')
         if ((a.text == null) === (a.docx_base64 == null)) throw new McpToolError('BAD_INPUT', 'import needs exactly one of text or docx_base64.')
+        const targetId = a.document ? doc(a.document) : null
+        if (a.kind !== undefined && (targetId || existingImport(a.filename, a.folder_id))) throw existingKindRefusal()
         const form = new FormData()
         for (const [key, value] of Object.entries(documentTypeFields(a))) if (value) form.append(key, value)
         if (a.folder_id) form.append('folder_id', a.folder_id)
-        if (a.document) form.append('document_id', doc(a.document))
+        if (targetId) form.append('document_id', targetId)
         if (!a.split) form.append('keep_whole', '1')
         // Store and answer at once; extraction runs after the response (server/utils/extractions.ts). A live extraction of one
         // chapter takes tens of seconds, longer than an agent client waits for a tool call (Divan: 30 s, 4 Dec 2026).
@@ -392,6 +398,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
         need(a, 'content')
         const fields = documentTypeFields(a)
         const target = a.document ? mcpDocument(a.document).latest : null
+        if (target && a.kind !== undefined) throw existingKindRefusal()
         if (!target) need(a, 'title')
         // The person's own unsaved draft of this document stays theirs: never overwritten by an agent.
         const mine = await panelCall('GET', '/api/drafts') as { id: string, filename: string | null }[]
@@ -435,15 +442,33 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
     + 'save (full): Save to story, a new read-only document version (overwrite_base: the latest version id, when the draft started from an older one). ' + newType
     + 'Automatic extraction runs in the background for story text and World when enabled (ct_document status). delete (full). Example: {"action": "create", "title": "The ferry", "content": "Odo waits at the Salt Gate."}',
     {
-      draft_id: id.optional(), document: z.string().max(200).optional(), title: z.string().max(120).optional(), kind: z.enum(DOCUMENT_KINDS).optional(),
+      draft_id: id.optional(), document: z.string().max(200).optional(), title: z.string().max(120).optional(), kind: z.enum(DOCUMENT_KINDS).optional().describe('New draft only. Refused for a draft that edits an existing document; use ct_library set_type (type, label).'),
       ...typeFields, folder_id: id.optional().describe('save: Library folder for a new document'),
       content: z.string().max(4_000_000).optional(), overwrite_base: id.optional(),
     }, {
       list: { level: 'read', run: () => panelCall('GET', '/api/drafts') },
       get: { level: 'read', run: (a) => (need(a, 'draft_id'), panelCall('GET', `/api/drafts/${enc(a.draft_id)}`)) },
-      create: { level: 'full', run: (a) => panelCall('POST', '/api/drafts', { body: { ...(a.document && { document_id: doc(a.document) }), ...pick(a, 'title', 'kind', 'content') } }) },
-      update: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('PUT', `/api/drafts/${enc(a.draft_id)}`, { body: pick(a, 'title', 'kind', 'content') })) },
-      save: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('POST', `/api/drafts/${enc(a.draft_id)}/save`, { body: { ...pick(a, 'overwrite_base', 'folder_id'), ...documentTypeFields(a), background: true } })) },
+      create: { level: 'full', run: (a) => {
+        const targetId = a.document ? doc(a.document) : null
+        if (targetId && a.kind !== undefined) throw existingKindRefusal()
+        return panelCall('POST', '/api/drafts', { body: { ...(targetId && { document_id: targetId }), ...pick(a, 'title', 'kind', 'content') } })
+      } },
+      update: { level: 'full', run: async (a) => {
+        need(a, 'draft_id')
+        if (a.kind !== undefined) {
+          const d = await panelCall('GET', `/api/drafts/${enc(a.draft_id)}`) as { filename?: string | null }
+          if (d.filename) throw existingKindRefusal()
+        }
+        return panelCall('PUT', `/api/drafts/${enc(a.draft_id)}`, { body: pick(a, 'title', 'kind', 'content') })
+      } },
+      save: { level: 'full', run: async (a) => {
+        need(a, 'draft_id')
+        if (a.kind !== undefined) {
+          const d = await panelCall('GET', `/api/drafts/${enc(a.draft_id)}`) as { filename?: string | null }
+          if (d.filename) throw existingKindRefusal()
+        }
+        return panelCall('POST', `/api/drafts/${enc(a.draft_id)}/save`, { body: { ...pick(a, 'overwrite_base', 'folder_id'), ...documentTypeFields(a), background: true } })
+      } },
       delete: { level: 'full', run: (a) => (need(a, 'draft_id'), panelCall('DELETE', `/api/drafts/${enc(a.draft_id)}`)) },
     })
 
@@ -466,7 +491,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
 
   tool('ct_library', 'Library folders, tags and labels',
     'get (read) lists folders, tags, colours, kinds and counts by type, work state and role. type_text gives the labels for the types and work_states keys. See ct_list_documents for each document. '
-    + 'set_type (full, editor+) changes the type of documents across all versions. ' + typeChoices
+    + 'set_type (full, editor+) changes the type of documents across all versions. ' + typeChoices + 'On set_type with type world, pass label "none" to clear an existing World label (omit label to keep it). '
     + 'Only a person in CanonTracker can move documents to Notes or Research if that would close candidates waiting for review. Moving back to story text or World can start an automatic read. Moving, renaming, tagging or archiving never changes the type. '
     + 'folder_create / folder_rename / folder_delete (documents move up, nothing is deleted), '
     + 'tag_create / tag_update / tag_delete, organise (move to a folder (null = root), add/remove tags, set kind, rename one document, archived: true hides documents from the Library, reading order and book exports, false brings them back; canon citing them stays canon): all full, editor+. '
@@ -475,6 +500,7 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
     {
       folder_id: id.nullable().optional(), parent_id: id.optional(), tag_id: id.optional(), name: z.string().max(60).optional(), color: z.enum(['accent', 'good', 'warn', 'bad', 'pencil']).optional(),
       ...typeFields,
+      label: z.enum([...WORLD_KINDS, 'none']).optional().describe('Optional World label; on set_type, "none" clears an existing label and omitting it keeps it'),
       documents: z.array(z.string().max(200)).min(1).max(200).optional().describe('set_type, organise or set_timeline: document ids or file names'),
       add_tags: z.array(id).max(50).optional(), remove_tags: z.array(id).max(50).optional(), kind: z.enum(DOCUMENT_KINDS).optional(), title: z.string().max(120).optional(),
       archived: z.boolean().optional().describe('organise: archive (true) or unarchive (false)'),

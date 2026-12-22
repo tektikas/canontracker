@@ -12,12 +12,12 @@ export default defineEventHandler(async (event) => {
   const state = cleanWorkState(body.work_state, type)
   const docs = latestOf(body.document_ids)
   const target = typeTarget(type, state, kind)
-  if (body.preview === true || event.context.mcpAccess) {
+  const agent = !!event.context.mcpAccess
+  if (body.preview === true || agent) {
     const preview = typePreview(docs, target)
     const n = preview.closing
-    if (n > 0) requireHuman(event, 'TYPE_CHANGE_CLOSES_CANDIDATES',
-      `Changing ${docs.length === 1 ? 'it' : 'them'} to ${typeLabel({ type })} would close ${n} candidate${n === 1 ? '' : 's'} waiting for review; a person does that in CanonTracker.`)
+    if (n > 0) requireHuman(event, 'TYPE_CHANGE_CLOSES_CANDIDATES', closesCandidatesReason(docs.length, type, n))
     if (body.preview === true) return { type, work_state: state ?? null, ...preview }
   }
-  return { type, work_state: state ?? null, ...setDocumentTypes(docs, target) }
+  return { type, work_state: state ?? null, ...setDocumentTypes(docs, target, { refuseClose: agent }) }
 })

@@ -7,7 +7,8 @@
 // Needs Playwright (playwright-core; PLAYWRIGHT_MODULE, CHROMIUM_PATH) and Chromium; neither found = one SKIP line and exit 0.
 // Run on a server you started yourself (production build); the guest and share it creates are throwaway.
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const base = (process.argv[2] ?? 'http://localhost:3000').replace(/\/$/, '')
@@ -151,6 +152,34 @@ if (previewStatus === 200) {
     expectZeroGoogle: false,
     checkSelfHostedFonts: false,
   })
+}
+
+// Social card template (scripts/brand/og.html): must use self-hosted public/fonts (no Google Fonts).
+console.log('\n== brand template (scripts/brand/og.html)')
+const ogPath = new URL('./brand/og.html', import.meta.url).pathname
+const ogHtml = readFileSync(ogPath, 'utf8')
+check('og.html references no Google Fonts host', !/fonts\.googleapis\.com|fonts\.gstatic\.com/.test(ogHtml))
+const ogFontUrls = [...ogHtml.matchAll(/url\(['"]([^'"]+\.woff2)['"]\)/g)].map(m => m[1])
+check('og.html declares @font-face files in public/fonts', ogFontUrls.length >= 2 && ogFontUrls.every(u => u.startsWith('../../public/fonts/') && existsSync(resolve(dirname(ogPath), u))), ogFontUrls)
+{
+  const { context, page, googleRequests } = await openStalled({ signedIn: false })
+  try {
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
+    const rendered = ogHtml
+      .replaceAll('../../public/fonts/', `${base}/fonts/`)
+      .replace('<html lang="en">', `<html lang="en" data-variant="landing" data-origin="${base}">`)
+    await page.setContent(rendered, { waitUntil: 'networkidle' })
+    const ogFonts = await page.evaluate(async () => {
+      await document.fonts.ready
+      const lit = await document.fonts.load('800 54px "Literata"')
+      const fig = await document.fonts.load('600 20px "Figtree"')
+      return { lit: lit.length, fig: fig.length }
+    })
+    check('og.html loads self-hosted Literata and Figtree while Google Fonts stall', ogFonts.lit > 0 && ogFonts.fig > 0, ogFonts)
+    check('og.html makes zero requests to Google Fonts hosts', googleRequests.length === 0, googleRequests)
+  } finally {
+    await context.close()
+  }
 }
 
 await browser.close()

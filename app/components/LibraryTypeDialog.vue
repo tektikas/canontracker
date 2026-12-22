@@ -12,8 +12,10 @@ const shown = ref(false)
 const docs = ref<Doc[]>([])
 const type = ref<LibraryType>('works')
 const state = ref<WorkState>('draft')
-const kind = ref<WorldKind | null>(null)
+const kind = ref<WorldKindChoice>(null)
 const { label } = useDocumentTypes()
+const worldLabel = (d: Doc) => (d.type === 'world' && isWorldKind(d.kind) ? d.kind : null)
+const mixedLabels = computed(() => new Set(docs.value.map(worldLabel)).size > 1)
 const recording = computed(() => docs.value.every(d => d.kind === 'recording' || d.origin === 'recording'))
 const preview = ref<TypePreview | null>(null)
 const error = ref('')
@@ -43,7 +45,8 @@ function open(list: Doc[]) {
   const same = !!first && list.every(d => d.type === first.type && d.work_state === first.work_state)
   type.value = same ? first!.type : 'works'
   state.value = same && first!.work_state ? first!.work_state : 'draft'
-  kind.value = first && isWorldKind(first.kind) && list.every(d => d.kind === first.kind) ? first.kind : null
+  const labels = new Set(list.map(worldLabel))
+  kind.value = labels.size > 1 ? 'keep' : ([...labels][0] ?? null)
   preview.value = null
   shown.value = true
   void ask()
@@ -54,10 +57,13 @@ watch(shown, (v) => { if (!v) seq++ })
 
 const one = computed(() => docs.value.length === 1)
 const target = computed(() => {
-  const labels = new Set(docs.value.map(d => label({
-    type: type.value, work_state: state.value,
-    kind: type.value === 'works' && d.origin === 'recording' ? 'recording' : type.value === 'world' ? kind.value ?? d.kind : d.kind,
-  })))
+  const labels = new Set(docs.value.map((d) => {
+    const rec = d.kind === 'recording' || d.origin === 'recording'
+    const nextKind = type.value === 'works' ? (rec ? 'recording' : 'scene')
+      : type.value === 'world' ? (kind.value === 'keep' ? d.kind : kind.value ?? (rec ? 'recording' : 'scene'))
+        : d.kind
+    return label({ type: type.value, work_state: state.value, kind: nextKind })
+  }))
   return labels.size === 1 ? [...labels][0] : type.value === 'world' ? 'World' : [...labels].join(' and ')
 })
 const title = computed(() => (one.value ? `Change type of ${docs.value[0]?.title}` : `Change type of ${counted(docs.value.length, 'document')}`))
@@ -108,8 +114,7 @@ async function confirm() {
 
 <template>
   <UiDialog v-model:open="shown" class="type-dialog" :title="title" @submit="confirm">
-    <LibraryTypePick v-model:kind="kind" :recording="recording" v-model:type="type" v-model:state="state" name="change" legend="Type" />
-    <p v-if="type === 'world' && !kind && docs.some(d => isWorldKind(d.kind))" class="small muted">“No label” keeps each document’s existing World label.</p>
+    <LibraryTypePick v-model:kind="kind" :recording="recording" :keep-labels="mixedLabels" v-model:type="type" v-model:state="state" name="change" legend="Type" />
     <div class="what" role="status" aria-live="polite" data-test="type-preview">
       <p v-if="loading && !preview" class="small faint">Checking what this changes…</p>
       <p v-for="(l, i) in lines" :key="i" class="small" :class="i === 0 ? 'lead' : 'muted'">{{ l }}</p>

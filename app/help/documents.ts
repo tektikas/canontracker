@@ -169,7 +169,7 @@ export default [
         title: 'Set a document’s type',
         steps: [
           'Choose **Chapter** for prose or **Scene** for games and screen projects. Under **State**, pick **Draft**, **Finished** or **Published**. Draft is the default. Recordings use the same states.',
-          'Choose **World** for your world’s rules and history. Under **Label (optional)**, pick **Lore**, **Character**, **Location**, **Quest**, **Dialogue** or **Other**. The badge shows both parts, for example World · Character. **No label** keeps any existing label.',
+          'Choose **World** for your world’s rules and history. Under **Label (optional)**, pick **Lore**, **Character**, **Location**, **Quest**, **Dialogue** or **Other**. The badge shows both parts, for example World · Character. **No label** clears any World label; when selected documents have different World labels, **Keep labels** keeps each one.',
           'Choose **Research** for real-world knowledge or **Notes** for ideas. Both stay searchable and skip automatic review. Research in Ask can consult Notes. It skips Research documents.',
           'Click the type badge on a row (for example Chapter · draft) or open its menu and choose **Change type…**. To open the same dialog for several documents, tick them and press **Type** in the bar that appears. On a document’s page, click the type badge or **Change type** next to it.',
           'Pick a type and, where offered, a state or World label below it. Read the preview for all selected documents, then confirm with the button that names the new type. The counts under **Types and folders** update. If a type filter would hide a changed row, the Library clears the filter and tells you.',
@@ -235,7 +235,7 @@ export default [
     see: [
       { label: 'Header', text: 'One type badge, version (a version picker when there are several), tags, a badge such as **Read-only source**, **Saved version** or **Read-only transcript**, and the text’s sha256. The type badge opens **Change type**, and **Create entity** sits next to them. Buttons: **History**, and for editors **Re-extract**, **Edit**, **Upload new version** and **Archive**; **Original Word file** for a converted .docx.' },
       { label: 'Cover', text: 'An optional picture for the document. Editors can **Upload cover** or **Generate cover**.' },
-      { label: 'Reader tools', text: '**Find** (`/` or `Ctrl F`), **Outline** to jump to a heading, and **Line** with **Go** to jump to a line number. On narrow or touch screens, select words to see the actions without keyboard hints.' },
+      { label: 'Reader tools', text: '**Find** (`/` or `Ctrl F`), **Outline** to jump to a heading, and **Line** with **Go** to jump to a line number. On a phone or tablet, select words to see the same actions.' },
       { label: 'Text', text: 'One passage per paragraph, with its line numbers. Known names are underlined: hover or tap one for a short card. A note marker in the margin opens that passage’s notes. Opening a fact’s source (its line, or **Open document** in Review) marks that quote’s own words; other quotes cited in the same paragraph are marked lighter, so quotes that overlap stay visible.' },
       { label: 'Side panel', text: '**Facts** (canon and pending candidates citing this document, with their line), **Notes**, **Images** and **Ask** (a chat about this document).' },
     ],

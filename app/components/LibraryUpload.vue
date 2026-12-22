@@ -44,7 +44,7 @@ defineExpose({ pick })
 // The type dialog: held files wait here until the person picks a type (or cancels, which drops them).
 type Chosen = TypeChoice
 const { label } = useDocumentTypes()
-const batchKind = ref<WorldKind | null>(null)
+const batchKind = ref<WorldKindChoice>(null)
 const askType = ref(false)
 const batchType = ref<LibraryType>('works')
 const batchState = ref<WorkState>('draft')

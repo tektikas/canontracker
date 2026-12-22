@@ -635,7 +635,7 @@ export function buildMcpServer(token: { id: string, name: string, level?: TokenL
     const match = findQuotePassage(db.prepare('select id, text from passages where document_id = ? order by ordinal').all(doc.id) as { id: string, text: string }[], p.quote)
     if (!match) {
       audit('agent.proposal_refused', 'token', token.id, { token_name: token.name, code: 'QUOTE_NOT_VERBATIM', statement: p.statement })
-      return refuse('QUOTE_NOT_VERBATIM', `The quote could not be located in the latest version of ${doc.name}. Copy the exact text of one paragraph or part of it from ct_read_document. If a short quote repeats, include more of the sentence. Nothing was stored.`)
+      return refuse('QUOTE_NOT_VERBATIM', `The quote could not be located in the latest version of ${doc.name}. Copy the exact text of one paragraph or part of it from ct_read_document, in whole words. If a short quote repeats, include more of the sentence. Nothing was stored.`)
     }
     // Times read in the calendar of the document's timeline: the candidate follows its document there.
     const { from: tFrom, to: tTo, bad, day } = parseCalendarRange(p.time_from, p.time_to, calendars().forDocument(doc.id))

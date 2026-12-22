@@ -1103,6 +1103,7 @@ export interface EvidenceRow {
   // version (or repeated there) and no person kept it (= recheck 'outdated'). repinned_to: set on a history row, the evidence row that
   // took its place on a newer version; a fact's `evidence` lists current citations only, `evidence_history` the replaced ones.
   support_lost: boolean, repinned_to: string | null
+  blocked_reason?: BlockedReason // pending unverified only (GET /api/facts): repeated | fragment | missing
 }
 export interface ConflictRow {
   id: string, left_fact_id: string, right_fact_id: string, rule: string, origin: string, model_id: string | null, rationale: string
@@ -1138,13 +1139,16 @@ export function isVerbatimQuote(text: string, quote: string | null | undefined):
 // Yield only the first spelling that matched, even if it is ambiguous. A looser retry must not rescue a repeated quote.
 // Version re-checks count all hits, while placement can stop at the first (long) or second (short).
 export function* passageQuoteHits<T extends { text: string }>(passages: T[], quote: string, options: {
-  recheck?: boolean, fold?: (p: T) => ReturnType<typeof foldQuoteText>, accept?: (text: string, quote: string) => boolean, selection?: boolean
+  recheck?: boolean, fold?: (p: T) => ReturnType<typeof foldQuoteText>, accept?: (text: string, quote: string) => boolean, selection?: boolean, edges?: 'word' | 'none'
 } = {}) {
-  for (const attempt of quoteAttempts(quote, options.recheck)) {
+  for (const attempt of quoteAttempts(quote, options.recheck, options.selection)) {
     let matched = false
+    const edges = options.edges === 'none' ? undefined
+      : options.edges === 'word' ? { ...attempt, short: false }
+      : { ...attempt, selection: options.selection }
     for (const passage of passages) {
       for (const words of attempt.words) {
-        for (const hit of quoteHits(passage.text, words, options.fold?.(passage), { ...attempt, selection: options.selection })) {
+        for (const hit of quoteHits(passage.text, words, options.fold?.(passage), edges)) {
           if (!isVerbatimQuote(passage.text, hit) || (options.accept && !options.accept(passage.text, hit))) continue
           matched = true
           yield { passage, quote: hit, short: attempt.short }
@@ -1153,6 +1157,18 @@ export function* passageQuoteHits<T extends { text: string }>(passages: T[], quo
     }
     if (matched) return
   }
+}
+
+export type BlockedReason = 'repeated' | 'fragment' | 'missing'
+
+/** Why an unverified quote could not be placed in its cited version: repeated (at word edges > 1x), fragment (present only as a
+ * sentence scrap or cut inside a word), or missing. Reuses passageQuoteHits so matching rules stay in one place. */
+export function blockedQuoteReason<T extends { text: string }>(passages: T[], quote: string | null | undefined, fold?: (p: T) => ReturnType<typeof foldQuoteText>): BlockedReason {
+  const q = quote?.trim()
+  if (!q || !passages.length) return 'missing'
+  const atEdges = passageQuoteHits(passages, q, { fold, edges: 'word' })
+  if (atEdges.next().value) return atEdges.next().value ? 'repeated' : 'fragment'
+  return passageQuoteHits(passages, q, { fold, edges: 'none' }).next().value ? 'fragment' : 'missing'
 }
 
 /** Returns the matched passage and the quote exactly as that passage writes it; callers must store that string, not the input.

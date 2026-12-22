@@ -73,7 +73,7 @@ export default [
     sections: [
       {
         title: 'Blocked candidates',
-        text: 'A candidate whose quote is not in the source word for word is marked **Blocked** and can’t be accepted, by hand or in bulk. Reject it. If the fact is true, select the real sentence in the source and use **Add fact**.',
+        text: 'A candidate whose quote can’t be verified in its source is marked **Blocked** and can’t be accepted, by hand or in bulk. The notice says why: the quote isn’t in the source word for word, a short quote appears more than once so it can’t be tied to one place, or the words appear only as a fragment (part of a sentence or cut inside a word). Reject it, or select the right sentence in the source and use **Add fact**.',
       },
       {
         title: 'Keeps your place',

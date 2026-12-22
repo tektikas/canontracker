@@ -276,6 +276,12 @@ check('recorded mode says it has no output for an own file', [re3.recorded_cover
 const events = new Set((await a('/api/audit')).data.map(e => e.event_type))
 for (const t of ['folder.created', 'folder.renamed', 'tag.created', 'tag.updated', 'document.organised', 'document.version_added', 'document.reextracted'])
   check(`audit has ${t}`, events.has(t), true)
+const auditHtml = (await a('/audit')).data
+check('audit page says Library organisation · document text unchanged (never old Library label wording)', [
+  auditHtml.includes('Library organisation · document text unchanged'),
+  auditHtml.includes('Library label · sources unchanged'),
+  auditHtml.includes('Labels only: text and hash unchanged'),
+], [true, false, false])
 
 // 8. Another studio sees nothing; a viewer reads only.
 const b = await account('Bea')
