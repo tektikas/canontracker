@@ -162,6 +162,7 @@ export default [
     group: 'tools',
     title: 'Agent activity',
     summary: 'Site admins only: every AI run in the project, the developer view of which agent ran, what it was about, each step it took, its cost and what people did with the result.',
+    description: 'Inspect every AI run in a CanonTracker project, including each step, model, cost and human outcome, available to site admins only.',
     where: 'Sidebar → **Agent activity**, or **How was this made?** under an AI answer (site admins only; other people don’t see the link)',
     shot: { name: 'agent-activity', alt: 'Agent activity in The Ashbell Pass sample: a list of AI runs, each with its agent badge, time, outcome, steps and duration.' },
     see: [
@@ -206,6 +207,7 @@ export default [
     group: 'tools',
     title: 'Metrics',
     summary: 'Site admins only: score the project against a small hand-labelled gold set and see every model call, the developer view of how the AI behaves. Agent activity is for site admins too.',
+    description: 'Score sample projects against a hand-labelled gold set and inspect every model call and latency in CanonTracker Metrics, for site admins only.',
     where: 'Sidebar → **Metrics** (site admins only; other people don’t see the link)',
     shot: { name: 'metrics', alt: 'The Measurements page: the latest score with met and missed targets, the results table and the list of model calls.' },
     see: [

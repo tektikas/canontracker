@@ -6,7 +6,7 @@ const me = useMe()
 if (!me.value?.user) {
   useMarketingSeo({
     title: 'CanonTracker · The canon tracker for story worlds',
-    description: 'CanonTracker keeps the canon of games, series, novels and franchises: every fact with its word-for-word source and a person’s approval, contradictions caught by rules, and every change traced two steps deep before it ships.',
+    description: 'Build a source-cited story bible for games, novels and series with human-approved canon, conflict checks and two-hop change impact.',
     image: 'og-landing',
     path: '/',
   })

@@ -6,7 +6,7 @@ const route = useRoute()
 const page = computed(() => helpPage(route.params.slug))
 if (!page.value) throw createError({ statusCode: 404, statusMessage: 'No such help page', fatal: true })
 const p = page.value!
-useMarketingSeo({ title: `${p.title} · Help`, description: p.summary, path: `/help/${p.slug}` })
+useMarketingSeo({ title: `${p.title} · Help`, description: p.description ?? p.summary, path: `/help/${p.slug}` })
 
 const mac = ref(false)
 onMounted(() => { mac.value = /Mac|iPhone|iPad/.test(navigator.platform) })

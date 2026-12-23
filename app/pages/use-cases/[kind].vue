@@ -5,7 +5,7 @@ definePageMeta({ layout: 'marketing', key: route => route.path })
 const route = useRoute()
 const uc = USE_CASES.find(u => u.slug === route.params.kind)
 if (!uc) throw createError({ statusCode: 404, statusMessage: 'Page not found', fatal: true })
-useMarketingSeo({ title: uc.title, description: uc.lead, path: `/use-cases/${uc.slug}` })
+useMarketingSeo({ title: uc.title, description: uc.description ?? uc.lead, path: `/use-cases/${uc.slug}` })
 const me = useMe()
 </script>
 

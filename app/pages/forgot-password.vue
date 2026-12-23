@@ -1,6 +1,10 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'auth' })
-useHead({ title: 'Reset your password · CanonTracker' })
+useMarketingSeo({
+  title: 'Reset your password',
+  description: 'Reset your CanonTracker password by email with a single-use link to regain access to your studio and story projects.',
+  path: '/forgot-password',
+})
 const route = useRoute()
 const rawRedirect = computed(() => (typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') && !route.query.redirect.startsWith('//') ? route.query.redirect : ''))
 const loginTo = computed(() => ({ path: '/login', query: rawRedirect.value ? { redirect: rawRedirect.value } : {} }))

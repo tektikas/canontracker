@@ -150,6 +150,37 @@ const DESTRUCTIVE_TOOLS = ['ct_conversation', 'ct_draft', 'ct_entity', 'ct_image
 assert.deepEqual(tools.filter(t => t.annotations.destructiveHint).map(t => t.name).sort(), DESTRUCTIVE_TOOLS)
 assert.ok(tools.filter(t => t.annotations.readOnlyHint).every(t => !t.annotations.destructiveHint))
 assert.deepEqual(tools.filter(t => t.annotations.readOnlyHint && !TOOL_NAMES.includes(t.name)).map(t => t.name).sort(), ['ct_audit', 'ct_export', 'ct_metrics', 'ct_search', 'ct_team'])
+// A whole tool counts as destructive as soon as one of its actions is, so ct_note "list" looked like a delete. The marks of each
+// action are in the tool's _meta (ACTIONS_META in server/utils/mcp-panel.ts), with the names and meaning MCP gives the tool's own.
+const ACTIONS_META = 'canontracker.com/actions'
+const DESTRUCTIVE_ACTIONS = {
+  ct_task: ['update'], ct_entity: ['delete', 'portrait_remove', 'portrait_set', 'update'],
+  ct_project: ['timeline_calendar', 'timeline_delete', 'timeline_rename', 'type_delete', 'type_update', 'update'],
+  ct_draft: ['delete', 'update'], ct_note: ['update'], ct_images: ['apply', 'caption', 'delete', 'remove_cover', 'upload'],
+  ct_library: ['folder_delete', 'folder_rename', 'organise', 'set_type', 'tag_delete', 'tag_update'],
+  ct_research: ['unpin'], ct_conversation: ['rename'], ct_share: ['revoke'],
+}
+const READING_ACTIONS = {
+  ct_review: ['list'], ct_change: ['export', 'list'], ct_entity: ['generate_status', 'merge_preview'], ct_project: ['get', 'timelines', 'types'], ct_team: ['list'],
+  ct_document: ['diff', 'history', 'script', 'status'], ct_draft: ['get', 'list'], ct_note: ['list'], ct_library: ['get'], ct_images: ['list'], ct_continuity: ['get'],
+  ct_research: ['get', 'list'], ct_conversation: ['list', 'read'], ct_export: ['bible'], ct_share: ['list'], ct_audit: ['export', 'list'], ct_metrics: ['stats'], ct_search: ['search'],
+}
+// Reaches beyond the studio: a public link, a question that goes to web search, or a picture from an outside model, which costs credit.
+const OPEN_ACTIONS = { ct_share: ['create'], ct_images: ['generate'], ct_research: ['run'], ct_conversation: ['post', 'start'] }
+for (const t of tools.filter(t => PANEL_TOOLS.includes(t.name))) {
+  const marks = t._meta?.[ACTIONS_META]
+  assert.ok(marks, `${t.name} marks its actions`)
+  assert.deepEqual(Object.keys(marks).sort(), [...t.inputSchema.properties.action.enum].sort(), `${t.name}: a mark for every action, and no other`)
+  const having = hint => Object.keys(marks).filter(a => marks[a][hint]).sort()
+  assert.ok(Object.values(marks).every(m => ['readOnlyHint', 'destructiveHint', 'openWorldHint'].every(h => typeof m[h] === 'boolean')), `${t.name}: all three marks`)
+  assert.deepEqual(having('destructiveHint'), DESTRUCTIVE_ACTIONS[t.name] ?? [], `${t.name} destructive actions`)
+  assert.deepEqual(having('readOnlyHint'), READING_ACTIONS[t.name] ?? [], `${t.name} reading actions`)
+  assert.deepEqual(having('openWorldHint'), OPEN_ACTIONS[t.name] ?? [], `${t.name} actions that reach outside`)
+  // The tool's own marks stay the cautious sum: a client that only knows those is never told less than the truth.
+  assert.equal(t.annotations.destructiveHint, having('destructiveHint').length > 0, `${t.name}: destructive when one action is`)
+  assert.equal(t.annotations.readOnlyHint, having('readOnlyHint').length === Object.keys(marks).length, `${t.name}: read-only when every action is`)
+}
+ok('each action of a panel tool has its own marks (reads / destroys / reaches outside)', `${Object.values(READING_ACTIONS).flat().length} read, ${Object.values(DESTRUCTIVE_ACTIONS).flat().length} destroy`)
 // The old sb_* names ended on 18 Dec 2026: refused, and the refusal names the ct_* tool.
 const viaLegacy = await call(c, 'sb_list_projects', {})
 refused(viaLegacy, 'BAD_INPUT', 'an old tool name')
@@ -801,6 +832,41 @@ const found = await yes(V, 'ct_search', { action: 'search', query: 'salt' })
 assert.ok(found.facts.length + found.entities.length + found.documents.length > 0)
 await no(V, 'ct_search', { action: 'search', query: '' }, 'BAD_INPUT', 'empty search')
 ok('ct_export (paged md, manuscript json), ct_share, ct_audit (via mcp + token on every agent write), ct_metrics, ct_search')
+
+// The "reads" marks are true: with a full token, no action marked so changes a row. Only the token's last use and the audit trail may.
+if (process.argv[3]) {
+  for (let i = 0; i < 60; i++) {
+    const { extractions } = await yes(P, 'ct_document', { action: 'status' })
+    if (!extractions.some(e => ['queued', 'reading', 'critic'].includes(e.status))) break
+    await new Promise(r => setTimeout(r, 500))
+  }
+  const db = new DatabaseSync(process.argv[3], { timeout: 5000, readOnly: true })
+  const tables = db.prepare(`select name from sqlite_master where type = 'table' and sql not like 'create virtual%' and name not in ('api_tokens', 'audit_events')`).all().map(r => r.name)
+  const snapshot = () => new Map(tables.map(n => [n, JSON.stringify(db.prepare(`select * from "${n}"`).all())]))
+  const kept = await yes(F, 'ct_draft', { action: 'create', title: `Kept ${run}`, content: 'A draft to read.' })
+  const READS = {
+    ct_review: { list: {} }, ct_change: { list: {}, export: { change_id: proposed.id } }, ct_entity: { generate_status: { run: 'run_none' }, merge_preview: { entity: 'Odo', into: 'Rourke' } },
+    ct_project: { get: {}, types: {}, timelines: {} }, ct_team: { list: {} }, ct_document: { status: {}, history: { document: gold.recheck.file }, diff: { document: gold.recheck.file }, script: { document: gold.recheck.file } },
+    ct_draft: { list: {}, get: { draft_id: kept.id } }, ct_note: { list: {} }, ct_library: { get: {} }, ct_images: { list: { target_type: 'entity', target: 'Odo' } }, ct_continuity: { get: { run_id: crun.id } },
+    ct_research: { list: {}, get: { note_id: rnote.id } }, ct_conversation: { list: {}, read: { conversation_id: convId } }, ct_export: { bible: {} }, ct_share: { list: {} }, ct_audit: { list: {}, export: {} },
+    ct_metrics: { stats: {} }, ct_search: { search: { query: 'salt' } },
+  }
+  assert.deepEqual(Object.fromEntries(Object.entries(READS).map(([t, a]) => [t, Object.keys(a).sort()])), READING_ACTIONS, 'every reading action is tried')
+  let before = snapshot()
+  assert.ok(before.size > 20 && before.get('facts').length > 1000, 'the snapshot sees the data')
+  const mayRefuse = new Set(['ct_entity generate_status', 'ct_document script']) // no such run; not a recording
+  for (const [name, actions] of Object.entries(READS)) for (const [action, args] of Object.entries(actions)) {
+    const r = await callR(F, name, { action, ...args })
+    assert.ok(!r.isError || mayRefuse.has(`${name} ${action}`), `${name} ${action}: ${JSON.stringify(r.data).slice(0, 200)}`)
+    const after = snapshot()
+    assert.deepEqual(tables.filter(n => after.get(n) !== before.get(n)), [], `${name} ${action} is marked as reading but changed a table`)
+    before = after
+  }
+  await yes(F, 'ct_draft', { action: 'delete', draft_id: kept.id })
+  assert.deepEqual(tables.filter(n => snapshot().get(n) !== before.get(n)), ['drafts'], 'the same check does see a delete')
+  db.close()
+  ok('actions marked as reading change nothing in the database', `${tables.length} tables compared`)
+}
 
 // Viewer with a full token: reads work; every write is refused by the live role (spot-check one per area above, plus these).
 for (const [name, args] of [['ct_note', { action: 'create', document: imported.document_id, quote: 'the night ferry', body: 'x' }], ['ct_entity', { action: 'create', name: 'Viewer page', type: 'character' }],

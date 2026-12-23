@@ -7,7 +7,11 @@ const { data: inviteInfo } = await useFetch(() => `/api/invites/${invite.value}`
 const invited = computed(() => inviteInfo.value?.status === 'valid')
 // Card c125: while sign-up is closed this page is the waitlist, except for someone with a valid invite link.
 const signup = useSignup()
-useHead({ title: () => (signup.open || invited.value ? 'Create your account · CanonTracker' : 'Join the waitlist · CanonTracker') })
+useMarketingSeo({
+  title: () => (signup.open || invited.value ? 'Create your account' : 'Join the waitlist'),
+  description: 'Create a CanonTracker account to set up your studio, import lore and manuscripts, and build cited story canon with your team.',
+  path: '/signup',
+})
 const form = reactive({ name: '', email: '', password: '' })
 const errors = reactive({ name: '', email: '', password: '', form: '' })
 const busy = ref(false)

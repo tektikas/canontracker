@@ -12,8 +12,10 @@ export interface HelpPage {
   group: HelpGroup
   /** The screen's name as the app shows it ("Review", "Library"), or the concept's name. */
   title: string
-  /** One sentence: what the screen is for. Also the page's meta description, so keep it under ~160 characters. */
+  /** One sentence: what the screen is for. Also the page's meta description unless `description` is set. */
   summary: string
+  /** Optional shorter meta description (≤ 155 characters) when summary is longer; visible text stays summary. */
+  description?: string
   /** How to get there, e.g. "Sidebar → **Review**". */
   where?: string
   /** A real screenshot in public/shots (name without -light-1280.webp). */

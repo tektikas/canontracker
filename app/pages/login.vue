@@ -1,6 +1,10 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'auth' })
-useHead({ title: 'Log in · CanonTracker' })
+useMarketingSeo({
+  title: 'Log in',
+  description: 'Log in to CanonTracker to open your studio, review source-cited canon, check conflicts and trace story changes.',
+  path: '/login',
+})
 const route = useRoute()
 const me = useMe()
 const form = reactive({ email: '', password: '' })

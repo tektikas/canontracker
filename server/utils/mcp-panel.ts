@@ -63,9 +63,17 @@ type Level = 'read' | 'propose' | 'full'
 type Args = Record<string, any>
 interface Action { level: Level, run: (a: Args) => unknown }
 // Actions that delete or overwrite what someone made (destructiveHint). Additive ones are not: a document write or import is a
-// new version (older ones stay), proposals stay pending, create/upload/post add. script_link only points a recording at a script.
+// new version (older ones stay), proposals stay pending, create/post add. pin, move, set_timeline and script_link only point one thing
+// at another. upload is one: with apply it replaces the portrait or cover, as apply does.
 const DESTRUCTIVE = new Set(['delete', 'update', 'rename', 'revoke', 'apply', 'caption', 'organise', 'unpin', 'remove_cover', 'portrait_set', 'portrait_remove',
-  'type_update', 'type_delete', 'folder_rename', 'folder_delete', 'tag_update', 'tag_delete', 'timeline_rename', 'timeline_delete', 'timeline_calendar'])
+  'type_update', 'type_delete', 'set_type', 'upload', 'folder_rename', 'folder_delete', 'tag_update', 'tag_delete', 'timeline_rename', 'timeline_delete', 'timeline_calendar'])
+// Actions that reach beyond the studio (openWorldHint): a public link, a question that goes to web search, or a picture from an
+// outside model, which costs credit.
+const OPEN_WORLD: Record<string, string[]> = { ct_share: ['create'], ct_images: ['generate'], ct_research: ['run'], ct_conversation: ['start', 'post'] }
+// MCP's annotations describe a whole tool, so one delete marks every action of it. The marks of each action, in the same words, are in
+// the tool's _meta under this key: { list: { readOnlyHint: true, … }, delete: { … } }. A client that asks a person before a delete can
+// then let a look-up in the same tool through. A client that doesn't know the key still has the tool's own, more cautious marks.
+const ACTIONS_META = 'canontracker.com/actions'
 
 const id = z.string().regex(/^[\w-]{1,80}$/, 'an id like fact_0123abcd')
 const ids = z.array(id).min(1).max(500)
@@ -157,10 +165,13 @@ export function registerPanelTools(server: McpServer, token: { id: string, name:
     const shape = { action: z.enum(Object.keys(actions) as [string, ...string[]]), ...schema }
     // Unknown fields stay accepted and ignored, as before (older agents send extras); only the stored type fields are refused, below.
     const typed = DOCUMENT_TYPE_ACTIONS[name]
+    const marks = Object.fromEntries(Object.entries(actions).map(([a, { level }]) => [a, {
+      readOnlyHint: level === 'read', destructiveHint: DESTRUCTIVE.has(a), openWorldHint: !!OPEN_WORLD[name]?.includes(a) }]))
     server.registerTool(name, {
       title, description, inputSchema: typed ? z.looseObject(shape) : shape,
+      _meta: { [ACTIONS_META]: marks },
       // Agent clients use these for their approval cards: read-only tools need none; destructive = some action deletes or overwrites.
-      annotations: { readOnlyHint: levels.every(l => l === 'read'), destructiveHint: Object.keys(actions).some(a => DESTRUCTIVE.has(a)), idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: levels.every(l => l === 'read'), destructiveHint: Object.values(marks).some(m => m.destructiveHint), idempotentHint: false, openWorldHint: false },
     } as never, (async (a: Args) => {
       const act = actions[a.action]!
       if (act.level === 'full' && token.level !== 'full') {

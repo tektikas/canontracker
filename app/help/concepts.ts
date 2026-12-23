@@ -165,6 +165,7 @@ export default [
     group: 'concepts',
     title: 'Change impact',
     summary: 'Before a canon fact changes, see which facts and documents (scenes, lore, quests, dialogue, recordings) it may touch, up to 2 hops away, with the path and evidence for each.',
+    description: 'See how CanonTracker traces canon change impact up to two hops across related facts, scenes, lore, quests and recordings before a rewrite.',
     sections: [
       {
         title: 'Three different things',
@@ -274,6 +275,7 @@ export default [
     group: 'concepts',
     title: 'Versions and re-check',
     summary: 'Sources are never edited in place: a changed file is a new version. Canon whose quote is still there moves to it by itself; canon whose quote is gone asks to be re-checked.',
+    description: 'Learn how document versioning and citation re-check work in CanonTracker when a new draft keeps a canon quote or changes the cited passage.',
     sections: [
       {
         title: 'Versions',

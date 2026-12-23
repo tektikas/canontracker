@@ -278,6 +278,7 @@ export default [
     group: 'studio',
     title: 'Projects',
     summary: 'Every story world in the studio: create a project, open one, and set its medium, language, story calendar, timelines, art style, research profile, conflict defaults and entity types. Owners can also re-run review.',
+    description: 'Create and configure CanonTracker projects, including medium, language, story calendar, timelines, entity types, conflict defaults and review reruns.',
     where: 'Sidebar → **Projects**, or the project switcher → **All projects**',
     shot: { name: 'project-settings', alt: 'A project’s settings page in The Ashbell Pass sample, scrolled to Language and Story calendar: the project language and where it came from, the re-phrase and translate-canon actions, and the story calendar choices.' },
     see: [

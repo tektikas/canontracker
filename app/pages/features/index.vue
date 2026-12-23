@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'marketing' })
-useMarketingSeo({ title: 'Features', description: 'Canon and review, conflicts and impact, a wiki and timeline, writing and import with Word and voice, export and share, and team roles: what CanonTracker does today.', path: '/features' })
+useMarketingSeo({ title: 'Features', description: 'Explore CanonTracker features: canon review, conflict checks, change impact, entity wiki, timeline, Word and voice import, exports and team roles.', path: '/features' })
 </script>
 
 <template>

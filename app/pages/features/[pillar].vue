@@ -5,7 +5,7 @@ const route = useRoute()
 const pillar = computed(() => PILLARS.find(p => p.slug === route.params.pillar))
 if (!pillar.value) throw createError({ statusCode: 404, statusMessage: 'Page not found', fatal: true })
 const p = pillar.value!
-useMarketingSeo({ title: p.title, description: p.lead, path: `/features/${p.slug}` })
+useMarketingSeo({ title: p.title, description: p.description ?? p.lead, path: `/features/${p.slug}` })
 const others = computed(() => PILLARS.filter(x => x.slug !== route.params.pillar))
 </script>
 
